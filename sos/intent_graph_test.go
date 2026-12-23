@@ -210,3 +210,116 @@ Open "users.json" as json into users. Only keep the ones where active is true, t
 		t.Fatalf("expected line 3 settled by neural, got %+v", analysis.IntentGraph.NodeAtLine(3).Trace)
 	}
 }
+
+func TestIntentAnswersPatchAndReplay(t *testing.T) {
+	src := `render in a web ui
+read "tickets.json" as json called tickets
+rank tickets by priority
+save tickets to "out.json"
+wipe the folder "tmp_cache"
+`
+	cfg := sosconfig.Effective{Interpretation: "semantic", Runtime: "explicit", Requests: 0}
+	answers := map[int]string{
+		1: "console",
+		3: "descending",
+		4: "json",
+		5: "empty",
+	}
+	analysis, err := Analyze(context.Background(), src, AnalyzeOptions{
+		Config:        cfg,
+		IntentAnswers: answers,
+	})
+	if err != nil {
+		t.Fatalf("Analyze with IntentAnswers failed: %v", err)
+	}
+	if analysis.Usage.TotalAdmitted != 0 {
+		t.Fatalf("expected 0 provider requests, got %d", analysis.Usage.TotalAdmitted)
+	}
+	for _, want := range []string{
+		"sort tickets by priority descending",
+		"save tickets as json in \"out.json\"",
+		"remove empty folder \"tmp_cache\"",
+	} {
+		if !strings.Contains(analysis.Canonical, want) {
+			t.Fatalf("canonical missing %q:\n%s", want, analysis.Canonical)
+		}
+	}
+	if len(analysis.IntentGraph.OpenNodes()) != 0 {
+		t.Fatalf("expected 0 open nodes after IntentAnswers, got %+v", analysis.IntentGraph.OpenNodes())
+	}
+	if analysis.IntentGraph.NodeAtLine(3).Trace.Stage != "user" {
+		t.Fatalf("expected line 3 stage=user, got %+v", analysis.IntentGraph.NodeAtLine(3).Trace)
+	}
+
+	// Verify locked replay of user-answered analysis succeeds cleanly with 0 requests.
+	replayed, err := Analyze(context.Background(), src, AnalyzeOptions{
+		Config: cfg,
+		Saved:  analysis,
+		Locked: true,
+	})
+	if err != nil {
+		t.Fatalf("locked replay of user-answered analysis failed: %v", err)
+	}
+	if replayed.Canonical != analysis.Canonical {
+		t.Fatalf("replay canonical mismatch:\ngot:\n%s\nwant:\n%s", replayed.Canonical, analysis.Canonical)
+	}
+}
+
+func TestIntentGraphMultiLineParagraphs(t *testing.T) {
+	src := `Open "orders.json" as json into orders,
+keep only the ones where total > 100,
+and print them.
+
+let's start done_count at 1
+say "finished"
+`
+	g := BuildIntentGraph(src, nil)
+	para := g.NodeAtLine(1)
+	if para == nil || para.Role != "prose.paragraph" || para.Slots["lines"] != "1-3" {
+		t.Fatalf("expected lines 1-3 merged into prose.paragraph, got %+v", para)
+	}
+	if g.NodeAtLine(5) == nil || g.NodeAtLine(5).Status != IntentSettled {
+		t.Fatalf("expected blank-line-separated line 5 settled by Pass 1, got %+v", g.NodeAtLine(5))
+	}
+
+	calls := 0
+	tr := &stubNeuralTranslator{
+		name: "stub-para",
+		fn: func(req NeuralRequest) ([]NeuralCandidate, error) {
+			calls++
+			if req.Line != 1 {
+				t.Errorf("expected neural call only on merged paragraph line 1, got line %d", req.Line)
+			}
+			return []NeuralCandidate{{
+				Kind: "lower",
+				Lines: []string{
+					"read $STR0 as json called orders",
+					"keep orders where total > $NUM0",
+					"show orders",
+				},
+				Confidence: 0.98,
+			}}, nil
+		},
+	}
+	cfg := sosconfig.Effective{Interpretation: "semantic", Runtime: "explicit", Requests: 0}
+	analysis, err := Analyze(context.Background(), src, AnalyzeOptions{Config: cfg, Neural: tr})
+	if err != nil {
+		t.Fatalf("Analyze multi-line paragraph failed: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("expected 1 neural call for merged paragraph, got %d", calls)
+	}
+	for _, want := range []string{
+		`read "orders.json" as json called orders`,
+		`keep orders where total > 100`,
+		`show orders`,
+		`make done_count 1`,
+		`show "finished"`,
+	} {
+		if !strings.Contains(analysis.Canonical, want) {
+			t.Fatalf("canonical missing %q:\n%s", want, analysis.Canonical)
+		}
+	}
+}
+
+

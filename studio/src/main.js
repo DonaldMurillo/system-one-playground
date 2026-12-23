@@ -5,6 +5,7 @@ import { normalizeCatalog, searchEntries, searchLibraries, enabledView, libraryV
 import { installLanguageServices, diagnosticColumn } from './lsp.js'
 import { actionFailureContracts, failureOutput } from './failures.js'
 import { streamCanStop, streamElapsed, streamSubtitle, streamSummary } from './streams.js'
+import { normalizeIntentPayload, intentGraphSteps, intentGraphEntities, intentNodeRelations, intentStatusBadge } from './intent_graph.js'
 import * as monaco from 'monaco-editor'
 import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
 import { registerSOSLanguage } from './sos.js'
@@ -160,7 +161,7 @@ function renderDiagnostics() {
 
 let checkTimer = null
 let diagnosticEpoch = 0
-editor.onDidChangeModelContent(() => { scheduleCheck(); invalidateAnalysis(); scheduleVocabulary() })
+editor.onDidChangeModelContent(() => { scheduleCheck(); invalidateAnalysis(); scheduleVocabulary(); scheduleIntentGraph() })
 function scheduleCheck() {
   clearTimeout(checkTimer)
   checkTimer = setTimeout(async () => {
@@ -530,6 +531,7 @@ function renderInterpretationError(e) {
     u.textContent = usageLine(e.analysis.usage)
     host.appendChild(u)
     for (const d of e.analysis.diagnostics || []) host.appendChild(interpDiagnostic(d))
+    if (e.analysis.intent_graph) updateIntentGraphFromPayload({ intentGraph: e.analysis.intent_graph })
   }
 }
 
@@ -538,6 +540,9 @@ function renderInterpretation(result, version) {
   host.classList.remove('is-stale')
   host.innerHTML = ''
   const a = result.analysis || {}
+  if (result.intentGraph || a.intent_graph) {
+    updateIntentGraphFromPayload({ intentGraph: result.intentGraph || a.intent_graph, intentSummary: result.intentSummary })
+  }
   const meta = document.createElement('p')
   meta.className = 'interp-meta'
   const bits = []
@@ -1180,11 +1185,214 @@ $('save').addEventListener('click', async () => {
   } catch (e) { showOutput('', 'save failed: ' + e.message) }
 })
 
+// ---- live IntentGraph introspection ----
+
+const intentState = { seq: 0, timer: null, abort: null, data: null, error: null, loading: false, dirty: true }
+const intentPanelActive = () => $('panel-intent')?.classList.contains('is-active')
+
+function scheduleIntentGraph() {
+  intentState.dirty = true
+  if (!intentPanelActive()) return
+  clearTimeout(intentState.timer)
+  intentState.timer = setTimeout(refreshIntentGraph, 300)
+}
+
+function updateIntentGraphFromPayload(raw) {
+  const norm = normalizeIntentPayload(raw)
+  if (!norm) return
+  intentState.data = norm
+  intentState.error = null
+  intentState.dirty = false
+  renderIntentGraph()
+}
+
+async function refreshIntentGraph() {
+  clearTimeout(intentState.timer)
+  const seq = ++intentState.seq
+  const abort = new AbortController()
+  if (intentState.abort) intentState.abort.abort()
+  intentState.abort = abort
+  intentState.dirty = false
+  intentState.loading = true
+  intentState.error = null
+  renderIntentGraph()
+  try {
+    const r = await api('/api/lsp', { source: editor.getValue(), method: 'sos/intentGraph' }, 'POST', abort.signal)
+    if (seq !== intentState.seq) return
+    const norm = normalizeIntentPayload(r && r.result)
+    if (norm) intentState.data = norm
+    else intentState.error = new Error('unrecognized IntentGraph payload')
+  } catch (e) {
+    if (seq !== intentState.seq || e.name === 'AbortError') return
+    intentState.error = e
+  } finally {
+    if (seq === intentState.seq) {
+      intentState.loading = false
+      intentState.abort = null
+      renderIntentGraph()
+    }
+  }
+}
+
+function renderIntentGraph() {
+  const host = $('intent-graph')
+  const badge = $('intent-count')
+  if (!host) return
+  host.innerHTML = ''
+  if (intentState.error) {
+    const p = document.createElement('p')
+    p.className = 'interp-error'
+    p.textContent = intentState.error.message || 'failed to inspect IntentGraph'
+    host.appendChild(p)
+    return
+  }
+  if (!intentState.data) {
+    const p = document.createElement('p')
+    p.className = 'interp-none'
+    p.textContent = intentState.loading ? 'Inspecting program IntentGraph…' : 'Open the Intent Graph tab to inspect program structure.'
+    host.appendChild(p)
+    if (badge) { badge.textContent = ''; badge.className = 'count is-clear' }
+    return
+  }
+  const { graph, summary } = intentState.data
+  const openCount = (summary.needs_info || 0) + (summary.ambiguous || 0) + (summary.unparsed || 0)
+  if (badge) {
+    badge.textContent = openCount > 0 ? String(openCount) : ''
+    badge.className = openCount > 0 ? 'count' : 'count is-clear'
+  }
+
+  // Program Envelope
+  const env = summary.envelope || {}
+  const envBox = document.createElement('div')
+  envBox.className = 'ig-envelope'
+  const addPill = (label, val, warn = false) => {
+    const el = document.createElement('span')
+    el.className = warn ? 'ig-pill ig-pill-warn' : 'ig-pill'
+    const strong = document.createElement('strong')
+    strong.textContent = label
+    el.append(strong, document.createTextNode(' ' + val))
+    envBox.appendChild(el)
+  }
+  addPill('lifecycle', env.bound ? `${env.lifecycle || 'one_shot'} (${env.bound})` : (env.lifecycle || 'one_shot'))
+  addPill('surface', env.surface || 'silent')
+  addPill('steps', `${summary.settled || 0}/${summary.total_steps || 0} settled`)
+  if ((env.effects || []).length) addPill('effects', env.effects.join(', '))
+  if ((env.safety || []).length) addPill('safety', env.safety.join(', '), true)
+  if (summary.needs_neural) addPill('pass 2', 'local neural', false)
+  if (summary.needs_system_one) addPill('pass 3', 'System One', true)
+  host.appendChild(envBox)
+
+  // Open questions
+  if ((summary.open_questions || []).length) {
+    const qBox = document.createElement('div')
+    qBox.className = 'ig-questions'
+    const title = document.createElement('strong')
+    title.textContent = `Open questions (${summary.open_questions.length})`
+    const ul = document.createElement('ul')
+    for (const q of summary.open_questions) {
+      const li = document.createElement('li')
+      li.textContent = q
+      ul.appendChild(li)
+    }
+    qBox.append(title, ul)
+    host.appendChild(qBox)
+  }
+
+  // Entities (WHO)
+  const entities = intentGraphEntities(graph)
+  if (entities.length) {
+    const h = document.createElement('div')
+    h.className = 'ig-section-title'
+    h.textContent = `Entities (${entities.length})`
+    const wrap = document.createElement('div')
+    wrap.className = 'ig-entities'
+    for (const e of entities) {
+      const tag = document.createElement('span')
+      tag.className = 'ig-entity'
+      const name = e.slots?.name || e.id.replace(/^entity:/, '')
+      tag.textContent = `${name} · ${e.role || 'var'}`
+      wrap.appendChild(tag)
+    }
+    host.append(h, wrap)
+  }
+
+  // Steps & Modifiers
+  const steps = intentGraphSteps(graph)
+  const sh = document.createElement('div')
+  sh.className = 'ig-section-title'
+  sh.textContent = `Program Nodes (${steps.length})`
+  host.appendChild(sh)
+  for (const n of steps) {
+    const card = document.createElement('article')
+    card.className = 'ig-node'
+    const head = document.createElement('div')
+    head.className = 'ig-node-head'
+    if (n.line) {
+      const jump = document.createElement('button')
+      jump.className = 'trace-jump'
+      jump.textContent = `L${n.line}`
+      jump.addEventListener('click', () => {
+        editor.revealLineInCenter(n.line)
+        editor.setPosition({ lineNumber: n.line, column: 1 })
+        editor.focus()
+      })
+      head.appendChild(jump)
+    }
+    const role = document.createElement('span')
+    role.className = 'ig-role'
+    role.textContent = n.role || n.kind
+    const st = intentStatusBadge(n.status)
+    const sb = document.createElement('span')
+    sb.className = `ig-badge ${st.cls}`
+    sb.textContent = st.label
+    head.append(role, sb)
+    if (n.trace?.stage) {
+      const stage = document.createElement('span')
+      stage.className = 'ig-stage'
+      stage.textContent = n.trace.engine ? `${n.trace.stage} (${n.trace.engine})` : n.trace.stage
+      head.appendChild(stage)
+    }
+    card.appendChild(head)
+    if (n.source) {
+      const src = document.createElement('p')
+      src.className = 'ig-src'
+      src.textContent = n.source
+      card.appendChild(src)
+    }
+    if ((n.lowering || []).length && n.lowering.join('\n') !== n.source) {
+      const low = document.createElement('pre')
+      low.className = 'ig-lowering'
+      low.textContent = n.lowering.join('\n')
+      card.appendChild(low)
+    }
+    if (n.message && n.status !== 'settled') {
+      const msg = document.createElement('p')
+      msg.className = 'ig-msg'
+      msg.textContent = n.message
+      card.appendChild(msg)
+    }
+    const rels = intentNodeRelations(graph, n.id)
+    if (rels.length) {
+      const relBox = document.createElement('div')
+      relBox.className = 'ig-rels'
+      for (const r of rels) {
+        const chip = document.createElement('span')
+        chip.className = 'ig-rel'
+        chip.textContent = r.label
+        relBox.appendChild(chip)
+      }
+      card.appendChild(relBox)
+    }
+    host.appendChild(card)
+  }
+}
+
 for (const tab of document.querySelectorAll('.tab')) {
   tab.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach((t) => {t.classList.toggle('is-active', t === tab);t.setAttribute('aria-selected',String(t===tab))})
     document.querySelectorAll('.panel').forEach((p) =>
       p.classList.toggle('is-active', p.id === `panel-${tab.dataset.tab}`))
+    if (tab.dataset.tab === 'intent' && (intentState.dirty || !intentState.data)) refreshIntentGraph()
   })
 }
 

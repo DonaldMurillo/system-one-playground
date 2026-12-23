@@ -19,14 +19,42 @@ const (
 	// SmolLM2-135M-Instruct on neural-prompt-v1 -> neural-output-v1.
 	DefaultSystemPrompt = "Translate the SysOneScript English utterance in TEXT into neural-output-v1 format (LOWER:, NEEDS_INFO:, RUNTIME_JUDGMENT:, or AMBIGUOUS:) using only the provided placeholders and scope."
 
-	// DefaultModelFilename is the canonical Q8_0 GGUF artifact filename searched
-	// in user cache and bundled directories.
+	// DefaultModelFilename is the canonical Q8_0 GGUF artifact filename.
 	DefaultModelFilename = "sos-english-q8_0.gguf"
+
+	// DefaultQ4Filename is the compact Q4_0 GGUF artifact filename preferred for
+	// faster CPU inference and ~50% lower RAM usage.
+	DefaultQ4Filename = "sos-english-q4_0.gguf"
 
 	// EnvModelPath overrides automatic model discovery. Set to "off" or "none"
 	// to explicitly disable local neural translation.
 	EnvModelPath = "SOS_NEURAL_MODEL"
 )
+
+// DefaultModelFilenames lists model filenames searched in precedence order.
+var DefaultModelFilenames = []string{
+	DefaultQ4Filename,
+	DefaultModelFilename,
+}
+
+// ReleaseModelSpec describes the official downloadable local English model
+// published on GitHub Releases for zero-setup `sos model install`.
+type ReleaseModelSpec struct {
+	Name        string
+	Filename    string
+	URL         string
+	SHA256      string
+	Description string
+}
+
+// DefaultReleaseModel holds the official release download coordinates.
+var DefaultReleaseModel = ReleaseModelSpec{
+	Name:        "smollm2-360m-sos-v4-q4_0",
+	Filename:    DefaultQ4Filename,
+	URL:         "https://github.com/DonaldMurillo/system-one-playground/releases/download/models-v4/sos-english-q4_0.gguf",
+	SHA256:      "4806f8c09b41daa888ceee02b872d442fe04cbcedb80976e6cff7063169e3df9",
+	Description: "SmolLM2-360M-Instruct fine-tuned for SysOneScript English-to-SOS v4 (Q4_0 hybrid, 219 MB, 141/141 benchmarks)",
+}
 
 // Translator wraps a loaded GGUF Model and implements sos.NeuralTranslator.
 type Translator struct {
@@ -36,8 +64,8 @@ type Translator struct {
 	maxNewTokens int
 }
 
-// OpenTranslator loads a Q8_0 GGUF file and warms the constant ChatML system
-// prompt KV prefix so repeated translations skip system-prompt prefill.
+// OpenTranslator loads a Q4_0 or Q8_0 GGUF file and warms the constant ChatML
+// system prompt KV prefix so repeated translations skip system-prompt prefill.
 func OpenTranslator(path string) (*Translator, error) {
 	m, err := LoadModel(path)
 	if err != nil {
@@ -69,7 +97,7 @@ func (t *Translator) systemPrefix() string {
 }
 
 // FormatChatML wraps a neural-prompt-v1 user prompt in the exact ChatML template
-// expected by SmolLM2-135M-Instruct.
+// expected by SmolLM2-135M/360M-Instruct.
 func (t *Translator) FormatChatML(userPrompt string) string {
 	return t.systemPrefix() + userPrompt + "<|im_end|>\n<|im_start|>assistant\n"
 }
@@ -103,12 +131,12 @@ func DefaultCacheDir() (string, error) {
 	return filepath.Join(dir, "sysonescript", "models"), nil
 }
 
-// ResolveModelPath discovers a local Q8_0 GGUF model without requiring manual
-// environment configuration. Precedence:
+// ResolveModelPath discovers a local Q4_0 or Q8_0 GGUF model without requiring
+// manual environment configuration. Precedence:
 //  1. explicit flag value (if "off"/"none", disables discovery)
 //  2. SOS_NEURAL_MODEL environment variable (if "off"/"none", disables discovery)
-//  3. Per-user cache directory (~/.cache/sysonescript/models/sos-english-q8_0.gguf)
-//  4. Bundled beside the sos executable (<exeDir>/models/sos-english-q8_0.gguf)
+//  3. Per-user cache directory (~/.cache/sysonescript/models/sos-english-{q4_0,q8_0}.gguf)
+//  4. Bundled beside the sos executable (<exeDir>/models/sos-english-{q4_0,q8_0}.gguf)
 func ResolveModelPath(explicit string) string {
 	cand := strings.TrimSpace(explicit)
 	if cand == "" {
@@ -123,15 +151,19 @@ func ResolveModelPath(explicit string) string {
 	}
 
 	if cacheDir, err := DefaultCacheDir(); err == nil {
-		p := filepath.Join(cacheDir, DefaultModelFilename)
-		if fileExists(p) {
-			return p
+		for _, fn := range DefaultModelFilenames {
+			p := filepath.Join(cacheDir, fn)
+			if fileExists(p) {
+				return p
+			}
 		}
 	}
 	if exe, err := os.Executable(); err == nil {
-		p := filepath.Join(filepath.Dir(exe), "models", DefaultModelFilename)
-		if fileExists(p) {
-			return p
+		for _, fn := range DefaultModelFilenames {
+			p := filepath.Join(filepath.Dir(exe), "models", fn)
+			if fileExists(p) {
+				return p
+			}
 		}
 	}
 	return ""

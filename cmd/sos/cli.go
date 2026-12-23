@@ -36,6 +36,7 @@ commands:
                                       build a standalone executable
   module check|generate DEFINITION    inspect an external module definition
   module describe|doctor MODULE       inspect or preflight a registered module
+  model status|path|install|verify    manage the local English neural model
   vocabulary [FILE] [--json] [--query TEXT] [--library PATH]
                                       offline dictionary of callable vocabulary
   capabilities [--json]                 report platform timing capabilities
@@ -44,7 +45,7 @@ commands:
   version                             print the SysOneScript version
 `
 
-const runUsage = `usage: sos run [--model M] [--neural-model PATH] [--max-calls N] [--timeout D] [--record PATH] [--replay PATH] [--resolution PATH] [--save-resolution PATH] [--stream-control ADDRESS] [--stream-session ID] FILE [-- SCRIPT_ARGS]
+const runUsage = `usage: sos run [--interactive] [--model M] [--neural-model PATH] [--max-calls N] [--timeout D] [--record PATH] [--replay PATH] [--resolution PATH] [--save-resolution PATH] [--stream-control ADDRESS] [--stream-session ID] FILE [-- SCRIPT_ARGS]
 
 .env is loaded from the current directory; its values are never printed.
 Run flags must precede script arguments. SCRIPT_ARGS are parsed against the
@@ -98,6 +99,8 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		return cmdBuild(rest, stdout, stderr)
 	case "module":
 		return cmdModule(rest, stdout, stderr)
+	case "model":
+		return cmdModel(rest, stdout, stderr)
 	case "capabilities":
 		return cmdCapabilities(rest, stdout, stderr)
 	case "lsp":
@@ -176,6 +179,7 @@ func cmdModule(args []string, stdout, stderr io.Writer) int {
 }
 
 type runOptions struct {
+	interactive    bool
 	model          string
 	neuralModel    string
 	maxCalls       string
@@ -189,7 +193,7 @@ type runOptions struct {
 }
 
 func isRunFlag(arg string) bool {
-	for _, f := range []string{"--model", "--neural-model", "--max-calls", "--timeout", "--record", "--replay", "--resolution"} {
+	for _, f := range []string{"-i", "--interactive", "--model", "--neural-model", "--max-calls", "--timeout", "--record", "--replay", "--resolution"} {
 		if arg == f || strings.HasPrefix(arg, f+"=") {
 			return true
 		}
@@ -228,6 +232,9 @@ parse:
 		case arg == "-h" || arg == "--help":
 			fmt.Fprint(stdout, runUsage)
 			return 0
+		case arg == "-i" || arg == "--interactive":
+			opts.interactive = true
+			i++
 		case arg == "--model" || strings.HasPrefix(arg, "--model="):
 			var ok bool
 			if i, ok = take(&opts.model, i); !ok {
@@ -380,10 +387,18 @@ parse:
 		return 1
 	}
 	fromCache := false
-	if saved == nil && opts.replay == "" && opts.record == "" {
+	if saved == nil && !opts.interactive && opts.replay == "" && opts.record == "" {
 		if cached := loadCachedResolution(program.Source, policy, opts.model); cached != nil {
 			saved = cached
 			fromCache = true
+		}
+	}
+	var intentAnswers map[int]string
+	if opts.interactive && saved == nil && policy.Interpretation != "canonical" {
+		intentAnswers, err = collectIntentAnswers(program.Source, program.Modules, cliStdin, stderr)
+		if err != nil {
+			fmt.Fprintf(stderr, "sos: run: %v\n", err)
+			return 1
 		}
 	}
 	neuralTr, neuralErr := maybeOpenNeuralTranslator(opts.neuralModel, policy, program.Source, program.Modules, saved != nil)
@@ -393,18 +408,19 @@ parse:
 	}
 	result, runErr := sos.Run(ctx, program, sos.Options{
 		Resolution: saved, Locked: saved != nil && !fromCache,
-		Dir:         dir,
-		Args:        selection.Values,
-		CommandPath: selection.Path,
-		Stdin:       os.Stdin,
-		Stdout:      stdout,
-		Stderr:      stderr,
-		MaxCalls:    maxCalls,
-		Model:       opts.model,
-		Neural:      neuralTr,
-		Record:      opts.record,
-		Replay:      opts.replay,
-		Streams:     streamController,
+		Dir:           dir,
+		Args:          selection.Values,
+		CommandPath:   selection.Path,
+		Stdin:         os.Stdin,
+		Stdout:        stdout,
+		Stderr:        stderr,
+		MaxCalls:      maxCalls,
+		Model:         opts.model,
+		Neural:        neuralTr,
+		IntentAnswers: intentAnswers,
+		Record:        opts.record,
+		Replay:        opts.replay,
+		Streams:       streamController,
 		OnStreamEvent: func(event sos.StreamEvent) {
 			if streamControl != nil {
 				streamControl.event(event)

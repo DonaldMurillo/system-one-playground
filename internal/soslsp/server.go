@@ -143,6 +143,8 @@ func (s *server) handleMessage(body []byte) (bool, error) {
 	switch msg.Method {
 	case "sos/analyze":
 		s.sosAnalyze(msg.ID, msg.Params)
+	case "sos/intentGraph":
+		s.sosIntentGraph(msg.ID, msg.Params)
 	case "sos/vocabulary":
 		s.sosVocabulary(msg.ID, msg.Params)
 	case "initialize":

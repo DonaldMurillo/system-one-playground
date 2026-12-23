@@ -519,7 +519,7 @@ func Parse(source string) (*Program, []Diagnostic) {
 						ds = append(ds, Diagnostic{c.Line, 1, "unexpected line under this stream construction: " + c.Text})
 					}
 				}
-			} else {
+			} else if s.Kind != "invalid" {
 				for _, c := range s.Body {
 					if !block && c.Kind != "handler" && !fileContinuationAllowed(s.Kind, c.Kind) {
 						ds = append(ds, Diagnostic{c.Line, 1, "only on handlers may follow this operation"})

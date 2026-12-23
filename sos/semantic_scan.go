@@ -78,12 +78,13 @@ type semLine struct {
 }
 
 type semNode struct {
-	line     *semLine
-	text     string
-	role     string // canonical | semantic | criterion | unknown
-	form     string // canonical kind or registry form id
-	m        []string
-	children []*semNode
+	line       *semLine
+	extraLines []int
+	text       string
+	role       string // canonical | semantic | criterion | unknown
+	form       string // canonical kind or registry form id
+	m          []string
+	children   []*semNode
 }
 
 type semanticScan struct {
@@ -245,6 +246,111 @@ func (s *semanticScan) applyVocabulary(v *fileVocab) {
 	}
 	walk(s.nodes)
 	s.diagnostics = dropReclassifiedDiagnostics(s.diagnostics, fixed)
+}
+
+// mergeEnglishParagraphs joins consecutive unknown English lines at the same
+// indentation (with no blank line between them and no indented children) when
+// they form a single wrapped prose paragraph. Blank lines always break
+// paragraphs, and standalone straight-English single-line statements remain
+// individual lines.
+func (s *semanticScan) mergeEnglishParagraphs() {
+	if s == nil {
+		return
+	}
+	dropped := map[int]string{}
+	var walk func([]*semNode) []*semNode
+	walk = func(nodes []*semNode) []*semNode {
+		if len(nodes) == 0 {
+			return nodes
+		}
+		out := make([]*semNode, 0, len(nodes))
+		for i := 0; i < len(nodes); i++ {
+			cur := nodes[i]
+			cur.children = walk(cur.children)
+			if cur.role == "unknown" && len(cur.children) == 0 && !strings.HasSuffix(cur.text, ":") {
+				lastLine := cur.line.num
+				lastText := cur.text
+				for i+1 < len(nodes) {
+					next := nodes[i+1]
+					if next.role != "unknown" || len(next.children) != 0 || next.line.indent != cur.line.indent {
+						break
+					}
+					if next.line.num != lastLine+1 || strings.HasSuffix(next.text, ":") {
+						break
+					}
+					if !shouldJoinEnglishParagraph(lastText, next.text) {
+						break
+					}
+					cur.text = cur.text + " " + next.text
+					cur.extraLines = append(cur.extraLines, next.line.num)
+					dropped[next.line.num] = next.text
+					lastLine = next.line.num
+					lastText = next.text
+					i++
+				}
+			}
+			out = append(out, cur)
+		}
+		return out
+	}
+	s.nodes = walk(s.nodes)
+	if len(dropped) > 0 {
+		s.diagnostics = dropReclassifiedDiagnostics(s.diagnostics, dropped)
+	}
+}
+
+func shouldJoinEnglishParagraph(prevText, nextText string) bool {
+	p := strings.TrimSpace(prevText)
+	if p == "" || strings.TrimSpace(nextText) == "" {
+		return false
+	}
+	// Explicit continuation punctuation (wrapped clause).
+	if strings.HasSuffix(p, ",") || strings.HasSuffix(p, ";") {
+		return true
+	}
+	lowerPrev := strings.ToLower(p)
+	for _, suf := range []string{" and", " or", " then", " while", " where", " into", " to", " as", " by", " from", " with", " for"} {
+		if strings.HasSuffix(lowerPrev, suf) {
+			return true
+		}
+	}
+	// Multi-sentence prose paragraph: consecutive sentences ending with "." that
+	// are not standalone Pass 1 straight-English single-line statements.
+	if strings.HasSuffix(p, ".") {
+		if !isPass1StraightOrDirective(p) && !isPass1StraightOrDirective(nextText) {
+			return true
+		}
+	}
+	return false
+}
+
+func isPass1StraightOrDirective(text string) bool {
+	mask := MaskEnglishLiterals(text)
+	norm := normalizeEnglishClause(mask.Masked)
+	return intentContinuousModRe.MatchString(norm) ||
+		intentUISurfaceModRe.MatchString(norm) ||
+		intentConsoleModRe.MatchString(norm) ||
+		intentDeleteFolderRe.MatchString(norm) ||
+		intentBareSaveRe.MatchString(norm) ||
+		intentAmbigSortRe.MatchString(norm) ||
+		intentSayStrRe.MatchString(norm) ||
+		intentSayVarRe.MatchString(norm) ||
+		intentStartVarRe.MatchString(norm) ||
+		intentStoreVarRe.MatchString(norm) ||
+		intentIncRe.MatchString(norm) ||
+		intentAddToRe.MatchString(norm) ||
+		intentDecRe.MatchString(norm) ||
+		intentSubFromRe.MatchString(norm) ||
+		intentResetVarRe.MatchString(norm) ||
+		intentMulDestLastRe.MatchString(norm) ||
+		intentAddDestLastRe.MatchString(norm) ||
+		intentSubDestLastRe.MatchString(norm) ||
+		intentDivDestLastRe.MatchString(norm) ||
+		intentMathFirstRe.MatchString(norm) ||
+		intentWaitDurRe.MatchString(norm) ||
+		intentWaitUnitRe.MatchString(norm) ||
+		intentRemoveFileRe.MatchString(norm) ||
+		intentStopRe.MatchString(norm)
 }
 
 // applyNeural promotes remaining unknown nodes to neural translation targets

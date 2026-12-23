@@ -399,6 +399,10 @@ var (
 		"jobs", "sensors", "articles", "payments", "employees", "issues",
 		"bookings", "products", "entries", "metrics", "events", "rows",
 		"messages", "packages", "devices", "sessions", "accounts", "incidents",
+		"orders", "tickets", "users", "tasks", "notes", "reports",
+		"requests", "responses", "logs", "items", "contacts", "projects",
+		"builds", "releases", "leads", "deals", "shipments", "refunds",
+		"reviews", "comments", "profiles", "assets", "expenses", "receipts",
 	}
 	groupNames = []string{
 		"grouped", "buckets", "by_group", "clusters", "sections", "batches", "summaries",
@@ -419,10 +423,23 @@ var (
 		"total", "limit", "threshold", "retries", "budget", "counter", "rate",
 		"price", "tax", "score", "age", "depth", "balance", "attempts", "queue_size",
 		"temp", "load", "width", "height", "offset", "capacity", "qty", "cost",
+		"remaining", "subtotal", "profit", "savings", "credits", "net", "discount",
+		"quota", "margin", "revenue", "fee", "bonus", "penalty", "delta", "ratio",
+		"factor", "weight", "radius", "distance", "speed", "elapsed", "steps",
+		"points", "hits", "misses", "errors", "warnings", "passed", "failed_count",
+		"pending_count", "active_count", "usage", "available", "allocated", "reserved",
+		"minimum", "maximum", "average", "median", "sum", "diff", "product", "share",
+		"percent", "target", "baseline", "stride", "window", "batch_size", "workers",
+		"shards", "replicas", "latency_ms", "throughput", "memory_mb", "disk_gb",
+		"seats", "stock", "inventory", "units", "hours", "minutes", "days", "weeks",
+		"points_left", "funds", "spend", "cap", "floor", "ceiling", "rank", "index",
 	}
 	textVars = []string{
 		"greeting", "summary", "message", "note", "banner", "label", "headline",
 		"body", "content", "payload", "raw_text", "notice", "reply", "output_text",
+		"draft", "memo", "caption", "status_msg", "alert_text", "comment", "reason",
+		"prompt", "snippet", "transcript", "digest", "announcement", "tagline",
+		"subject", "description", "feedback", "report_text", "footer", "header",
 	}
 	jsonFiles = []string{
 		"data/invoices.json", "data/alerts.json", "input/customers.json",
@@ -1045,7 +1062,7 @@ func genV1Single(rng *rand.Rand) rawExample {
 }
 
 func genV1Chained(rng *rand.Rand) rawExample {
-	switch rng.Intn(8) {
+	switch rng.Intn(10) {
 	case 0: // inline conditional (both clause orders + decoy strings + "once"/"provided"/"has gone beyond")
 		v := pick(rng, scalarVars)
 		n := pick(rng, smallInts)
@@ -1136,6 +1153,50 @@ func genV1Chained(rng *rand.Rand) rawExample {
 		return rawExample{
 			tier: "v1_chained", category: "collections", setupSOS: fmt.Sprintf(`read "%s.json" as json called %s`, col, col), english: eng, kind: "lower",
 			maskedSOS: []string{fmt.Sprintf("group %s by %s called %s", col, f, out), "show count of " + out},
+		}
+
+	case 7: // compound print bound variable + message
+		v := pick(rng, scalarVars)
+		msg := pick(rng, []string{"all good", "done", "check complete", "looks solid", "ready to go", "finished"})
+		tmpl := pick(rng, []string{
+			"take %s, print it out, and also tell the user %s",
+			"print %s and then say %s",
+			"output %s, and tell the user %s",
+			"show %s and also announce %s",
+			"display %s, then log %s",
+		})
+		eng := fmt.Sprintf(tmpl, v, quoteLit(rng, msg))
+		return rawExample{
+			tier: "v1_chained", category: "variables", setupSOS: fmt.Sprintf("make %s 10", v), english: eng, kind: "lower",
+			maskedSOS: []string{"show " + v, "show $STR0"},
+		}
+
+	case 8: // compound mutate variable + show it
+		v := pick(rng, scalarVars)
+		n := pick(rng, smallInts)
+		if n == 0 {
+			n = 5
+		}
+		if rng.Intn(2) == 0 {
+			tmpl := pick(rng, []string{
+				"bump %s up by %d and print it out",
+				"increase %s by %d, then show it",
+				"raise %s by %d and display it",
+			})
+			eng := fmt.Sprintf(tmpl, v, n)
+			return rawExample{
+				tier: "v1_chained", category: "variables", setupSOS: fmt.Sprintf("make %s 10", v), english: eng, kind: "lower",
+				maskedSOS: []string{fmt.Sprintf("assign %s %s + $NUM0", v, v), "show " + v},
+			}
+		}
+		tmpl := pick(rng, []string{
+			"decrease %s by %d and print it out",
+			"drop %s down by %d, then show it",
+		})
+		eng := fmt.Sprintf(tmpl, v, n)
+		return rawExample{
+			tier: "v1_chained", category: "variables", setupSOS: fmt.Sprintf("make %s 50", v), english: eng, kind: "lower",
+			maskedSOS: []string{fmt.Sprintf("assign %s %s - $NUM0", v, v), "show " + v},
 		}
 
 	default: // when + stop

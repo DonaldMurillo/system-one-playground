@@ -619,6 +619,9 @@ func (a *semanticAnalysis) doNeural(n *semNode, scope *semScope, parentBlock str
 			return
 		}
 		a.edits[n.line.num] = semanticEdit{repl: rawLines, mapTo: n.line.num}
+		for _, ln := range n.extraLines {
+			a.edits[ln] = semanticEdit{repl: nil, mapTo: n.line.num}
+		}
 		lastForm := applyLoweredCanonicalEffects(scope, unindented)
 		if len(n.children) > 0 {
 			childScope := scopeForNeuralChildren(unindented, lastForm, scope)

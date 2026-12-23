@@ -199,8 +199,8 @@ casual_in = DATA_DIR / "casual_eval_prompts.jsonl"
 if casual_in.exists():
     run_eval_file(casual_in, OUT_DIR / "casual_predictions.jsonl")
 
-# --- Convert directly to Q8_0 GGUF in pure Python (~10s, zero C++ build!) ---
-print("[gguf] converting directly to Q8_0 GGUF...", flush=True)
+# --- Convert to Q8_0 and hybrid Q4_0 GGUF in pure Python (~15s, zero C++ build!) ---
+print("[gguf] converting to Q8_0 and hybrid Q4_0 GGUF...", flush=True)
 run_sh(
     """
 pip -q install gguf
@@ -208,11 +208,25 @@ if [ ! -d /content/llama.cpp ]; then
   git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /content/llama.cpp
 fi
 python3 /content/llama.cpp/convert_hf_to_gguf.py /content/sos_work/hf_model --outfile /content/sos_work/out/sos-english-q8_0.gguf --outtype q8_0
+if [ -f /content/sos_work/quantize_q4_0.py ]; then
+  python3 /content/sos_work/quantize_q4_0.py /content/sos_work/out/sos-english-q8_0.gguf /content/sos_work/out/sos-english-q4_0.gguf
+fi
 cd /content/sos_work/out
-sha256sum sos-english-q8_0.gguf > SHA256SUMS.txt
-ls -lh sos-english-q8_0.gguf SHA256SUMS.txt
+if [ -f sos-english-q4_0.gguf ]; then
+  sha256sum sos-english-q4_0.gguf sos-english-q8_0.gguf > SHA256SUMS.txt
+  ls -lh sos-english-q4_0.gguf sos-english-q8_0.gguf SHA256SUMS.txt
+else
+  sha256sum sos-english-q8_0.gguf > SHA256SUMS.txt
+  ls -lh sos-english-q8_0.gguf SHA256SUMS.txt
+fi
 """
 )
+
+artifacts = {
+    "q8_0": "sos-english-q8_0.gguf",
+}
+if (OUT_DIR / "sos-english-q4_0.gguf").exists():
+    artifacts["q4_0"] = "sos-english-q4_0.gguf"
 
 manifest = {
     "run_name": RUN_NAME,
@@ -225,9 +239,7 @@ manifest = {
     "val_examples": len(ds["validation"]),
     "train_loss": round(float(train_result.training_loss), 4),
     "eval_loss": round(float(eval_metrics["eval_loss"]), 4),
-    "artifacts": {
-        "q8_0": "sos-english-q8_0.gguf",
-    },
+    "artifacts": artifacts,
 }
 (OUT_DIR / "model_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 print(f"[done] total elapsed {time.time() - t0:.1f}s", flush=True)

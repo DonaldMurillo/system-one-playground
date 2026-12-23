@@ -53,6 +53,10 @@ type AnalyzeOptions struct {
 	// single validated neural lowering without escalating to Jev. Zero uses the
 	// default threshold (0.85).
 	NeuralMinConfidence float64 `json:"-"`
+	// IntentAnswers supplies explicit user answers keyed by 1-based source line
+	// for open IntentGraph nodes (needs_info or ambiguous) collected via
+	// interactive clarification (e.g. `sos run --interactive`).
+	IntentAnswers map[int]string `json:"-"`
 }
 
 // Interpretation is one resolved noncanonical sentence (or criterion
@@ -178,6 +182,7 @@ func Analyze(ctx context.Context, source string, opts AnalyzeOptions) (*Analysis
 		a.scan.applyVocabulary(opts.Modules.vocab)
 	}
 	if policy.interpretation != "canonical" {
+		a.scan.mergeEnglishParagraphs()
 		a.graph = buildIntentGraphFromScan(a.scan)
 		var savedLines map[int]bool
 		if opts.Saved != nil && len(opts.Saved.Decisions) > 0 {
@@ -607,6 +612,9 @@ func (a *semanticAnalysis) finishSemantic(n *semNode, cand semCandidate, conf fl
 			repl[0] += " " + tail
 		}
 		a.edits[n.line.num] = semanticEdit{repl: repl, mapTo: n.line.num}
+		for _, ln := range n.extraLines {
+			a.edits[ln] = semanticEdit{repl: nil, mapTo: n.line.num}
+		}
 	}
 	if explanation == "" {
 		explanation = a.explain(n, cand, conf, method, scope)

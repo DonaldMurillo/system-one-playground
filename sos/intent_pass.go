@@ -62,6 +62,7 @@ func BuildIntentGraph(source string, modules *ModuleTable) *IntentGraph {
 	if modules != nil && modules.vocab != nil {
 		scan.applyVocabulary(modules.vocab)
 	}
+	scan.mergeEnglishParagraphs()
 	return buildIntentGraphFromScan(scan)
 }
 
@@ -396,19 +397,28 @@ func (st *intentPassState) triageEnglishNode(n *semNode, scope *semScope, parent
 		return modID
 	}
 
-	// 2. Multi-sentence prose -> defer directly to Pass 2 (NeuralTranslator) while
-	//    still recording entity/pronoun discourse edges.
-	if isMultiSentenceProse(norm) {
+	// 2. Multi-sentence or multi-line wrapped prose -> defer directly to Pass 2
+	//    (NeuralTranslator) while still recording entity/pronoun discourse edges.
+	if len(n.extraLines) > 0 || isMultiSentenceProse(norm) {
+		role := "prose.multi_clause"
+		reason := "multi-clause prose deferred to Pass 2 neural translator"
+		var slots map[string]string
+		if len(n.extraLines) > 0 {
+			role = "prose.paragraph"
+			reason = "multi-line English paragraph deferred to Pass 2 neural translator"
+			slots = map[string]string{"lines": fmt.Sprintf("%d-%d", n.line.num, n.extraLines[len(n.extraLines)-1])}
+		}
 		st.graph.AddNode(&IntentNode{
 			ID:     stepID,
 			Kind:   IntentKindStep,
-			Role:   "prose.multi_clause",
+			Role:   role,
 			Line:   n.line.num,
 			Indent: n.line.indent,
 			Source: n.text,
 			Masked: mask.Masked,
+			Slots:  slots,
 			Status: IntentUnparsed,
-			Trace:  IntentTrace{Stage: "stage1_intent", Reason: "multi-clause prose deferred to Pass 2 neural translator"},
+			Trace:  IntentTrace{Stage: "stage1_intent", Reason: reason},
 		})
 		st.graph.AddEdge(parentID, stepID, EdgeContains, "")
 		st.linkKnownEntities(stepID, n.text, scope)
@@ -1001,10 +1011,128 @@ func mapCompareOpWord(w string) string {
 	}
 }
 
+// PromptChoicesForIntentNode returns human-friendly numbered options for an
+// open IntentGraph node (needs_info or ambiguous) suitable for CLI `--interactive`
+// or Studio quick-fix prompts.
+func PromptChoicesForIntentNode(node *IntentNode) []string {
+	if node == nil {
+		return nil
+	}
+	if node.Kind == IntentKindModifier && node.Role == "surface.ui" {
+		return []string{
+			"console — fall back to console output (stdout)",
+		}
+	}
+	switch node.Role {
+	case "fs.remove_folder":
+		mask := MaskEnglishLiterals(node.Source)
+		folder := mask.UnmaskText("$STR0")
+		return []string{
+			fmt.Sprintf("empty — remove empty folder %s (safe)", folder),
+			fmt.Sprintf("contents — remove folder %s including its contents (recursive)", folder),
+		}
+	case "io.write":
+		mask := MaskEnglishLiterals(node.Source)
+		src := node.Slots["source"]
+		dst := mask.UnmaskText(node.Slots["file"])
+		return []string{
+			fmt.Sprintf("json — save %s as json in %s", src, dst),
+			fmt.Sprintf("text — save %s as text in %s", src, dst),
+		}
+	}
+	if len(node.Candidates) > 0 {
+		choices := make([]string, 0, len(node.Candidates))
+		for _, c := range node.Candidates {
+			choices = append(choices, strings.Join(c, "; "))
+		}
+		return choices
+	}
+	return nil
+}
+
+func applyIntentAnswer(node *IntentNode, rawAnswer string) (lowering []string, absorbed bool, expl string, err error) {
+	ans := strings.TrimSpace(rawAnswer)
+	if ans == "" {
+		return nil, false, "", fmt.Errorf("empty clarification answer")
+	}
+	lower := strings.ToLower(ans)
+
+	if node.Kind == IntentKindModifier && node.Role == "surface.ui" {
+		switch lower {
+		case "1", "console", "terminal", "stdout", "cli", "yes", "fallback":
+			return nil, true, "user confirmed console output fallback for UI surface modifier", nil
+		default:
+			return nil, false, "", fmt.Errorf("unsupported surface choice %q (expected 1 or console)", ans)
+		}
+	}
+
+	switch node.Role {
+	case "fs.remove_folder":
+		mask := MaskEnglishLiterals(node.Source)
+		folder := mask.UnmaskText("$STR0")
+		switch lower {
+		case "1", "empty", "empty only", "safe", "only if empty":
+			return []string{"remove empty folder " + folder}, false, "user selected empty-folder removal policy", nil
+		case "2", "contents", "recursive", "all", "including contents", "including its contents":
+			return []string{"remove folder " + folder + " including its contents"}, false, "user selected recursive folder removal policy", nil
+		}
+	case "io.write":
+		mask := MaskEnglishLiterals(node.Source)
+		src := node.Slots["source"]
+		dst := mask.UnmaskText(node.Slots["file"])
+		switch lower {
+		case "1", "json":
+			return []string{fmt.Sprintf("save %s as json in %s", src, dst)}, false, "user selected json output format", nil
+		case "2", "text", "txt", "plain", "plain text":
+			return []string{fmt.Sprintf("save %s as text in %s", src, dst)}, false, "user selected text output format", nil
+		}
+	}
+
+	if len(node.Candidates) > 0 {
+		// 1-based numeric index selection.
+		idx := 0
+		if _, scanErr := fmt.Sscanf(lower, "%d", &idx); scanErr == nil && fmt.Sprintf("%d", idx) == lower {
+			if idx >= 1 && idx <= len(node.Candidates) {
+				return node.Candidates[idx-1], false, fmt.Sprintf("user selected option %d (%s)", idx, strings.Join(node.Candidates[idx-1], "; ")), nil
+			}
+			return nil, false, "", fmt.Errorf("choice %d out of range (1..%d)", idx, len(node.Candidates))
+		}
+		// Substring match against candidate lowerings (e.g. "asc"/"ascending"/"desc"/"descending").
+		var matched []int
+		for i, c := range node.Candidates {
+			joined := strings.ToLower(strings.Join(c, " "))
+			if joined == lower || strings.Contains(joined, lower) {
+				matched = append(matched, i)
+			}
+		}
+		if len(matched) == 1 {
+			c := node.Candidates[matched[0]]
+			return c, false, fmt.Sprintf("user selected %q (%s)", ans, strings.Join(c, "; ")), nil
+		}
+	}
+
+	// Fallback: accept valid canonical SysOneScript typed directly by the user.
+	customLines := strings.Split(ans, "\n")
+	if _, valErr := validateNeuralLoweringLines(customLines); valErr == nil {
+		return customLines, false, "user supplied explicit canonical SysOneScript", nil
+	}
+	return nil, false, "", fmt.Errorf("could not apply clarification answer %q for %s", ans, node.Role)
+}
+
+func (a *semanticAnalysis) settleIntentGap(line int, expl string) {
+	if a.graph == nil {
+		return
+	}
+	if gap := a.graph.Node(fmt.Sprintf("gap:%d", line)); gap != nil {
+		gap.Status = IntentSettled
+		gap.Trace = IntentTrace{Stage: "user", Confidence: 1.0, Reason: expl}
+	}
+}
+
 // doIntent executes a node triaged by Pass 1 (IntentGraph): straight lines lower
 // deterministically with 0 neural/Jev calls, modifiers absorb cleanly into the
-// program envelope, needs_info emits an immediate diagnostic, and ambiguous nodes
-// escalate to System One (Jev Choice).
+// program envelope, needs_info emits an immediate diagnostic (unless patched by
+// IntentAnswers), and ambiguous nodes escalate to System One (Jev Choice).
 func (a *semanticAnalysis) doIntent(n *semNode, scope *semScope, parentBlock string) {
 	if a.replay {
 		decision, ok := a.savedIdx[n.line.num]
@@ -1017,7 +1145,7 @@ func (a *semanticAnalysis) doIntent(n *semNode, scope *semScope, parentBlock str
 			a.savedProblem("decision source text for line %d does not match the source", n.line.num)
 			return
 		}
-		if decision.Method != "intent" && decision.Method != "neural" && decision.Method != "jev" && decision.Method != "memoized" {
+		if decision.Method != "intent" && decision.Method != "neural" && decision.Method != "jev" && decision.Method != "memoized" && decision.Method != "user" {
 			a.savedProblem("decision method %q is not valid for intent line %d", decision.Method, n.line.num)
 			return
 		}
@@ -1053,6 +1181,58 @@ func (a *semanticAnalysis) doIntent(n *semNode, scope *semScope, parentBlock str
 	if node == nil {
 		a.diagAt(n.line.num, "unknown construction: %s", n.text)
 		return
+	}
+
+	// Apply explicit interactive user answer before failing on NeedsInfo or calling Jev.
+	if a.opts.IntentAnswers != nil {
+		if ans, ok := a.opts.IntentAnswers[n.line.num]; ok && strings.TrimSpace(ans) != "" && (node.Status == IntentNeedsInfo || node.Status == IntentAmbiguous) {
+			lowering, absorbed, expl, err := applyIntentAnswer(node, ans)
+			if err != nil {
+				a.diagAt(n.line.num, "invalid clarification answer: %s", err.Error())
+				return
+			}
+			if absorbed {
+				a.edits[n.line.num] = semanticEdit{repl: nil, mapTo: n.line.num}
+				node.Status = IntentSettled
+				node.Trace = IntentTrace{Stage: "user", Confidence: 1.0, Reason: expl}
+				a.settleIntentGap(n.line.num, expl)
+				if root := a.graph.Root(); root != nil && node.Role == "surface.ui" {
+					root.Envelope.Surface = "console"
+				}
+				a.decisions = append(a.decisions, Interpretation{
+					Line:        n.line.num,
+					Source:      n.text,
+					Canonical:   "",
+					Candidate:   "user:" + node.Role,
+					Confidence:  1.0,
+					Method:      "user",
+					Explanation: expl + "; no neural or provider request was made",
+					UsageKnown:  true,
+				})
+				return
+			}
+			if _, valErr := validateNeuralLoweringLines(lowering); valErr != nil {
+				a.diagAt(n.line.num, "clarification produced invalid canonical SysOneScript: %s", valErr.Error())
+				return
+			}
+			cand := semCandidate{
+				id:             "user:" + node.Role,
+				meaning:        "lower to canonical SysOneScript: " + strings.Join(lowering, "; "),
+				lines:          lowering,
+				preserveIndent: true,
+			}
+			a.finishSemantic(n, cand, 1.0, "user", expl+"; no neural or provider request was made", scope, 0, true, 0, false)
+			node.Status = IntentSettled
+			node.Lowering = lowering
+			node.Trace = IntentTrace{Stage: "user", Confidence: 1.0, Reason: expl}
+			a.settleIntentGap(n.line.num, expl)
+			lastForm := applyLoweredCanonicalEffects(scope, lowering)
+			if len(n.children) > 0 {
+				childScope := scopeForNeuralChildren(lowering, lastForm, scope)
+				a.resolve(n.children, childScope, lastForm)
+			}
+			return
+		}
 	}
 
 	if node.Kind == IntentKindModifier {
