@@ -266,6 +266,35 @@ func (s *semanticScan) applyNeural() {
 	s.diagnostics = dropReclassifiedDiagnostics(s.diagnostics, fixed)
 }
 
+// applyIntentGraph promotes unknown nodes triaged by Pass 1 (settled straight
+// lines, envelope modifiers, immediate needs_info, or ambiguous Jev choices) to
+// role="intent", and promotes remaining unparsed nodes to role="neural" when a
+// local NeuralTranslator or matching saved decision is present.
+func (s *semanticScan) applyIntentGraph(g *IntentGraph, promoteNeural bool, savedLines map[int]bool) {
+	if g == nil {
+		return
+	}
+	fixed := map[int]string{}
+	var walk func([]*semNode)
+	walk = func(nodes []*semNode) {
+		for _, n := range nodes {
+			if n.role == "unknown" {
+				nd := g.NodeAtLine(n.line.num)
+				if nd != nil && (nd.Kind == IntentKindModifier || nd.Status == IntentSettled || nd.Status == IntentNeedsInfo || nd.Status == IntentAmbiguous) {
+					n.role, n.form = "intent", "intent"
+					fixed[n.line.num] = n.text
+				} else if promoteNeural || savedLines[n.line.num] {
+					n.role, n.form = "neural", "neural"
+					fixed[n.line.num] = n.text
+				}
+			}
+			walk(n.children)
+		}
+	}
+	walk(s.nodes)
+	s.diagnostics = dropReclassifiedDiagnostics(s.diagnostics, fixed)
+}
+
 // onlyCanonical reports whether every significant line is a canonical
 // construction, enabling the byte-preserving fast path.
 func (s *semanticScan) onlyCanonical() bool {

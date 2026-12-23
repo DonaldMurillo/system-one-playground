@@ -711,10 +711,21 @@ func (a *semanticAnalysis) doNeural(n *semNode, scope *semScope, parentBlock str
 	}
 
 	if len(valid) == 0 {
+		nd := a.graph.NodeAtLine(n.line.num)
 		switch {
 		case needsInfo != "":
+			if nd != nil {
+				nd.Status = IntentNeedsInfo
+				nd.Message = needsInfo
+				nd.Trace = IntentTrace{Stage: "neural", Engine: a.opts.Neural.Name(), Reason: needsInfo}
+			}
 			a.diagAt(n.line.num, "more information needed: %s", needsInfo)
 		case runtimeJudge != "":
+			if nd != nil {
+				nd.Status = IntentSubjective
+				nd.Message = runtimeJudge
+				nd.Trace = IntentTrace{Stage: "neural", Engine: a.opts.Neural.Name(), Reason: runtimeJudge}
+			}
 			a.diagAt(n.line.num, "sentence requires a declared runtime judgment criterion: %s", runtimeJudge)
 		case rejectReason != "":
 			a.diagAt(n.line.num, "local neural lowering rejected (%s): %s", rejectReason, n.text)
@@ -735,6 +746,11 @@ func (a *semanticAnalysis) doNeural(n *semNode, scope *semScope, parentBlock str
 		}
 		expl := fmt.Sprintf("resolved locally by neural translator %s (confidence %g, minimum %g); no provider request was made", a.opts.Neural.Name(), v.conf, minConf)
 		a.finishSemantic(n, cand, v.conf, "neural", expl, scope, 0, true, 0, false)
+		if nd := a.graph.NodeAtLine(n.line.num); nd != nil {
+			nd.Status = IntentSettled
+			nd.Lowering = v.lines
+			nd.Trace = IntentTrace{Stage: "neural", Engine: a.opts.Neural.Name(), Confidence: v.conf, Reason: expl}
+		}
 		lastForm := applyLoweredCanonicalEffects(scope, v.lines)
 		if len(n.children) > 0 {
 			childScope := scopeForNeuralChildren(v.lines, lastForm, scope)
@@ -771,6 +787,11 @@ func (a *semanticAnalysis) doNeural(n *semNode, scope *semScope, parentBlock str
 		expl = fmt.Sprintf("high-confidence Jev disambiguation reused from workspace cache (confidence %g); no provider request was made", conf)
 	}
 	a.finishSemantic(n, chosen, conf, method, expl, scope, inputTokens, usageKnown, 0, false)
+	if nd := a.graph.NodeAtLine(n.line.num); nd != nil {
+		nd.Status = IntentSettled
+		nd.Lowering = chosen.lines
+		nd.Trace = IntentTrace{Stage: method, Engine: a.model, Confidence: conf, Reason: expl}
+	}
 	lastForm := applyLoweredCanonicalEffects(scope, chosen.lines)
 	if len(n.children) > 0 {
 		childScope := scopeForNeuralChildren(chosen.lines, lastForm, scope)

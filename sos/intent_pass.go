@@ -1,0 +1,1149 @@
+package sos
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+var (
+	intentIdentRe      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	intentWordTokenRe  = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+	intentPoliteLeadRe = regexp.MustCompile(`^(?:please|just|go ahead and|now|next,?|then)\s+`)
+
+	// Top/sub modifier patterns (lifecycle & surface envelopes).
+	intentContinuousModRe = regexp.MustCompile(`^(?:keep running|run|loop|keep going)\s+(?:forever|until i stop it|until stopped|until interrupted|til the end of time|till the end of time)$`)
+	intentUISurfaceModRe  = regexp.MustCompile(`^(?:use|show this in|display this in|render in|make|build)\s+(?:a\s+)?(?:simple\s+|web\s+|browser\s+|interactive\s+)?ui$`)
+	intentConsoleModRe    = regexp.MustCompile(`^(?:use|log to|print to|output to)\s+(?:the\s+)?(?:console|terminal|stdout)(?:\s+output|\s+log)?$`)
+
+	// Immediate safety / needs_info patterns.
+	intentDeleteFolderRe = regexp.MustCompile(`^(?:wipe out|wipe|nuke|delete|remove|erase|get rid of|drop)\s+(?:the\s+)?(?:folder|directory)\s+\$STR0$`)
+	intentBareSaveRe     = regexp.MustCompile(`^(?:save|write|export|dump|store|persist)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:to|into|at)\s+\$STR0$`)
+
+	// Immediate ambiguity patterns.
+	intentAmbigSortRe = regexp.MustCompile(`^(?:sort|order|rank)\s+([A-Za-z_][A-Za-z0-9_]*)\s+by\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+
+	// Straight deterministic lowering patterns (0 ms, 0 neural calls).
+	intentSayStrRe      = regexp.MustCompile(`^(?:say|tell the user|echo|output|log|print out|announce|display(?:\s+message)?)\s+\$STR0$`)
+	intentSayVarRe      = regexp.MustCompile(`^(?:say|tell the user|echo|output|log|print out|announce|display)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentStartVarRe    = regexp.MustCompile(`^(?:let's\s+start|start|initialize|define|remember that|create)\s+(?:a\s+|the\s+|variable\s+(?:called\s+|named\s+)?)?([A-Za-z_][A-Za-z0-9_]*)\s+(?:at|to|as|is|with value)\s+(\$(?:NUM|STR)0)$`)
+	intentStoreVarRe    = regexp.MustCompile(`^(?:store|put)\s+(\$(?:NUM|STR)0)\s+in\s+(?:a\s+variable\s+(?:called|named)\s+)?([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentIncRe         = regexp.MustCompile(`^(?:bump|increase|raise)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:up\s+)?by\s+\$NUM0$`)
+	intentAddToRe       = regexp.MustCompile(`^add\s+\$NUM0\s+to\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentDecRe         = regexp.MustCompile(`^(?:decrease|drop|lower)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:down\s+)?by\s+\$NUM0$`)
+	intentSubFromRe     = regexp.MustCompile(`^subtract\s+\$NUM0\s+from\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentResetVarRe    = regexp.MustCompile(`^(?:reset|change|update)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:back\s+)?to\s+(\$(?:NUM|STR)0)$`)
+	intentMulDestLastRe = regexp.MustCompile(`^multiply\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:by|and)\s+([A-Za-z_][A-Za-z0-9_]*)\s+and\s+(?:save it as|save as|call it|store it in|store the result in)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentAddDestLastRe = regexp.MustCompile(`^(?:add|sum)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:and|to)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:and\s+(?:save it as|save as|call it|store it in|store the result in)|into)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentSubDestLastRe = regexp.MustCompile(`^subtract\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s+([A-Za-z_][A-Za-z0-9_]*)\s+and\s+(?:save it as|save as|call it|store it in|store the result in)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentDivDestLastRe = regexp.MustCompile(`^divide\s+([A-Za-z_][A-Za-z0-9_]*)\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\s+and\s+(?:save it as|save as|call it|store it in|store the result in)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentMathFirstRe   = regexp.MustCompile(`^(?:compute|calculate)\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\s+(times|multiplied by|plus|added to|minus|divided by)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentWaitDurRe     = regexp.MustCompile(`^(?:pause|sleep|wait|hold on|delay(?:\s+execution)?)\s+(?:(?:for|by)\s+)?\$DUR0$`)
+	intentWaitUnitRe    = regexp.MustCompile(`^(?:pause|sleep|wait|hold on|delay(?:\s+execution)?)\s+(?:(?:for|by)\s+)?\$NUM0\s+(seconds?|minutes?|milliseconds?|ms)$`)
+	intentRemoveFileRe  = regexp.MustCompile(`^(?:delete|remove|get rid of|trash|unlink|erase)\s+(?:the\s+)?file\s+\$STR0$`)
+	intentStopRe        = regexp.MustCompile(`^(?:abort|bail out|quit|exit|fail|halt)(?:\s+(?:immediately|execution|the script))?\s+with\s+(?:(?:error|message)\s+)?\$STR0$`)
+	intentForEachRe     = regexp.MustCompile(`^(?:go through|walk through|loop over|loop through|iterate over|iterate through|for|visit)\s+(?:every|each)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:in|inside)\s+([A-Za-z_][A-Za-z0-9_]*):?$`)
+	intentWhileGtRe     = regexp.MustCompile(`^(?:keep looping while|keep going while|keep running while|as long as|while)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:is over|is above|exceeds|is greater than)\s+\$NUM0:?$`)
+	intentRepeatRe      = regexp.MustCompile(`^(?:do this|do the following|run this block|loop|repeat)\s+\$NUM0\s+times:?$`)
+	intentDeadlineRe    = regexp.MustCompile(`^(?:give the next block at most|cap the next block at|limit the following block to|timebox the next block to|allow no more than)\s+\$DUR0(?:\s+for this block)?:?$`)
+	intentDeadlineAltRe = regexp.MustCompile(`^put a\s+\$DUR0\s+deadline on the next block:?$`)
+	intentWhenCmpRe     = regexp.MustCompile(`^(?:if|whenever|provided that)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(is over|is above|exceeds|is greater than|is at least|is no less than|is under|is below|is less than|is at most|is no more than|equals|is equal to|does not equal|contains|includes)\s+(\$(?:NUM|STR)0):?$`)
+	intentElseRe        = regexp.MustCompile(`^(?:else|otherwise|or else|if not):?$`)
+)
+
+// BuildIntentGraph runs Pass 1 (pure-Go structural, discourse, envelope, and
+// fast-path triage) over source without loading any neural model or contacting
+// Jev. Callers (CLI, LSP, Studio, Analyze) can inspect the graph to see who
+// each statement refers to, what envelope traits were inferred, which lines
+// settled deterministically, and whether neural or System One passes are needed.
+func BuildIntentGraph(source string, modules *ModuleTable) *IntentGraph {
+	clean := canonicalizeFileCompatibility(source)
+	scan := scanSemantic(clean)
+	if modules != nil && modules.vocab != nil {
+		scan.applyVocabulary(modules.vocab)
+	}
+	return buildIntentGraphFromScan(scan)
+}
+
+type intentPassState struct {
+	graph               *IntentGraph
+	surfaces            map[string]bool
+	hasContinuousSource bool
+	lastStepID          string
+	lastVar             string
+	lastCol             string
+}
+
+func buildIntentGraphFromScan(scan *semanticScan) *IntentGraph {
+	g := NewIntentGraph()
+	st := &intentPassState{
+		graph:    g,
+		surfaces: map[string]bool{},
+	}
+	if scan == nil {
+		return g
+	}
+	st.walk(scan.nodes, newSemScope(), g.RootID)
+	st.finalizeProgramEnvelope()
+	return g
+}
+
+func (st *intentPassState) ensureEntity(name, role string, line int) string {
+	if name == "" {
+		return ""
+	}
+	id := "entity:" + name
+	if existing := st.graph.Node(id); existing != nil {
+		if existing.Role == "var" && role != "var" && role != "" {
+			existing.Role = role
+		}
+		return id
+	}
+	st.graph.AddNode(&IntentNode{
+		ID:     id,
+		Kind:   IntentKindEntity,
+		Role:   orDefault(role, "var"),
+		Line:   line,
+		Status: IntentSettled,
+		Slots:  map[string]string{"name": name},
+		Trace:  IntentTrace{Stage: "stage1_intent", Confidence: 1.0},
+	})
+	return id
+}
+
+func (st *intentPassState) addEffect(effect string) {
+	if effect == "" {
+		return
+	}
+	root := st.graph.Root()
+	root.Envelope.Effects = appendUniqueSorted(root.Envelope.Effects, effect)
+}
+
+func (st *intentPassState) addSafety(flag string) {
+	if flag == "" {
+		return
+	}
+	root := st.graph.Root()
+	root.Envelope.Safety = appendUniqueSorted(root.Envelope.Safety, flag)
+}
+
+func (st *intentPassState) setLifecycle(lc, bound string) {
+	root := st.graph.Root()
+	// Lifecycle precedence: continuous > bounded > one_shot; unclear only if one_shot.
+	rank := map[string]int{"": 0, "one_shot": 1, "unclear": 2, "bounded": 3, "continuous": 4}
+	if rank[lc] > rank[root.Envelope.Lifecycle] {
+		root.Envelope.Lifecycle = lc
+		if bound != "" {
+			root.Envelope.Bound = bound
+		}
+	} else if lc == root.Envelope.Lifecycle && root.Envelope.Bound == "" && bound != "" {
+		root.Envelope.Bound = bound
+	}
+}
+
+func (st *intentPassState) recordSurface(s string) {
+	if s != "" {
+		st.surfaces[s] = true
+	}
+}
+
+func (st *intentPassState) finalizeProgramEnvelope() {
+	root := st.graph.Root()
+	if len(st.surfaces) == 0 {
+		root.Envelope.Surface = "silent"
+		return
+	}
+	if len(st.surfaces) == 1 {
+		for k := range st.surfaces {
+			root.Envelope.Surface = k
+		}
+		return
+	}
+	if st.surfaces["ui"] {
+		root.Envelope.Surface = "ui"
+		return
+	}
+	root.Envelope.Surface = "mixed"
+}
+
+func (st *intentPassState) walk(nodes []*semNode, scope *semScope, parentID string) {
+	for _, n := range nodes {
+		switch n.role {
+		case "canonical":
+			stepID := st.addCanonicalNode(n, scope, parentID)
+			childScope := scope
+			if n.form == "for" || n.form == "streamFor" || n.form == "to" || n.form == "when" || n.form == "while" || n.form == "repeat" {
+				childScope = scope.clone()
+				if (n.form == "for" || n.form == "streamFor") && len(n.m) > 1 {
+					childScope.bindings[n.m[1]] = "item"
+					st.ensureEntity(n.m[1], "item", n.line.num)
+				}
+			}
+			applyCanonicalEffects(scope, n)
+			st.syncEntitiesFromScope(scope, n.line.num)
+			st.walk(n.children, childScope, stepID)
+
+		case "unknown", "neural":
+			nodeID := st.triageEnglishNode(n, scope, parentID)
+			childScope := scope
+			if nd := st.graph.Node(nodeID); nd != nil && nd.Status == IntentSettled && len(nd.Lowering) > 0 {
+				lastForm := applyLoweredCanonicalEffects(scope, nd.Lowering)
+				st.syncEntitiesFromScope(scope, n.line.num)
+				if len(n.children) > 0 {
+					childScope = scopeForNeuralChildren(nd.Lowering, lastForm, scope)
+				}
+			}
+			st.walk(n.children, childScope, nodeID)
+
+		default:
+			// Existing semantic forms (criterion, judgment, etc.)
+			stepID := fmt.Sprintf("step:%d", n.line.num)
+			status := IntentAmbiguous
+			if n.role == "criterion" {
+				status = IntentSettled
+			} else if n.role == "judgment" {
+				status = IntentSubjective
+				st.addEffect("runtime.judgment")
+			}
+			st.graph.AddNode(&IntentNode{
+				ID:     stepID,
+				Kind:   IntentKindStep,
+				Role:   "semantic." + n.role,
+				Line:   n.line.num,
+				Indent: n.line.indent,
+				Source: n.text,
+				Status: status,
+				Trace:  IntentTrace{Stage: "stage1_intent", Confidence: 1.0},
+			})
+			st.graph.AddEdge(parentID, stepID, EdgeContains, "")
+			st.lastStepID = stepID
+			st.walk(n.children, scope, stepID)
+		}
+	}
+}
+
+func (st *intentPassState) syncEntitiesFromScope(scope *semScope, line int) {
+	for name, typ := range scope.bindings {
+		st.ensureEntity(name, typ, line)
+		st.lastVar = name
+	}
+	for _, col := range scope.collectionNames() {
+		st.ensureEntity(col, "collection", line)
+		st.lastCol = col
+	}
+}
+
+func (st *intentPassState) addCanonicalNode(n *semNode, scope *semScope, parentID string) string {
+	stepID := fmt.Sprintf("step:%d", n.line.num)
+	role := "canonical." + n.form
+	env := &EnvelopeTraits{}
+
+	switch n.form {
+	case "show":
+		role = "output.show"
+		env.Surface = "console"
+		st.recordSurface("console")
+		st.addEffect("stdout")
+	case "read":
+		role = "io.read"
+		st.addEffect("filesystem.read")
+	case "save":
+		role = "io.write"
+		env.Surface = "file"
+		st.recordSurface("file")
+		st.addEffect("filesystem.write")
+	case "make":
+		role = "var.create"
+	case "assign":
+		role = "var.mutate"
+	case "watchFolder":
+		role = "stream.watch"
+		env.Lifecycle = "continuous"
+		st.hasContinuousSource = true
+		st.setLifecycle("continuous", "watch folder")
+		st.addEffect("filesystem.watch")
+	case "timerEvery":
+		role = "stream.tick"
+		env.Lifecycle = "continuous"
+		st.hasContinuousSource = true
+		st.setLifecycle("continuous", "interval stream")
+		st.addEffect("time.tick")
+	case "httpListen":
+		role = "http.listen"
+		env.Lifecycle = "continuous"
+		env.Surface = "http_api"
+		st.hasContinuousSource = true
+		st.recordSurface("http_api")
+		st.setLifecycle("continuous", "HTTP listener")
+		st.addEffect("network.http_server")
+	case "for":
+		role = "control.loop"
+		env.Lifecycle = "bounded"
+		st.setLifecycle("bounded", "for each")
+	case "repeat":
+		role = "control.loop"
+		env.Lifecycle = "bounded"
+		st.setLifecycle("bounded", "repeat")
+	case "while":
+		role = "control.loop"
+		env.Lifecycle = "bounded"
+		st.setLifecycle("bounded", "while condition")
+	case "http":
+		role = "http.request"
+		st.addEffect("network.http")
+	}
+
+	if env.Lifecycle == "" && env.Surface == "" && len(env.Effects) == 0 && len(env.Safety) == 0 {
+		env = nil
+	}
+
+	st.graph.AddNode(&IntentNode{
+		ID:       stepID,
+		Kind:     IntentKindStep,
+		Role:     role,
+		Line:     n.line.num,
+		Indent:   n.line.indent,
+		Source:   n.text,
+		Envelope: env,
+		Status:   IntentSettled,
+		Lowering: []string{n.text},
+		Trace:    IntentTrace{Stage: "canonical", Confidence: 1.0},
+	})
+	st.graph.AddEdge(parentID, stepID, EdgeContains, "")
+	st.linkKnownEntities(stepID, n.text, scope)
+	st.lastStepID = stepID
+	return stepID
+}
+
+func (st *intentPassState) triageEnglishNode(n *semNode, scope *semScope, parentID string) string {
+	stepID := fmt.Sprintf("step:%d", n.line.num)
+	mask := MaskEnglishLiterals(n.text)
+	norm := normalizeEnglishClause(mask.Masked)
+
+	// 1. Check top/sub modifiers first (envelope-shaping directives).
+	if intentContinuousModRe.MatchString(norm) {
+		modID := fmt.Sprintf("mod:%d", n.line.num)
+		status := IntentSettled
+		msg := "shapes program lifecycle to continuous (runs until interrupted)"
+		if !st.hasContinuousSource {
+			status = IntentNeedsInfo
+			msg = fmt.Sprintf("continuous lifecycle requested (%q), but no watcher, ticker, HTTP server, or loop is in scope", n.text)
+		}
+		st.setLifecycle("continuous", "until interrupted")
+		st.addSafety("stream_cleanup")
+		st.graph.AddNode(&IntentNode{
+			ID:       modID,
+			Kind:     IntentKindModifier,
+			Role:     "lifecycle.continuous",
+			Line:     n.line.num,
+			Indent:   n.line.indent,
+			Source:   n.text,
+			Masked:   mask.Masked,
+			Envelope: &EnvelopeTraits{Lifecycle: "continuous", Bound: "until interrupted", Safety: []string{"stream_cleanup"}},
+			Status:   status,
+			Message:  msg,
+			Trace:    IntentTrace{Stage: "stage1_intent", Confidence: 1.0, Reason: "detected continuous lifecycle modifier"},
+		})
+		st.graph.AddEdge(parentID, modID, EdgeContains, "")
+		target := st.graph.RootID
+		if st.lastStepID != "" && st.hasContinuousSource {
+			target = st.lastStepID
+		}
+		st.graph.AddEdge(modID, target, EdgeShapes, "lifecycle=continuous")
+		return modID
+	}
+
+	if intentUISurfaceModRe.MatchString(norm) {
+		modID := fmt.Sprintf("mod:%d", n.line.num)
+		st.recordSurface("ui")
+		st.graph.AddNode(&IntentNode{
+			ID:       modID,
+			Kind:     IntentKindModifier,
+			Role:     "surface.ui",
+			Line:     n.line.num,
+			Indent:   n.line.indent,
+			Source:   n.text,
+			Masked:   mask.Masked,
+			Envelope: &EnvelopeTraits{Surface: "ui"},
+			Status:   IntentNeedsInfo,
+			Message:  "interactive UI surface requested; specify target UI elements or package with `sos build --target wasm-browser`",
+			Trace:    IntentTrace{Stage: "stage1_intent", Confidence: 1.0, Reason: "detected UI surface modifier"},
+		})
+		st.graph.AddEdge(parentID, modID, EdgeContains, "")
+		st.graph.AddEdge(modID, st.graph.RootID, EdgeShapes, "surface=ui")
+		return modID
+	}
+
+	if intentConsoleModRe.MatchString(norm) {
+		modID := fmt.Sprintf("mod:%d", n.line.num)
+		st.recordSurface("console")
+		st.addEffect("stdout")
+		st.graph.AddNode(&IntentNode{
+			ID:       modID,
+			Kind:     IntentKindModifier,
+			Role:     "surface.console",
+			Line:     n.line.num,
+			Indent:   n.line.indent,
+			Source:   n.text,
+			Masked:   mask.Masked,
+			Envelope: &EnvelopeTraits{Surface: "console", Effects: []string{"stdout"}},
+			Status:   IntentSettled,
+			Message:  "shapes program output surface to console",
+			Trace:    IntentTrace{Stage: "stage1_intent", Confidence: 1.0, Reason: "detected console surface modifier"},
+		})
+		st.graph.AddEdge(parentID, modID, EdgeContains, "")
+		st.graph.AddEdge(modID, st.graph.RootID, EdgeShapes, "surface=console")
+		return modID
+	}
+
+	// 2. Multi-sentence prose -> defer directly to Pass 2 (NeuralTranslator) while
+	//    still recording entity/pronoun discourse edges.
+	if isMultiSentenceProse(norm) {
+		st.graph.AddNode(&IntentNode{
+			ID:     stepID,
+			Kind:   IntentKindStep,
+			Role:   "prose.multi_clause",
+			Line:   n.line.num,
+			Indent: n.line.indent,
+			Source: n.text,
+			Masked: mask.Masked,
+			Status: IntentUnparsed,
+			Trace:  IntentTrace{Stage: "stage1_intent", Reason: "multi-clause prose deferred to Pass 2 neural translator"},
+		})
+		st.graph.AddEdge(parentID, stepID, EdgeContains, "")
+		st.linkKnownEntities(stepID, n.text, scope)
+		st.lastStepID = stepID
+		return stepID
+	}
+
+	// 3. Immediate safety / NEEDS_INFO triage (0 ms, no neural load needed).
+	if intentDeleteFolderRe.MatchString(norm) {
+		msg := mask.UnmaskText("specify whether to remove empty folder $STR0 or remove folder $STR0 including its contents")
+		st.addSafety("destructive_delete")
+		st.graph.AddNode(&IntentNode{
+			ID:       stepID,
+			Kind:     IntentKindStep,
+			Role:     "fs.remove_folder",
+			Line:     n.line.num,
+			Indent:   n.line.indent,
+			Source:   n.text,
+			Masked:   mask.Masked,
+			Envelope: &EnvelopeTraits{Safety: []string{"destructive_delete"}, Effects: []string{"filesystem.write"}},
+			Status:   IntentNeedsInfo,
+			Message:  msg,
+			Trace:    IntentTrace{Stage: "stage1_intent", Confidence: 1.0, Reason: "destructive folder deletion requires explicit empty-vs-recursive policy"},
+		})
+		st.graph.AddEdge(parentID, stepID, EdgeContains, "")
+		st.addGap(stepID, n.line.num, "safety.delete_policy", msg)
+		st.lastStepID = stepID
+		return stepID
+	}
+
+	if m := intentBareSaveRe.FindStringSubmatch(norm); m != nil && scopeHasName(scope, m[1]) {
+		msg := mask.UnmaskText("specify output format (json or text) for $STR0")
+		st.recordSurface("file")
+		st.graph.AddNode(&IntentNode{
+			ID:       stepID,
+			Kind:     IntentKindStep,
+			Role:     "io.write",
+			Line:     n.line.num,
+			Indent:   n.line.indent,
+			Source:   n.text,
+			Masked:   mask.Masked,
+			Slots:    map[string]string{"source": m[1], "file": "$STR0"},
+			Envelope: &EnvelopeTraits{Surface: "file", Effects: []string{"filesystem.write"}},
+			Status:   IntentNeedsInfo,
+			Message:  msg,
+			Trace:    IntentTrace{Stage: "stage1_intent", Confidence: 1.0, Reason: "file save requires explicit format (json or text)"},
+		})
+		st.graph.AddEdge(parentID, stepID, EdgeContains, "")
+		st.graph.AddEdge(stepID, st.ensureEntity(m[1], "var", n.line.num), EdgeRefersTo, "source")
+		st.addGap(stepID, n.line.num, "io.format", msg)
+		st.lastStepID = stepID
+		return stepID
+	}
+
+	// 4. Immediate AMBIGUOUS triage -> routes to System One (Jev Choice).
+	if m := intentAmbigSortRe.FindStringSubmatch(norm); m != nil && scopeHasCollection(scope, m[1]) {
+		col, field := m[1], m[2]
+		msg := fmt.Sprintf("sort direction for %s by %s is unspecified (ascending or descending)", col, field)
+		st.graph.AddNode(&IntentNode{
+			ID:     stepID,
+			Kind:   IntentKindStep,
+			Role:   "collection.sort",
+			Line:   n.line.num,
+			Indent: n.line.indent,
+			Source: n.text,
+			Masked: mask.Masked,
+			Slots:  map[string]string{"collection": col, "field": field, "direction": "?"},
+			Status: IntentAmbiguous,
+			Candidates: [][]string{
+				{fmt.Sprintf("sort %s by %s ascending", col, field)},
+				{fmt.Sprintf("sort %s by %s descending", col, field)},
+			},
+			Message: msg,
+			Trace:   IntentTrace{Stage: "stage1_intent", Confidence: 1.0, Reason: "missing sort direction; escalated to System One Choice"},
+		})
+		st.graph.AddEdge(parentID, stepID, EdgeContains, "")
+		st.graph.AddEdge(stepID, st.ensureEntity(col, "collection", n.line.num), EdgeRefersTo, "collection")
+		st.addGap(stepID, n.line.num, "sort.direction", msg)
+		st.lastStepID = stepID
+		return stepID
+	}
+
+	// 5. Straight deterministic fast-path lowering (<1 ms, 0 neural calls).
+	if lowered := st.matchStraightEnglish(stepID, n, mask, norm, scope, parentID); lowered {
+		st.lastStepID = stepID
+		return stepID
+	}
+
+	// 6. Default: mark as unparsed for Pass 2 (NeuralTranslator) with discourse links.
+	st.graph.AddNode(&IntentNode{
+		ID:     stepID,
+		Kind:   IntentKindStep,
+		Role:   "english.unparsed",
+		Line:   n.line.num,
+		Indent: n.line.indent,
+		Source: n.text,
+		Masked: mask.Masked,
+		Status: IntentUnparsed,
+		Trace:  IntentTrace{Stage: "stage1_intent", Reason: "deferred to Pass 2 local neural translator"},
+	})
+	st.graph.AddEdge(parentID, stepID, EdgeContains, "")
+	st.linkKnownEntities(stepID, n.text, scope)
+	st.lastStepID = stepID
+	return stepID
+}
+
+func (st *intentPassState) matchStraightEnglish(stepID string, n *semNode, mask NeuralMask, norm string, scope *semScope, parentID string) bool {
+	var (
+		role      string
+		maskedSOS []string
+		slots     = map[string]string{}
+		refs      []string
+		defines   []struct{ name, kind string }
+		env       *EnvelopeTraits
+		reason    string
+	)
+
+	switch {
+	case intentSayStrRe.MatchString(norm):
+		role = "output.show"
+		maskedSOS = []string{"show $STR0"}
+		slots["value"] = "$STR0"
+		env = &EnvelopeTraits{Surface: "console", Effects: []string{"stdout"}}
+		st.recordSurface("console")
+		st.addEffect("stdout")
+		reason = "straight console output of string literal"
+
+	case intentSayVarRe.MatchString(norm):
+		m := intentSayVarRe.FindStringSubmatch(norm)
+		if !scopeHasName(scope, m[1]) {
+			return false
+		}
+		role = "output.show"
+		maskedSOS = []string{"show " + m[1]}
+		slots["value"] = m[1]
+		refs = append(refs, m[1])
+		env = &EnvelopeTraits{Surface: "console", Effects: []string{"stdout"}}
+		st.recordSurface("console")
+		st.addEffect("stdout")
+		reason = "straight console output of bound variable"
+
+	case intentStartVarRe.MatchString(norm):
+		m := intentStartVarRe.FindStringSubmatch(norm)
+		name, lit := m[1], m[2]
+		if !isSafeVarName(name) || scopeHasName(scope, name) {
+			return false
+		}
+		role = "var.create"
+		maskedSOS = []string{"make " + name + " " + lit}
+		slots["target"] = name
+		slots["value"] = lit
+		defines = append(defines, struct{ name, kind string }{name, "var"})
+		reason = "straight variable creation"
+
+	case intentStoreVarRe.MatchString(norm):
+		m := intentStoreVarRe.FindStringSubmatch(norm)
+		lit, name := m[1], m[2]
+		if !isSafeVarName(name) {
+			return false
+		}
+		if scopeHasName(scope, name) {
+			role = "var.mutate"
+			maskedSOS = []string{"assign " + name + " " + lit}
+			refs = append(refs, name)
+		} else {
+			role = "var.create"
+			maskedSOS = []string{"make " + name + " " + lit}
+			defines = append(defines, struct{ name, kind string }{name, "var"})
+		}
+		slots["target"] = name
+		slots["value"] = lit
+		reason = "straight store literal into variable"
+
+	case intentIncRe.MatchString(norm):
+		m := intentIncRe.FindStringSubmatch(norm)
+		if !scopeHasName(scope, m[1]) {
+			return false
+		}
+		role = "var.mutate"
+		maskedSOS = []string{fmt.Sprintf("assign %s %s + $NUM0", m[1], m[1])}
+		slots["target"] = m[1]
+		slots["op"] = "+"
+		slots["delta"] = "$NUM0"
+		refs = append(refs, m[1])
+		reason = "straight increment of bound variable"
+
+	case intentAddToRe.MatchString(norm):
+		m := intentAddToRe.FindStringSubmatch(norm)
+		if !scopeHasName(scope, m[1]) {
+			return false
+		}
+		role = "var.mutate"
+		maskedSOS = []string{fmt.Sprintf("assign %s %s + $NUM0", m[1], m[1])}
+		slots["target"] = m[1]
+		slots["op"] = "+"
+		slots["delta"] = "$NUM0"
+		refs = append(refs, m[1])
+		reason = "straight addition into bound variable"
+
+	case intentDecRe.MatchString(norm):
+		m := intentDecRe.FindStringSubmatch(norm)
+		if !scopeHasName(scope, m[1]) {
+			return false
+		}
+		role = "var.mutate"
+		maskedSOS = []string{fmt.Sprintf("assign %s %s - $NUM0", m[1], m[1])}
+		slots["target"] = m[1]
+		slots["op"] = "-"
+		slots["delta"] = "$NUM0"
+		refs = append(refs, m[1])
+		reason = "straight decrement of bound variable"
+
+	case intentSubFromRe.MatchString(norm):
+		m := intentSubFromRe.FindStringSubmatch(norm)
+		if !scopeHasName(scope, m[1]) {
+			return false
+		}
+		role = "var.mutate"
+		maskedSOS = []string{fmt.Sprintf("assign %s %s - $NUM0", m[1], m[1])}
+		slots["target"] = m[1]
+		slots["op"] = "-"
+		slots["delta"] = "$NUM0"
+		refs = append(refs, m[1])
+		reason = "straight subtraction from bound variable"
+
+	case intentResetVarRe.MatchString(norm):
+		m := intentResetVarRe.FindStringSubmatch(norm)
+		if !scopeHasName(scope, m[1]) {
+			return false
+		}
+		role = "var.mutate"
+		maskedSOS = []string{fmt.Sprintf("assign %s %s", m[1], m[2])}
+		slots["target"] = m[1]
+		slots["value"] = m[2]
+		refs = append(refs, m[1])
+		reason = "straight variable update"
+
+	case intentMulDestLastRe.MatchString(norm):
+		m := intentMulDestLastRe.FindStringSubmatch(norm)
+		if !scopeHasName(scope, m[1]) || !scopeHasName(scope, m[2]) || !isSafeVarName(m[3]) {
+			return false
+		}
+		role = "var.math"
+		maskedSOS = []string{fmt.Sprintf("make %s %s * %s", m[3], m[1], m[2])}
+		slots["lhs"], slots["rhs"], slots["op"], slots["target"] = m[1], m[2], "*", m[3]
+		refs = append(refs, m[1], m[2])
+		defines = append(defines, struct{ name, kind string }{m[3], "var"})
+		reason = "straight two-variable multiplication"
+
+	case intentAddDestLastRe.MatchString(norm):
+		m := intentAddDestLastRe.FindStringSubmatch(norm)
+		if !scopeHasName(scope, m[1]) || !scopeHasName(scope, m[2]) || !isSafeVarName(m[3]) {
+			return false
+		}
+		role = "var.math"
+		maskedSOS = []string{fmt.Sprintf("make %s %s + %s", m[3], m[1], m[2])}
+		slots["lhs"], slots["rhs"], slots["op"], slots["target"] = m[1], m[2], "+", m[3]
+		refs = append(refs, m[1], m[2])
+		defines = append(defines, struct{ name, kind string }{m[3], "var"})
+		reason = "straight two-variable addition"
+
+	case intentSubDestLastRe.MatchString(norm):
+		m := intentSubDestLastRe.FindStringSubmatch(norm)
+		// "subtract B from A and call it OUT" -> make OUT A - B
+		if !scopeHasName(scope, m[1]) || !scopeHasName(scope, m[2]) || !isSafeVarName(m[3]) {
+			return false
+		}
+		role = "var.math"
+		maskedSOS = []string{fmt.Sprintf("make %s %s - %s", m[3], m[2], m[1])}
+		slots["lhs"], slots["rhs"], slots["op"], slots["target"] = m[2], m[1], "-", m[3]
+		refs = append(refs, m[2], m[1])
+		defines = append(defines, struct{ name, kind string }{m[3], "var"})
+		reason = "straight two-variable subtraction"
+
+	case intentDivDestLastRe.MatchString(norm):
+		m := intentDivDestLastRe.FindStringSubmatch(norm)
+		if !scopeHasName(scope, m[1]) || !scopeHasName(scope, m[2]) || !isSafeVarName(m[3]) {
+			return false
+		}
+		role = "var.math"
+		maskedSOS = []string{fmt.Sprintf("make %s %s / %s", m[3], m[1], m[2])}
+		slots["lhs"], slots["rhs"], slots["op"], slots["target"] = m[1], m[2], "/", m[3]
+		refs = append(refs, m[1], m[2])
+		defines = append(defines, struct{ name, kind string }{m[3], "var"})
+		reason = "straight two-variable division"
+
+	case intentMathFirstRe.MatchString(norm):
+		m := intentMathFirstRe.FindStringSubmatch(norm)
+		if !isSafeVarName(m[1]) || !scopeHasName(scope, m[2]) || !scopeHasName(scope, m[4]) {
+			return false
+		}
+		opSym := mapMathOpWord(m[3])
+		role = "var.math"
+		maskedSOS = []string{fmt.Sprintf("make %s %s %s %s", m[1], m[2], opSym, m[4])}
+		slots["target"], slots["lhs"], slots["op"], slots["rhs"] = m[1], m[2], opSym, m[4]
+		refs = append(refs, m[2], m[4])
+		defines = append(defines, struct{ name, kind string }{m[1], "var"})
+		reason = "straight two-variable arithmetic"
+
+	case intentWaitDurRe.MatchString(norm):
+		role = "time.wait"
+		maskedSOS = []string{"wait for $DUR0"}
+		slots["duration"] = "$DUR0"
+		env = &EnvelopeTraits{Effects: []string{"time.sleep"}}
+		st.addEffect("time.sleep")
+		reason = "straight duration pause"
+
+	case intentWaitUnitRe.MatchString(norm):
+		m := intentWaitUnitRe.FindStringSubmatch(norm)
+		role = "time.wait"
+		maskedSOS = []string{"wait for $NUM0 " + m[1]}
+		slots["duration"] = "$NUM0 " + m[1]
+		env = &EnvelopeTraits{Effects: []string{"time.sleep"}}
+		st.addEffect("time.sleep")
+		reason = "straight natural-unit pause"
+
+	case intentRemoveFileRe.MatchString(norm):
+		role = "fs.remove_file"
+		maskedSOS = []string{"remove file $STR0"}
+		slots["file"] = "$STR0"
+		env = &EnvelopeTraits{Effects: []string{"filesystem.write"}}
+		st.addEffect("filesystem.write")
+		reason = "straight explicit file removal"
+
+	case intentStopRe.MatchString(norm):
+		role = "control.stop"
+		maskedSOS = []string{"stop with $STR0"}
+		slots["message"] = "$STR0"
+		reason = "straight explicit stop"
+
+	case intentForEachRe.MatchString(norm):
+		m := intentForEachRe.FindStringSubmatch(norm)
+		if !isSafeVarName(m[1]) || !scopeHasCollection(scope, m[2]) {
+			return false
+		}
+		role = "control.loop"
+		maskedSOS = []string{fmt.Sprintf("for each %s in %s:", m[1], m[2])}
+		slots["item"], slots["collection"] = m[1], m[2]
+		refs = append(refs, m[2])
+		defines = append(defines, struct{ name, kind string }{m[1], "item"})
+		bound := fmt.Sprintf("each %s in %s", m[1], m[2])
+		env = &EnvelopeTraits{Lifecycle: "bounded", Bound: bound}
+		st.setLifecycle("bounded", bound)
+		reason = "straight bounded collection loop"
+
+	case intentWhileGtRe.MatchString(norm):
+		m := intentWhileGtRe.FindStringSubmatch(norm)
+		if !scopeHasName(scope, m[1]) {
+			return false
+		}
+		role = "control.loop"
+		maskedSOS = []string{fmt.Sprintf("while %s > $NUM0:", m[1])}
+		slots["var"], slots["op"], slots["bound"] = m[1], ">", "$NUM0"
+		refs = append(refs, m[1])
+		bound := fmt.Sprintf("while %s > %s", m[1], mask.UnmaskText("$NUM0"))
+		env = &EnvelopeTraits{Lifecycle: "bounded", Bound: bound}
+		st.setLifecycle("bounded", bound)
+		reason = "straight bounded while loop"
+
+	case intentRepeatRe.MatchString(norm):
+		role = "control.loop"
+		maskedSOS = []string{"repeat $NUM0 times:"}
+		slots["count"] = "$NUM0"
+		bound := mask.UnmaskText("$NUM0 times")
+		env = &EnvelopeTraits{Lifecycle: "bounded", Bound: bound}
+		st.setLifecycle("bounded", bound)
+		reason = "straight fixed-count repeat loop"
+
+	case intentDeadlineRe.MatchString(norm) || intentDeadlineAltRe.MatchString(norm):
+		role = "time.deadline"
+		maskedSOS = []string{"allow at most $DUR0 for:"}
+		slots["deadline"] = "$DUR0"
+		bound := mask.UnmaskText("at most $DUR0")
+		env = &EnvelopeTraits{Lifecycle: "bounded", Bound: bound}
+		st.setLifecycle("bounded", bound)
+		reason = "straight deadline envelope"
+
+	case intentWhenCmpRe.MatchString(norm):
+		m := intentWhenCmpRe.FindStringSubmatch(norm)
+		if !scopeHasName(scope, m[1]) {
+			return false
+		}
+		opSym := mapCompareOpWord(m[2])
+		role = "control.when"
+		maskedSOS = []string{fmt.Sprintf("when %s %s %s:", m[1], opSym, m[3])}
+		slots["lhs"], slots["op"], slots["rhs"] = m[1], opSym, m[3]
+		refs = append(refs, m[1])
+		reason = "straight conditional branch header"
+
+	case intentElseRe.MatchString(norm):
+		role = "control.otherwise"
+		maskedSOS = []string{"otherwise:"}
+		reason = "straight fallback branch header"
+
+	default:
+		return false
+	}
+
+	unmasked, err := mask.UnmaskLines(maskedSOS)
+	if err != nil {
+		return false
+	}
+	if _, err := validateNeuralLoweringLines(unmasked); err != nil {
+		return false
+	}
+
+	st.graph.AddNode(&IntentNode{
+		ID:       stepID,
+		Kind:     IntentKindStep,
+		Role:     role,
+		Line:     n.line.num,
+		Indent:   n.line.indent,
+		Source:   n.text,
+		Masked:   mask.Masked,
+		Slots:    slots,
+		Envelope: env,
+		Status:   IntentSettled,
+		Lowering: unmasked,
+		Trace: IntentTrace{
+			Stage:      "stage1_intent",
+			Confidence: 1.0,
+			Reason:     reason,
+		},
+	})
+	st.graph.AddEdge(parentID, stepID, EdgeContains, "")
+	for _, r := range refs {
+		st.graph.AddEdge(stepID, st.ensureEntity(r, "var", n.line.num), EdgeRefersTo, "uses")
+	}
+	for _, d := range defines {
+		entID := st.ensureEntity(d.name, d.kind, n.line.num)
+		st.graph.AddEdge(stepID, entID, EdgeFlowsTo, "defines")
+		if d.kind == "collection" {
+			scope.setCollection(d.name, "intent")
+			st.lastCol = d.name
+		} else {
+			if _, exists := scope.bindings[d.name]; !exists {
+				scope.bindings[d.name] = d.kind
+			}
+			st.lastVar = d.name
+		}
+	}
+	return true
+}
+
+func (st *intentPassState) addGap(targetID string, line int, role, msg string) {
+	gapID := fmt.Sprintf("gap:%d", line)
+	st.graph.AddNode(&IntentNode{
+		ID:      gapID,
+		Kind:    IntentKindGap,
+		Role:    role,
+		Line:    line,
+		Status:  IntentNeedsInfo,
+		Message: msg,
+		Trace:   IntentTrace{Stage: "stage1_intent", Confidence: 1.0},
+	})
+	st.graph.AddEdge(gapID, targetID, EdgeBlocks, role)
+}
+
+func (st *intentPassState) linkKnownEntities(stepID, text string, scope *semScope) {
+	if scope == nil {
+		return
+	}
+	seen := map[string]bool{}
+	for _, tok := range intentWordTokenRe.FindAllString(text, -1) {
+		if seen[tok] {
+			continue
+		}
+		if typ, ok := scope.bindings[tok]; ok {
+			seen[tok] = true
+			st.graph.AddEdge(stepID, st.ensureEntity(tok, typ, 0), EdgeRefersTo, "var")
+			continue
+		}
+		if scopeHasCollection(scope, tok) {
+			seen[tok] = true
+			st.graph.AddEdge(stepID, st.ensureEntity(tok, "collection", 0), EdgeRefersTo, "collection")
+			continue
+		}
+		lower := strings.ToLower(tok)
+		if (lower == "them" || lower == "ones") && st.lastCol != "" && !seen["__col__"] {
+			seen["__col__"] = true
+			st.graph.AddEdge(stepID, st.ensureEntity(st.lastCol, "collection", 0), EdgeRefersTo, "pronoun:"+lower)
+		} else if lower == "it" && st.lastVar != "" && !seen["__var__"] {
+			seen["__var__"] = true
+			st.graph.AddEdge(stepID, st.ensureEntity(st.lastVar, "var", 0), EdgeRefersTo, "pronoun:it")
+		}
+	}
+}
+
+func normalizeEnglishClause(masked string) string {
+	s := strings.TrimSpace(masked)
+	s = strings.TrimRight(s, ".")
+	s = strings.TrimSpace(s)
+	// Lowercase words while keeping $STRk / $NUMk / $DURk placeholder tags intact.
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] == '$' && i+4 < len(s) && (strings.HasPrefix(s[i:], "$STR") || strings.HasPrefix(s[i:], "$NUM") || strings.HasPrefix(s[i:], "$DUR")) {
+			j := i + 4
+			for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+				j++
+			}
+			b.WriteString(s[i:j])
+			i = j
+			continue
+		}
+		ch := s[i]
+		if ch >= 'A' && ch <= 'Z' {
+			ch += 'a' - 'A'
+		}
+		b.WriteByte(ch)
+		i++
+	}
+	out := b.String()
+	for i := 0; i < 2; i++ {
+		next := intentPoliteLeadRe.ReplaceAllString(out, "")
+		if next == out {
+			break
+		}
+		out = strings.TrimSpace(next)
+	}
+	return out
+}
+
+func isMultiSentenceProse(norm string) bool {
+	return strings.Contains(norm, ". ") || strings.Contains(norm, "; ") || strings.Contains(norm, ", then ") || strings.Contains(norm, ", and ")
+}
+
+func scopeHasName(scope *semScope, name string) bool {
+	if scope == nil || name == "" {
+		return false
+	}
+	if _, ok := scope.bindings[name]; ok {
+		return true
+	}
+	return scopeHasCollection(scope, name)
+}
+
+func scopeHasCollection(scope *semScope, name string) bool {
+	if scope == nil || name == "" {
+		return false
+	}
+	_, ok := scope.collections[name]
+	return ok
+}
+
+func isSafeVarName(name string) bool {
+	if !intentIdentRe.MatchString(name) {
+		return false
+	}
+	switch strings.ToLower(name) {
+	case "a", "an", "the", "it", "them", "this", "that", "to", "in", "as", "at", "by", "of", "for", "from", "with", "and", "or", "is", "not", "true", "false", "count", "length", "words", "first", "last":
+		return false
+	}
+	return true
+}
+
+func mapMathOpWord(w string) string {
+	switch w {
+	case "times", "multiplied by":
+		return "*"
+	case "plus", "added to":
+		return "+"
+	case "minus":
+		return "-"
+	case "divided by":
+		return "/"
+	default:
+		return "+"
+	}
+}
+
+func mapCompareOpWord(w string) string {
+	switch w {
+	case "is over", "is above", "exceeds", "is greater than":
+		return ">"
+	case "is at least", "is no less than":
+		return ">="
+	case "is under", "is below", "is less than":
+		return "<"
+	case "is at most", "is no more than":
+		return "<="
+	case "equals", "is equal to":
+		return "is"
+	case "does not equal":
+		return "is not"
+	case "contains", "includes":
+		return "contains"
+	default:
+		return "is"
+	}
+}
+
+// doIntent executes a node triaged by Pass 1 (IntentGraph): straight lines lower
+// deterministically with 0 neural/Jev calls, modifiers absorb cleanly into the
+// program envelope, needs_info emits an immediate diagnostic, and ambiguous nodes
+// escalate to System One (Jev Choice).
+func (a *semanticAnalysis) doIntent(n *semNode, scope *semScope, parentBlock string) {
+	if a.replay {
+		decision, ok := a.savedIdx[n.line.num]
+		if !ok {
+			a.savedProblem("saved resolution is missing a decision for line %d", n.line.num)
+			return
+		}
+		a.covered[n.line.num] = true
+		if decision.Source != n.text {
+			a.savedProblem("decision source text for line %d does not match the source", n.line.num)
+			return
+		}
+		if decision.Method != "intent" && decision.Method != "neural" && decision.Method != "jev" && decision.Method != "memoized" {
+			a.savedProblem("decision method %q is not valid for intent line %d", decision.Method, n.line.num)
+			return
+		}
+		if decision.Canonical == "" {
+			// Absorbed envelope modifier (for example "keep running until I stop it").
+			a.edits[n.line.num] = semanticEdit{repl: nil, mapTo: n.line.num}
+			return
+		}
+		pad := strings.Repeat(" ", n.line.indent)
+		rawLines := strings.Split(decision.Canonical, "\n")
+		unindented := make([]string, len(rawLines))
+		for i, l := range rawLines {
+			if !strings.HasPrefix(l, pad) {
+				a.savedProblem("saved canonical line %d does not match source indentation", n.line.num)
+				return
+			}
+			unindented[i] = strings.TrimPrefix(l, pad)
+		}
+		if _, err := validateNeuralLoweringLines(unindented); err != nil {
+			a.savedProblem("saved intent lowering for line %d is not canonical: %s", n.line.num, err.Error())
+			return
+		}
+		a.edits[n.line.num] = semanticEdit{repl: rawLines, mapTo: n.line.num}
+		lastForm := applyLoweredCanonicalEffects(scope, unindented)
+		if len(n.children) > 0 {
+			childScope := scopeForNeuralChildren(unindented, lastForm, scope)
+			a.resolve(n.children, childScope, lastForm)
+		}
+		return
+	}
+
+	node := a.graph.NodeAtLine(n.line.num)
+	if node == nil {
+		a.diagAt(n.line.num, "unknown construction: %s", n.text)
+		return
+	}
+
+	if node.Kind == IntentKindModifier {
+		if node.Status == IntentNeedsInfo {
+			a.diagAt(n.line.num, "more information needed: %s", node.Message)
+			return
+		}
+		// Pure envelope modifier absorbed cleanly without emitting a broken line.
+		a.edits[n.line.num] = semanticEdit{repl: nil, mapTo: n.line.num}
+		a.decisions = append(a.decisions, Interpretation{
+			Line:        n.line.num,
+			Source:      n.text,
+			Canonical:   "",
+			Candidate:   "intent:" + node.Role,
+			Confidence:  1.0,
+			Method:      "intent",
+			Explanation: node.Message + "; absorbed into program envelope with 0 model calls",
+			UsageKnown:  true,
+		})
+		return
+	}
+
+	switch node.Status {
+	case IntentSettled:
+		if len(node.Lowering) == 0 {
+			a.diagAt(n.line.num, "unknown construction: %s", n.text)
+			return
+		}
+		cand := semCandidate{
+			id:             "intent:" + node.Role,
+			meaning:        "lower to canonical SysOneScript: " + strings.Join(node.Lowering, "; "),
+			lines:          node.Lowering,
+			preserveIndent: true,
+		}
+		expl := fmt.Sprintf("resolved deterministically by Pass 1 IntentGraph (%s: %s); no neural or provider request was made", node.Role, node.Trace.Reason)
+		a.finishSemantic(n, cand, 1.0, "intent", expl, scope, 0, true, 0, false)
+		lastForm := applyLoweredCanonicalEffects(scope, node.Lowering)
+		if len(n.children) > 0 {
+			childScope := scopeForNeuralChildren(node.Lowering, lastForm, scope)
+			a.resolve(n.children, childScope, lastForm)
+		}
+
+	case IntentNeedsInfo:
+		a.diagAt(n.line.num, "more information needed: %s", node.Message)
+
+	case IntentAmbiguous:
+		if len(node.Candidates) == 0 {
+			a.diagAt(n.line.num, "ambiguous English sentence: %s", n.text)
+			return
+		}
+		semCands := make([]semCandidate, 0, len(node.Candidates))
+		for i, lines := range node.Candidates {
+			semCands = append(semCands, semCandidate{
+				id:             fmt.Sprintf("intent:%d", i+1),
+				meaning:        "lower to canonical SysOneScript: " + strings.Join(lines, "; "),
+				lines:          lines,
+				requiresJev:    true,
+				preserveIndent: true,
+			})
+		}
+		before := a.budget.Snapshot().Buckets[a.bucket]
+		chosen, conf, ok := a.chooseInterpretation(n, semCands, scope)
+		if !ok {
+			return
+		}
+		after := a.budget.Snapshot().Buckets[a.bucket]
+		inputTokens := after.ReportedInputTokens - before.ReportedInputTokens
+		usageKnown := after.Unresolved == before.Unresolved && after.Requests == before.Requests+1
+		method := "jev"
+		expl := fmt.Sprintf("Pass 1 IntentGraph flagged %s as ambiguous (%d candidates); Jev disambiguated selection (confidence %g, policy minimum %g)", node.Role, len(semCands), conf, semanticMinConfidence)
+		if a.lastMemoized {
+			method = "memoized"
+			inputTokens = 0
+			usageKnown = true
+			expl = fmt.Sprintf("high-confidence Jev disambiguation reused from workspace cache (confidence %g); no provider request was made", conf)
+		}
+		a.finishSemantic(n, chosen, conf, method, expl, scope, inputTokens, usageKnown, 0, false)
+		node.Status = IntentSettled
+		node.Lowering = chosen.lines
+		node.Trace = IntentTrace{Stage: method, Engine: a.model, Confidence: conf, Reason: expl}
+		lastForm := applyLoweredCanonicalEffects(scope, chosen.lines)
+		if len(n.children) > 0 {
+			childScope := scopeForNeuralChildren(chosen.lines, lastForm, scope)
+			a.resolve(n.children, childScope, lastForm)
+		}
+
+	default:
+		if a.opts.Neural != nil {
+			a.doNeural(n, scope, parentBlock)
+			return
+		}
+		a.diagAt(n.line.num, "unknown construction: %s", n.text)
+	}
+}
