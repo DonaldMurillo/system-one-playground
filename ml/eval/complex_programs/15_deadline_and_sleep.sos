@@ -1,0 +1,4 @@
+output to the console
+give the next block at most 2s:
+  pause for 50ms
+  say "within deadline"

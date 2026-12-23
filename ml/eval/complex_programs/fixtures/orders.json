@@ -1,0 +1,6 @@
+[
+  {"id": "o1", "customer": "Ada", "status": "open", "total": 250, "priority": 3},
+  {"id": "o2", "customer": "Linus", "status": "closed", "total": 900, "priority": 1},
+  {"id": "o3", "customer": "Grace", "status": "open", "total": 480, "priority": 5},
+  {"id": "o4", "customer": "Ken", "status": "open", "total": 60, "priority": 2}
+]

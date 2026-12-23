@@ -354,6 +354,9 @@ func (g *IntentGraph) Summary() IntentSummary {
 			case IntentAmbiguous:
 				s.Ambiguous++
 				s.NeedsSystemOne = true
+				if n.Role == "semantic.lexical" {
+					s.NeedsNeural = true
+				}
 				if n.Message != "" {
 					s.OpenQuestions = append(s.OpenQuestions, fmt.Sprintf("line %d (ambiguous): %s", n.Line, n.Message))
 				}

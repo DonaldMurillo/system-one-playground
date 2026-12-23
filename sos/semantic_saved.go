@@ -139,7 +139,7 @@ func (a *semanticAnalysis) replayDecisionDetail(n *semNode, cands []semCandidate
 		a.savedProblem("decision source text for line %d does not match the source", n.line.num)
 		return Interpretation{}, false
 	}
-	methodMatches := decision.Method == method || (method == "jev" && decision.Method == "memoized")
+	methodMatches := decision.Method == method || (method == "jev" && (decision.Method == "memoized" || decision.Method == "neural"))
 	if !methodMatches {
 		a.savedProblem("decision method %q for line %d must be %q", decision.Method, n.line.num, method)
 		return Interpretation{}, false
@@ -150,11 +150,28 @@ func (a *semanticAnalysis) replayDecisionDetail(n *semNode, cands []semCandidate
 			cand = c
 		}
 	}
+	if cand.id == "" && decision.Method == "neural" && strings.HasPrefix(decision.Candidate, "neural:") {
+		pad := strings.Repeat(" ", n.line.indent)
+		rawLines := strings.Split(decision.Canonical, "\n")
+		unindented := make([]string, len(rawLines))
+		for i, l := range rawLines {
+			if !strings.HasPrefix(l, pad) {
+				a.savedProblem("saved canonical line %d does not match source indentation", n.line.num)
+				return Interpretation{}, false
+			}
+			unindented[i] = strings.TrimPrefix(l, pad)
+		}
+		if _, err := validateNeuralLoweringLines(unindented); err != nil {
+			a.savedProblem("saved neural lowering for line %d is not canonical: %s", n.line.num, err.Error())
+			return Interpretation{}, false
+		}
+		cand = semCandidate{id: decision.Candidate, lines: unindented, preserveIndent: true}
+	}
 	if cand.id == "" {
 		a.savedProblem("decision candidate %q is not valid for line %d", decision.Candidate, n.line.num)
 		return Interpretation{}, false
 	}
-	expected := strings.Join(indentApply(n.line.indent, cand.lines), "\n")
+	expected := strings.Join(indentCandidate(n.line.indent, cand), "\n")
 	if decision.Canonical != expected {
 		a.savedProblem("decision canonical text for line %d does not match candidate %s", n.line.num, cand.id)
 		return Interpretation{}, false

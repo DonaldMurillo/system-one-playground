@@ -458,7 +458,7 @@ func Parse(source string) (*Program, []Diagnostic) {
 		*fr.list = append(*fr.list, st)
 		if kind == "otherwise" {
 			siblings := *fr.list
-			if len(siblings) < 2 || siblings[len(siblings)-2].Kind != "when" {
+			if len(siblings) < 2 || (siblings[len(siblings)-2].Kind != "when" && siblings[len(siblings)-2].Kind != "invalid") {
 				ds = append(ds, Diagnostic{i + 1, indent + 1, "otherwise must follow when at the same indentation"})
 			}
 		}

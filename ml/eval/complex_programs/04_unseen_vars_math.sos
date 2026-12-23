@@ -1,0 +1,4 @@
+let's start allowance at 1000
+store 175 in groceries
+subtract groceries from allowance and save it as leftover
+bump leftover up by 25 and print it out

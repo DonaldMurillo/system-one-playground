@@ -1,0 +1,6 @@
+let's start should_run at 1
+if should_run equals 1:
+  Open "orders.json" as json into orders,
+  keep only the ones where total > 100,
+  and print how many orders there are.
+say "after block"

@@ -1,0 +1,4 @@
+read file "does_not_exist.txt" as text called notes
+  on failure:
+    log "missing file, using fallback" and recover
+say "still alive"

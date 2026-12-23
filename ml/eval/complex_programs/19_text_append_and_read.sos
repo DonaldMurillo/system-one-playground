@@ -1,0 +1,6 @@
+let's start header at "LINE1"
+save header as text in "notes.txt"
+append "LINE2" to file "notes.txt"
+read "notes.txt" as text called full_notes
+if full_notes contains "LINE2":
+  say "appended ok"

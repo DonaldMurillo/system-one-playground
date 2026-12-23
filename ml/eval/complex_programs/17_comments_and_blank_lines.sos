@@ -1,0 +1,9 @@
+# Step 1: load and filter orders
+Open "orders.json" as json into orders,
+keep only the ones where status is "open",
+and sort them by total highest first.
+
+# Step 2: compute a threshold
+let's start floor at 100 # base floor
+bump floor up by 50 # raise by 50
+say floor

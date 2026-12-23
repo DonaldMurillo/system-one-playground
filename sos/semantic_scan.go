@@ -431,6 +431,12 @@ func (s *semanticScan) onlyCanonical() bool {
 }
 
 func classifySemantic(text string) (role, form string, m []string) {
+	// Lines ending with continuation punctuation (outside quotes) are wrapped
+	// English prose clauses, never canonical SOS statements.
+	maskedText := strings.TrimSpace(string(maskQuoted(text)))
+	if strings.HasSuffix(maskedText, ",") || strings.HasSuffix(maskedText, ";") {
+		return "unknown", "", nil
+	}
 	if m = matchRe(semanticCriterionDeclRe, text); m != nil {
 		return "criterion", "criterion-decl", m
 	}
@@ -450,7 +456,18 @@ func classifySemantic(text string) (role, form string, m []string) {
 	if kind == "show" && len(m) > 1 && isEnglishShowClause(m[1]) {
 		return "unknown", "", nil
 	}
+	if kind == "make" && len(m) > 1 && isEnglishMakeClause(m[1]) {
+		return "unknown", "", nil
+	}
 	return "canonical", kind, m
+}
+
+func isEnglishMakeClause(target string) bool {
+	switch strings.ToLower(strings.TrimSpace(target)) {
+	case "a", "an", "the", "my", "new", "this", "that", "folder", "directory":
+		return true
+	}
+	return false
 }
 
 func isEnglishShowClause(expr string) bool {

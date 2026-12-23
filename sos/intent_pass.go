@@ -9,7 +9,7 @@ import (
 var (
 	intentIdentRe      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	intentWordTokenRe  = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
-	intentPoliteLeadRe = regexp.MustCompile(`^(?:please|just|go ahead and|now|next,?|then)\s+`)
+	intentPoliteLeadRe = regexp.MustCompile(`^(?:hey,?|hi,?|ok,?|okay,?|actually,?|also,?|first,?|finally,?|please|just|go ahead and|now|next,?|then)\s+`)
 
 	// Top/sub modifier patterns (lifecycle & surface envelopes).
 	intentContinuousModRe = regexp.MustCompile(`^(?:keep running|run|loop|keep going)\s+(?:forever|until i stop it|until stopped|until interrupted|til the end of time|till the end of time)$`)
@@ -24,31 +24,36 @@ var (
 	intentAmbigSortRe = regexp.MustCompile(`^(?:sort|order|rank)\s+([A-Za-z_][A-Za-z0-9_]*)\s+by\s+([A-Za-z_][A-Za-z0-9_]*)$`)
 
 	// Straight deterministic lowering patterns (0 ms, 0 neural calls).
-	intentSayStrRe      = regexp.MustCompile(`^(?:say|tell the user|echo|output|log|print out|announce|display(?:\s+message)?)\s+\$STR0$`)
-	intentSayVarRe      = regexp.MustCompile(`^(?:say|tell the user|echo|output|log|print out|announce|display)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentStartVarRe    = regexp.MustCompile(`^(?:let's\s+start|start|initialize|define|remember that|create)\s+(?:a\s+|the\s+|variable\s+(?:called\s+|named\s+)?)?([A-Za-z_][A-Za-z0-9_]*)\s+(?:at|to|as|is|with value)\s+(\$(?:NUM|STR)0)$`)
-	intentStoreVarRe    = regexp.MustCompile(`^(?:store|put)\s+(\$(?:NUM|STR)0)\s+in\s+(?:a\s+variable\s+(?:called|named)\s+)?([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentIncRe         = regexp.MustCompile(`^(?:bump|increase|raise)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:up\s+)?by\s+\$NUM0$`)
-	intentAddToRe       = regexp.MustCompile(`^add\s+\$NUM0\s+to\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentDecRe         = regexp.MustCompile(`^(?:decrease|drop|lower)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:down\s+)?by\s+\$NUM0$`)
-	intentSubFromRe     = regexp.MustCompile(`^subtract\s+\$NUM0\s+from\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentResetVarRe    = regexp.MustCompile(`^(?:reset|change|update)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:back\s+)?to\s+(\$(?:NUM|STR)0)$`)
-	intentMulDestLastRe = regexp.MustCompile(`^multiply\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:by|and)\s+([A-Za-z_][A-Za-z0-9_]*)\s+and\s+(?:save it as|save as|call it|store it in|store the result in)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentAddDestLastRe = regexp.MustCompile(`^(?:add|sum)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:and|to)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:and\s+(?:save it as|save as|call it|store it in|store the result in)|into)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentSubDestLastRe = regexp.MustCompile(`^subtract\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s+([A-Za-z_][A-Za-z0-9_]*)\s+and\s+(?:save it as|save as|call it|store it in|store the result in)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentDivDestLastRe = regexp.MustCompile(`^divide\s+([A-Za-z_][A-Za-z0-9_]*)\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\s+and\s+(?:save it as|save as|call it|store it in|store the result in)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentMathFirstRe   = regexp.MustCompile(`^(?:compute|calculate)\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\s+(times|multiplied by|plus|added to|minus|divided by)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentWaitDurRe     = regexp.MustCompile(`^(?:pause|sleep|wait|hold on|delay(?:\s+execution)?)\s+(?:(?:for|by)\s+)?\$DUR0$`)
-	intentWaitUnitRe    = regexp.MustCompile(`^(?:pause|sleep|wait|hold on|delay(?:\s+execution)?)\s+(?:(?:for|by)\s+)?\$NUM0\s+(seconds?|minutes?|milliseconds?|ms)$`)
-	intentRemoveFileRe  = regexp.MustCompile(`^(?:delete|remove|get rid of|trash|unlink|erase)\s+(?:the\s+)?file\s+\$STR0$`)
-	intentStopRe        = regexp.MustCompile(`^(?:abort|bail out|quit|exit|fail|halt)(?:\s+(?:immediately|execution|the script))?\s+with\s+(?:(?:error|message)\s+)?\$STR0$`)
-	intentForEachRe     = regexp.MustCompile(`^(?:go through|walk through|loop over|loop through|iterate over|iterate through|for|visit)\s+(?:every|each)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:in|inside)\s+([A-Za-z_][A-Za-z0-9_]*):?$`)
-	intentWhileGtRe     = regexp.MustCompile(`^(?:keep looping while|keep going while|keep running while|as long as|while)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:is over|is above|exceeds|is greater than)\s+\$NUM0:?$`)
-	intentRepeatRe      = regexp.MustCompile(`^(?:do this|do the following|run this block|loop|repeat)\s+\$NUM0\s+times:?$`)
-	intentDeadlineRe    = regexp.MustCompile(`^(?:give the next block at most|cap the next block at|limit the following block to|timebox the next block to|allow no more than)\s+\$DUR0(?:\s+for this block)?:?$`)
-	intentDeadlineAltRe = regexp.MustCompile(`^put a\s+\$DUR0\s+deadline on the next block:?$`)
-	intentWhenCmpRe     = regexp.MustCompile(`^(?:if|whenever|provided that)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(is over|is above|exceeds|is greater than|is at least|is no less than|is under|is below|is less than|is at most|is no more than|equals|is equal to|does not equal|contains|includes)\s+(\$(?:NUM|STR)0):?$`)
-	intentElseRe        = regexp.MustCompile(`^(?:else|otherwise|or else|if not):?$`)
+	intentSayStrRe        = regexp.MustCompile(`^(?:say|tell the user|echo|output|log|print out|announce|display(?:\s+message)?)\s+\$STR0$`)
+	intentSayVarRe        = regexp.MustCompile(`^(?:say|tell the user|echo|output|log|print out|announce|display)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentSayPossFieldRe  = regexp.MustCompile(`^(?:say|tell the user|echo|output|log|print out|print|announce|display)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)'s\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentSayOfFieldRe    = regexp.MustCompile(`^(?:say|tell the user|echo|output|log|print out|print|announce|display)\s+the\s+([A-Za-z_][A-Za-z0-9_]*)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentWordCountRe     = regexp.MustCompile(`^(?:show|print|display|output|say|tell the user)\s+(?:how many words(?:\s+are)?\s+in|the\s+word\s+count\s+of)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentCreateFolderRe  = regexp.MustCompile(`^(?:make|create)\s+(?:a\s+|the\s+)?(?:folder|directory)\s+(?:(?:called|named)\s+)?\$STR0$`)
+	intentStartVarRe      = regexp.MustCompile(`^(?:let's\s+start|start|initialize|define|remember that|create)\s+(?:a\s+|the\s+|variable\s+(?:called\s+|named\s+)?)?([A-Za-z_][A-Za-z0-9_]*)\s+(?:at|to|as|is|with value)\s+(\$(?:NUM|STR)0)$`)
+	intentStoreVarRe      = regexp.MustCompile(`^(?:store|put)\s+(\$(?:NUM|STR)0)\s+in\s+(?:a\s+variable\s+(?:called|named)\s+)?([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentIncRe           = regexp.MustCompile(`^(?:bump|increase|raise)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:up\s+)?by\s+\$NUM0$`)
+	intentAddToRe         = regexp.MustCompile(`^add\s+\$NUM0\s+to\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentDecRe           = regexp.MustCompile(`^(?:decrease|drop|lower)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:down\s+)?by\s+\$NUM0$`)
+	intentSubFromRe       = regexp.MustCompile(`^subtract\s+\$NUM0\s+from\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentResetVarRe      = regexp.MustCompile(`^(?:reset|change|update|set)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:back\s+)?to\s+(\$(?:NUM|STR)0)$`)
+	intentMulDestLastRe   = regexp.MustCompile(`^multiply\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:by|and)\s+([A-Za-z_][A-Za-z0-9_]*)\s+and\s+(?:save it as|save as|call it|store it in|store the result in)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentAddDestLastRe   = regexp.MustCompile(`^(?:add|sum)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:and|to)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:and\s+(?:save it as|save as|call it|store it in|store the result in)|into)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentSubDestLastRe   = regexp.MustCompile(`^subtract\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s+([A-Za-z_][A-Za-z0-9_]*)\s+and\s+(?:save it as|save as|call it|store it in|store the result in)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentDivDestLastRe   = regexp.MustCompile(`^divide\s+([A-Za-z_][A-Za-z0-9_]*)\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\s+and\s+(?:save it as|save as|call it|store it in|store the result in)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentMathFirstRe     = regexp.MustCompile(`^(?:compute|calculate)\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\s+(times|multiplied by|plus|added to|minus|divided by)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentWaitDurRe       = regexp.MustCompile(`^(?:pause|sleep|wait|hold on|delay(?:\s+execution)?)\s+(?:(?:for|by)\s+)?\$DUR0$`)
+	intentWaitUnitRe      = regexp.MustCompile(`^(?:pause|sleep|wait|hold on|delay(?:\s+execution)?)\s+(?:(?:for|by)\s+)?\$NUM0\s+(seconds?|minutes?|milliseconds?|ms)$`)
+	intentRemoveFileRe    = regexp.MustCompile(`^(?:delete|remove|get rid of|trash|unlink|erase)\s+(?:the\s+)?file\s+\$STR0$`)
+	intentStopRe          = regexp.MustCompile(`^(?:abort|bail out|quit|exit|fail|halt)(?:\s+(?:immediately|execution|the script))?\s+with\s+(?:(?:error|message)\s+)?\$STR0$`)
+	intentForEachRe       = regexp.MustCompile(`^(?:go through|walk through|loop over|loop through|iterate over|iterate through|for|visit)\s+(?:every|each)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:in|inside)\s+([A-Za-z_][A-Za-z0-9_]*):?$`)
+	intentWhileGtRe       = regexp.MustCompile(`^(?:keep looping while|keep going while|keep running while|as long as|while)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:is over|is above|exceeds|is greater than)\s+\$NUM0:?$`)
+	intentRepeatRe        = regexp.MustCompile(`^(?:do this|do the following|run this block|loop|repeat)\s+\$NUM0\s+times:?$`)
+	intentDeadlineRe      = regexp.MustCompile(`^(?:give the next block at most|cap the next block at|limit the following block to|timebox the next block to|allow no more than)\s+\$DUR0(?:\s+for this block)?:?$`)
+	intentDeadlineAltRe   = regexp.MustCompile(`^put a\s+\$DUR0\s+deadline on the next block:?$`)
+	intentWhenCmpRe       = regexp.MustCompile(`^(?:if|whenever|provided that)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(is over|is above|exceeds|is greater than|is at least|is no less than|is under|is below|is less than|is at most|is no more than|equals|is equal to|does not equal|contains|includes)\s+(\$(?:NUM|STR)0):?$`)
+	intentWhenFieldCmpRe  = regexp.MustCompile(`^(?:if|whenever|provided that)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)'s\s+([A-Za-z_][A-Za-z0-9_]*)\s+(is over|is above|exceeds|is greater than|is at least|is no less than|is under|is below|is less than|is at most|is no more than|equals|is equal to|does not equal|contains|includes)\s+(\$(?:NUM|STR)0):?$`)
+	intentElseRe          = regexp.MustCompile(`^(?:else|otherwise|or else|if not):?$`)
 )
 
 // BuildIntentGraph runs Pass 1 (pure-Go structural, discourse, envelope, and
@@ -206,10 +211,14 @@ func (st *intentPassState) walk(nodes []*semNode, scope *semScope, parentID stri
 				status = IntentSubjective
 				st.addEffect("runtime.judgment")
 			}
+			stepRole := "semantic." + n.role
+			if n.role == "semantic" && n.form == "lexical" {
+				stepRole = "semantic.lexical"
+			}
 			st.graph.AddNode(&IntentNode{
 				ID:     stepID,
 				Kind:   IntentKindStep,
-				Role:   "semantic." + n.role,
+				Role:   stepRole,
 				Line:   n.line.num,
 				Indent: n.line.indent,
 				Source: n.text,
@@ -560,6 +569,58 @@ func (st *intentPassState) matchStraightEnglish(stepID string, n *semNode, mask 
 		st.addEffect("stdout")
 		reason = "straight console output of bound variable"
 
+	case intentSayPossFieldRe.MatchString(norm):
+		m := intentSayPossFieldRe.FindStringSubmatch(norm)
+		obj, field := m[1], m[2]
+		if !scopeHasName(scope, obj) {
+			return false
+		}
+		role = "output.show"
+		maskedSOS = []string{fmt.Sprintf("show %s of %s", field, obj)}
+		slots["object"], slots["field"] = obj, field
+		refs = append(refs, obj)
+		env = &EnvelopeTraits{Surface: "console", Effects: []string{"stdout"}}
+		st.recordSurface("console")
+		st.addEffect("stdout")
+		reason = "straight console output of possessive field"
+
+	case intentSayOfFieldRe.MatchString(norm):
+		m := intentSayOfFieldRe.FindStringSubmatch(norm)
+		field, obj := m[1], m[2]
+		if !scopeHasName(scope, obj) {
+			return false
+		}
+		role = "output.show"
+		maskedSOS = []string{fmt.Sprintf("show %s of %s", field, obj)}
+		slots["object"], slots["field"] = obj, field
+		refs = append(refs, obj)
+		env = &EnvelopeTraits{Surface: "console", Effects: []string{"stdout"}}
+		st.recordSurface("console")
+		st.addEffect("stdout")
+		reason = "straight console output of record field"
+
+	case intentWordCountRe.MatchString(norm):
+		m := intentWordCountRe.FindStringSubmatch(norm)
+		if !scopeHasName(scope, m[1]) {
+			return false
+		}
+		role = "output.show"
+		maskedSOS = []string{"show count of words of " + m[1]}
+		slots["value"] = m[1]
+		refs = append(refs, m[1])
+		env = &EnvelopeTraits{Surface: "console", Effects: []string{"stdout"}}
+		st.recordSurface("console")
+		st.addEffect("stdout")
+		reason = "straight word count output"
+
+	case intentCreateFolderRe.MatchString(norm):
+		role = "fs.create_folder"
+		maskedSOS = []string{"create folder $STR0"}
+		slots["folder"] = "$STR0"
+		env = &EnvelopeTraits{Effects: []string{"filesystem.write"}}
+		st.addEffect("filesystem.write")
+		reason = "straight folder creation"
+
 	case intentStartVarRe.MatchString(norm):
 		m := intentStartVarRe.FindStringSubmatch(norm)
 		name, lit := m[1], m[2]
@@ -807,6 +868,19 @@ func (st *intentPassState) matchStraightEnglish(stepID string, n *semNode, mask 
 		slots["lhs"], slots["op"], slots["rhs"] = m[1], opSym, m[3]
 		refs = append(refs, m[1])
 		reason = "straight conditional branch header"
+
+	case intentWhenFieldCmpRe.MatchString(norm):
+		m := intentWhenFieldCmpRe.FindStringSubmatch(norm)
+		obj, field := m[1], m[2]
+		if !scopeHasName(scope, obj) {
+			return false
+		}
+		opSym := mapCompareOpWord(m[3])
+		role = "control.when"
+		maskedSOS = []string{fmt.Sprintf("when %s of %s %s %s:", field, obj, opSym, m[4])}
+		slots["object"], slots["field"], slots["op"], slots["rhs"] = obj, field, opSym, m[4]
+		refs = append(refs, obj)
+		reason = "straight possessive-field conditional branch header"
 
 	case intentElseRe.MatchString(norm):
 		role = "control.otherwise"

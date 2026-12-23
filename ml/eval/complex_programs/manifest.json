@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "description": "End-to-end edge-finding corpus of complex natural-English SysOneScript programs",
+  "cases": [
+    {
+      "id": "P01",
+      "file": "01_paragraph_and_if.sos",
+      "title": "Multi-line paragraph + Pass 1 math + indented if + compound clause",
+      "expect_stdout_contains": ["Grace", "Ada", "Ken", "380", "above target"]
+    },
+    {
+      "id": "P02",
+      "file": "02_prose_group_loop.sos",
+      "title": "Casual multi-clause prose + grouping + English loop print",
+      "expect_stdout": "Open tickets by priority:\nalice\nalice\ncara\nOwner groups count:\n2"
+    },
+    {
+      "id": "P03",
+      "file": "03_interactive_four_gaps.sos",
+      "title": "Interactive --interactive resolving 4 simultaneous IntentGraph gaps",
+      "interactive": true,
+      "stdin": "console\ndescending\njson\nempty\n",
+      "setup_dirs": ["tmp_scratch"],
+      "expect_stdout": "interactive complete",
+      "expect_files_exist": ["sorted_tickets.json"],
+      "expect_files_absent": ["tmp_scratch"]
+    },
+    {
+      "id": "P04",
+      "file": "04_unseen_vars_math.sos",
+      "title": "Completely unseen everyday variable names + compound mutate-and-show",
+      "expect_stdout": "850"
+    },
+    {
+      "id": "P05",
+      "file": "05_novel_filter_sort_count.sos",
+      "title": "Novel unseen multi-clause filter + sort + count",
+      "expect_stdout": "3"
+    },
+    {
+      "id": "P06",
+      "file": "06_nested_loops_and_if.sos",
+      "title": "EDGE: Nested if/otherwise inside for-each loop + possessive fields",
+      "expect_stdout": "Ada\nLinus\nGrace\nsmall\n3"
+    },
+    {
+      "id": "P07",
+      "file": "07_while_countdown_and_repeat.sos",
+      "title": "EDGE: While countdown loop + repeat N times",
+      "expect_stdout": "3\n2\n1\nping\nping\nempty"
+    },
+    {
+      "id": "P08",
+      "file": "08_file_pipeline_and_cleanup.sos",
+      "title": "EDGE: Folder creation + JSONL filter + save + read back + delete file",
+      "expect_stdout_contains": ["disk full", "timeout"],
+      "expect_files_absent": ["work_out/errors.json"]
+    },
+    {
+      "id": "P09",
+      "file": "09_custom_action_and_call.sos",
+      "title": "EDGE: Custom action definition + English return + call + mutate",
+      "expect_stdout": "43"
+    },
+    {
+      "id": "P10",
+      "file": "10_error_recovery_missing_file.sos",
+      "title": "EDGE: Missing file with English on-failure recovery block",
+      "expect_stdout": "missing file, using fallback\nstill alive"
+    },
+    {
+      "id": "P11",
+      "file": "11_multi_paragraph_story.sos",
+      "title": "EDGE: Two blank-line-separated paragraphs sharing state + slice + save",
+      "expect_stdout": "2",
+      "expect_files_exist": ["top.json"]
+    },
+    {
+      "id": "P12",
+      "file": "12_pronoun_chain_and_words.sos",
+      "title": "EDGE: Multi-line pronoun chain (ones/them) + word count",
+      "expect_stdout": "3\n4"
+    },
+    {
+      "id": "P13a",
+      "file": "13a_safety_nuke_folder.sos",
+      "title": "EDGE (Safety): Refuses destructive folder nuke without policy",
+      "expect_error_contains": "more information needed"
+    },
+    {
+      "id": "P13b",
+      "file": "13b_safety_subjective_filter.sos",
+      "title": "EDGE (System One): Flags subjective 'urgent tickets' for runtime judgment",
+      "expect_error_contains": "criterion"
+    },
+    {
+      "id": "P14",
+      "file": "14_messy_human_english.sos",
+      "title": "EDGE: Conversational filler words ('hey', 'actually'), contractions, if/otherwise",
+      "expect_stdout": "too many retries"
+    },
+    {
+      "id": "P15",
+      "file": "15_deadline_and_sleep.sos",
+      "title": "EDGE: Console modifier + timebox deadline block + short sleep",
+      "expect_stdout": "within deadline"
+    },
+    {
+      "id": "P16",
+      "file": "16_chained_if_else_nested.sos",
+      "title": "EDGE W2: Nested if/else with string contains and counter mutation",
+      "expect_stdout": "prod alert armed"
+    },
+    {
+      "id": "P17",
+      "file": "17_comments_and_blank_lines.sos",
+      "title": "EDGE W2: Inline & section comments mixed with multi-line English paragraph",
+      "expect_stdout": "150"
+    },
+    {
+      "id": "P18",
+      "file": "18_list_accumulation_avg.sos",
+      "title": "EDGE W2: List loop var-to-var accumulation + count + average division",
+      "expect_stdout": "25"
+    },
+    {
+      "id": "P19",
+      "file": "19_text_append_and_read.sos",
+      "title": "EDGE W2: Write text + append line + read back + contains check",
+      "expect_stdout": "appended ok"
+    },
+    {
+      "id": "P20",
+      "file": "20_string_decoy_keywords.sos",
+      "title": "EDGE W2: Strings with decoy SOS keywords, commas, colons, apostrophes",
+      "expect_stdout": "if x > 5: show 'fake', otherwise: stop\ncleanly masked"
+    },
+    {
+      "id": "P21",
+      "file": "21_indented_paragraph_in_if.sos",
+      "title": "EDGE W2: Multi-line wrapped English paragraph indented inside an if block",
+      "expect_stdout": "3\nafter block"
+    },
+    {
+      "id": "P22",
+      "file": "22_inline_conditional_and_stop.sos",
+      "title": "EDGE W2: Inline conditional abort + trailing-condition print",
+      "expect_stdout": "warning active\nsurvived"
+    },
+    {
+      "id": "P23",
+      "file": "23_multi_action_workflow.sos",
+      "title": "EDGE W2: Two composed custom actions with English return + if check",
+      "expect_stdout": "exact match 200"
+    }
+  ]
+}

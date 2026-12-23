@@ -325,10 +325,11 @@ say "finished"
 	}
 
 	// English phrasing after print/show (e.g. "print the owner of item") must not
-	// be prematurely treated as canonical `show the owner of item`.
+	// be prematurely treated as canonical `show the owner of item`; Pass 1 settles
+	// it deterministically to `show owner of item` with 0 neural calls.
 	gPrint := BuildIntentGraph("read \"tickets.json\" as json called tickets\nfor each item in tickets:\n  print the owner of item\n", nil)
-	if nd := gPrint.NodeAtLine(3); nd == nil || nd.Status != IntentUnparsed {
-		t.Fatalf("expected English print clause to route to Pass 2 neural, got %+v", nd)
+	if nd := gPrint.NodeAtLine(3); nd == nil || nd.Status != IntentSettled || nd.Trace.Stage != "stage1_intent" || len(nd.Lowering) != 1 || nd.Lowering[0] != "show owner of item" {
+		t.Fatalf("expected English print clause to settle via Pass 1 to 'show owner of item', got %+v", nd)
 	}
 }
 

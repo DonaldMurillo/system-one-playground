@@ -580,6 +580,58 @@ func applyLoweredCanonicalEffects(scope *semScope, lines []string) string {
 	return lastForm
 }
 
+// tryNeuralOverCandidates asks the local NeuralTranslator to translate a
+// lexical-semantic sentence (such as an inline composed conditional) and
+// accepts a high-confidence lowering if it matches one of the host-validated
+// lexical candidates — avoiding a cloud Jev call when running offline.
+func (a *semanticAnalysis) tryNeuralOverCandidates(n *semNode, cands []semCandidate, scope *semScope) (semCandidate, float64, bool) {
+	if a.opts.Neural == nil || len(cands) == 0 {
+		return semCandidate{}, 0, false
+	}
+	mask := MaskEnglishLiterals(n.text)
+	ns := scope.toNeuralScope("top-level")
+	req := NeuralRequest{
+		Line:   n.line.num,
+		Indent: n.line.indent,
+		Source: n.text,
+		Mask:   mask,
+		Scope:  ns,
+		Prompt: FormatNeuralPrompt(ns, mask.Masked),
+	}
+	rawCands, err := a.opts.Neural.Translate(a.ctx, req)
+	if err != nil {
+		return semCandidate{}, 0, false
+	}
+	minConf := a.opts.NeuralMinConfidence
+	if minConf <= 0 {
+		minConf = neuralDefaultMinConfidence
+	}
+	for _, rc := range rawCands {
+		if rc.Kind != "lower" || rc.Confidence < minConf || len(rc.Lines) == 0 {
+			continue
+		}
+		unmasked, err := mask.UnmaskLines(rc.Lines)
+		if err != nil {
+			continue
+		}
+		key := strings.Join(unmasked, "\n")
+		for _, c := range cands {
+			if strings.Join(c.lines, "\n") == key || strings.Join(indentCandidate(0, c), "\n") == key {
+				return c, rc.Confidence, true
+			}
+		}
+		if _, valErr := validateNeuralLoweringLines(unmasked); valErr == nil {
+			return semCandidate{
+				id:             "neural:1",
+				meaning:        "lower to canonical SysOneScript: " + strings.Join(unmasked, "; "),
+				lines:          unmasked,
+				preserveIndent: true,
+			}, rc.Confidence, true
+		}
+	}
+	return semCandidate{}, 0, false
+}
+
 // doNeural resolves a noncanonical English node via the configured local
 // NeuralTranslator, filtering candidates through deterministic masking and
 // syntax validation, accepting high-confidence single lowerings locally, and

@@ -576,11 +576,49 @@ func (a *semanticAnalysis) doSemantic(n *semNode, scope *semScope) {
 				cand = c
 			}
 		}
+		if cand.id == "" && dec.Method == "neural" {
+			pad := strings.Repeat(" ", n.line.indent)
+			rawLines := strings.Split(dec.Canonical, "\n")
+			unindented := make([]string, len(rawLines))
+			for i, l := range rawLines {
+				unindented[i] = strings.TrimPrefix(l, pad)
+			}
+			cand = semCandidate{id: dec.Candidate, lines: unindented, preserveIndent: true}
+		}
 		conf = dec.Confidence
 		method = dec.Method
 		explanation = dec.Explanation
 	} else if len(cands) == 1 && !cands[0].requiresJev {
 		cand = cands[0]
+	} else if n.form == "lexical" && a.opts.Neural != nil {
+		if matched, mConf, ok := a.tryNeuralOverCandidates(n, cands, scope); ok {
+			cand = matched
+			conf = mConf
+			method = "neural"
+			usageKnown = true
+			explanation = fmt.Sprintf("resolved locally by neural translator %s matching lexical candidate %s (confidence %g); no provider request was made", a.opts.Neural.Name(), matched.id, mConf)
+			if nd := a.graph.NodeAtLine(n.line.num); nd != nil {
+				nd.Status = IntentSettled
+				nd.Lowering = matched.lines
+				nd.Trace = IntentTrace{Stage: "neural", Engine: a.opts.Neural.Name(), Confidence: mConf, Reason: explanation}
+			}
+		} else {
+			before := a.budget.Snapshot().Buckets[a.bucket]
+			var ok bool
+			cand, conf, ok = a.chooseInterpretation(n, cands, scope)
+			if !ok {
+				return
+			}
+			after := a.budget.Snapshot().Buckets[a.bucket]
+			inputTokens = after.ReportedInputTokens - before.ReportedInputTokens
+			usageKnown = after.Unresolved == before.Unresolved && after.Requests == before.Requests+1
+			method = "jev"
+			if a.lastMemoized {
+				method = "memoized"
+				inputTokens = 0
+				usageKnown = true
+			}
+		}
 	} else {
 		before := a.budget.Snapshot().Buckets[a.bucket]
 		var ok bool

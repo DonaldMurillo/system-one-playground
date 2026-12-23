@@ -1,0 +1,7 @@
+Load "tickets.json" as json called tickets, keep only where status is "open", and sort by priority highest first
+group tickets by owner called by_owner
+say "Open tickets by priority:"
+for each item in tickets:
+  print the owner of item
+say "Owner groups count:"
+show count of by_owner

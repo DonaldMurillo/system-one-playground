@@ -1,0 +1,5 @@
+to double_plus_one with x:
+  give back x times 2
+call double_plus_one with 21 called answer
+bump answer up by 1
+say answer

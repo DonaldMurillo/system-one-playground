@@ -1,0 +1,2 @@
+read "tickets.json" as json called tickets
+keep only the urgent tickets

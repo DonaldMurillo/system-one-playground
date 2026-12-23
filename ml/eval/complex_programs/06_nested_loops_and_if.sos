@@ -1,0 +1,9 @@
+Open "orders.json" as json into orders
+make big_count 0
+for each order in orders:
+  if order's total is over 200:
+    bump big_count up by 1
+    say order's customer
+  otherwise:
+    say "small"
+show big_count

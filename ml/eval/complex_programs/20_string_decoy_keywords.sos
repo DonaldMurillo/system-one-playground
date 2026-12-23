@@ -1,0 +1,5 @@
+let's start banner at "if x > 5: show 'fake', otherwise: stop"
+say banner
+let's start msg at "budget's ok, 100% done; ship it"
+if msg contains "100%":
+  say "cleanly masked"
