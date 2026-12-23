@@ -105,7 +105,7 @@ func parseForExecution(path string, stderr io.Writer) (*sos.Program, bool) {
 }
 
 func cmdExplain(args []string, stdout, stderr io.Writer) int {
-	const usage = "usage: sos explain FILE [--model M] [--save PATH] [--locked PATH] [--max-calls N]\n"
+	const usage = "usage: sos explain FILE [--model M] [--neural-model PATH] [--save PATH] [--locked PATH] [--max-calls N]\n"
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -118,6 +118,7 @@ func cmdExplain(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("explain", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	model := flags.String("model", "", "interpretation model")
+	neuralModel := flags.String("neural-model", "", "local Q8_0 GGUF neural translator model path (or \"off\")")
 	save := flags.String("save", "", "save validated resolution")
 	locked := flags.String("locked", "", "validate a saved resolution without provider calls")
 	maxCalls := flags.Int("max-calls", -1, "further request ceiling")
@@ -193,7 +194,12 @@ func cmdExplain(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	analysis, analyzeErr := sos.Analyze(ctx, string(source), sos.AnalyzeOptions{Config: policy, Budget: budget, Model: *model, Bucket: sos.BudgetInterpretation, Saved: saved, Locked: saved != nil, Modules: program.Modules})
+	neuralTr, err := maybeOpenNeuralTranslator(*neuralModel, policy, string(source), program.Modules, saved != nil)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	analysis, analyzeErr := sos.Analyze(ctx, string(source), sos.AnalyzeOptions{Config: policy, Budget: budget, Model: *model, Bucket: sos.BudgetInterpretation, Saved: saved, Locked: saved != nil, Modules: program.Modules, Neural: neuralTr})
 	if analysis != nil {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -216,7 +222,7 @@ func cmdExplain(args []string, stdout, stderr io.Writer) int {
 }
 
 func cmdCanonicalize(args []string, stdout, stderr io.Writer) int {
-	const usage = "usage: sos canonicalize FILE [--write] [--diff] [--line N] [--model M] [--max-calls N]\n"
+	const usage = "usage: sos canonicalize FILE [--write] [--diff] [--line N] [--model M] [--neural-model PATH] [--max-calls N]\n"
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -228,6 +234,7 @@ func cmdCanonicalize(args []string, stdout, stderr io.Writer) int {
 	diff := flags.Bool("diff", false, "preview a unified diff")
 	line := flags.Int("line", 0, "canonicalize only the interpretation at one source line")
 	model := flags.String("model", "", "interpretation model")
+	neuralModel := flags.String("neural-model", "", "local Q8_0 GGUF neural translator model path (or \"off\")")
 	maxCalls := flags.Int("max-calls", -1, "further request ceiling")
 	if err := flags.Parse(args[1:]); err != nil {
 		return 2
@@ -282,7 +289,12 @@ func cmdCanonicalize(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	a, err := sos.Analyze(context.Background(), string(source), sos.AnalyzeOptions{Config: policy, Model: *model, Bucket: sos.BudgetInterpretation, Modules: program.Modules})
+	neuralTr, err := maybeOpenNeuralTranslator(*neuralModel, policy, string(source), program.Modules, false)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	a, err := sos.Analyze(context.Background(), string(source), sos.AnalyzeOptions{Config: policy, Model: *model, Bucket: sos.BudgetInterpretation, Modules: program.Modules, Neural: neuralTr})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

@@ -44,7 +44,7 @@ commands:
   version                             print the SysOneScript version
 `
 
-const runUsage = `usage: sos run [--model M] [--max-calls N] [--timeout D] [--record PATH] [--replay PATH] [--resolution PATH] [--save-resolution PATH] [--stream-control ADDRESS] [--stream-session ID] FILE [-- SCRIPT_ARGS]
+const runUsage = `usage: sos run [--model M] [--neural-model PATH] [--max-calls N] [--timeout D] [--record PATH] [--replay PATH] [--resolution PATH] [--save-resolution PATH] [--stream-control ADDRESS] [--stream-session ID] FILE [-- SCRIPT_ARGS]
 
 .env is loaded from the current directory; its values are never printed.
 Run flags must precede script arguments. SCRIPT_ARGS are parsed against the
@@ -177,6 +177,7 @@ func cmdModule(args []string, stdout, stderr io.Writer) int {
 
 type runOptions struct {
 	model          string
+	neuralModel    string
 	maxCalls       string
 	timeout        string
 	record         string
@@ -188,7 +189,7 @@ type runOptions struct {
 }
 
 func isRunFlag(arg string) bool {
-	for _, f := range []string{"--model", "--max-calls", "--timeout", "--record", "--replay", "--resolution"} {
+	for _, f := range []string{"--model", "--neural-model", "--max-calls", "--timeout", "--record", "--replay", "--resolution"} {
 		if arg == f || strings.HasPrefix(arg, f+"=") {
 			return true
 		}
@@ -230,6 +231,11 @@ parse:
 		case arg == "--model" || strings.HasPrefix(arg, "--model="):
 			var ok bool
 			if i, ok = take(&opts.model, i); !ok {
+				return 2
+			}
+		case arg == "--neural-model" || strings.HasPrefix(arg, "--neural-model="):
+			var ok bool
+			if i, ok = take(&opts.neuralModel, i); !ok {
 				return 2
 			}
 		case arg == "--max-calls" || strings.HasPrefix(arg, "--max-calls="):
@@ -368,6 +374,16 @@ parse:
 			}
 		}()
 	}
+	policy, policyErr := sos.EffectiveConfig(program.Source, dir)
+	if policyErr != nil {
+		fmt.Fprintf(stderr, "sos: run: %v\n", policyErr)
+		return 1
+	}
+	neuralTr, neuralErr := maybeOpenNeuralTranslator(opts.neuralModel, policy, program.Source, program.Modules, saved != nil)
+	if neuralErr != nil {
+		fmt.Fprintf(stderr, "sos: run: %v\n", neuralErr)
+		return 1
+	}
 	result, runErr := sos.Run(ctx, program, sos.Options{
 		Resolution: saved, Locked: saved != nil,
 		Dir:         dir,
@@ -378,6 +394,7 @@ parse:
 		Stderr:      stderr,
 		MaxCalls:    maxCalls,
 		Model:       opts.model,
+		Neural:      neuralTr,
 		Record:      opts.record,
 		Replay:      opts.replay,
 		Streams:     streamController,

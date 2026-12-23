@@ -69,7 +69,7 @@ func (a *semanticAnalysis) replaySaved(source string, saved *Analysis) (*Analysi
 		}
 		replay.savedIdx[d.Line] = d
 	}
-	replay.resolve(replay.scan.nodes, newSemScope())
+	replay.resolve(replay.scan.nodes, newSemScope(), "top-level")
 	problems := replay.savedProblems
 	for _, d := range saved.Decisions {
 		if !replay.covered[d.Line] {

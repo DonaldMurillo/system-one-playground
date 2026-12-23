@@ -29,3 +29,7 @@ docs-site/tmp/
 .DS_Store
 .impeccable.md
 docs/agent-notes.md
+
+# Generated local ML datasets and exported model weights
+ml/data/
+ml/artifacts/

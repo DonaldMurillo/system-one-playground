@@ -163,6 +163,10 @@ type Options struct {
 	// Clock overrides the runtime's shared timing source (host by default).
 	// Test harnesses inject a deterministic virtual clock.
 	Clock Clock
+	// Neural optionally supplies a local English-to-SOS neural translator used
+	// during interpretation before escalating to Jev.
+	Neural              NeuralTranslator
+	NeuralMinConfidence float64
 	// attached. It is nil for ordinary runs.
 	Debugger Debugger
 }
