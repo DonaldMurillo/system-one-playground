@@ -58,6 +58,7 @@ func (a *semanticAnalysis) replaySaved(source string, saved *Analysis) (*Analysi
 		bucket:   a.bucket,
 		model:    saved.Model,
 		scan:     a.scan,
+		graph:    a.graph,
 		edits:    map[int]semanticEdit{},
 		replay:   true,
 		savedIdx: map[int]Interpretation{},

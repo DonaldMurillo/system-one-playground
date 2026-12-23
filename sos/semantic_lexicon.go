@@ -290,5 +290,14 @@ func inferSemanticExprType(expr string) string {
 	if _, err := strconv.ParseFloat(expr, 64); err == nil {
 		return "number"
 	}
+	if strings.HasPrefix(expr, "count of ") || strings.HasPrefix(expr, "length of ") {
+		return "integer"
+	}
+	if strings.HasPrefix(expr, "words of ") {
+		return "list"
+	}
+	if !strings.Contains(expr, "\"") && (strings.Contains(expr, " + ") || strings.Contains(expr, " - ") || strings.Contains(expr, " * ") || strings.Contains(expr, " / ")) {
+		return "number"
+	}
 	return ""
 }

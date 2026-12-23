@@ -86,6 +86,7 @@ type Analysis struct {
 	Decisions       []Interpretation `json:"decisions"`
 	Diagnostics     []Diagnostic     `json:"diagnostics"`
 	Usage           BudgetSnapshot   `json:"usage"`
+	IntentGraph     *IntentGraph     `json:"intent_graph,omitempty"`
 }
 
 // Analyze interprets SysOneScript source into a validated canonical program.
@@ -132,7 +133,12 @@ func Analyze(ctx context.Context, source string, opts AnalyzeOptions) (*Analysis
 		defer cancel()
 	}
 	a := &semanticAnalysis{ctx: ctx, opts: opts, policy: policy, budget: budget, bucket: bucket, edits: map[int]semanticEdit{}}
-	defer func() { out.Usage = budget.Snapshot() }()
+	defer func() {
+		out.Usage = budget.Snapshot()
+		if a.graph != nil && out.IntentGraph == nil {
+			out.IntentGraph = a.graph
+		}
+	}()
 	if err := ctx.Err(); err != nil {
 		out.Diagnostics = append(out.Diagnostics, Diagnostic{1, 1, "analysis canceled: " + err.Error()})
 		return out, err
@@ -171,8 +177,16 @@ func Analyze(ctx context.Context, source string, opts AnalyzeOptions) (*Analysis
 		// through to the paid semantic engine.
 		a.scan.applyVocabulary(opts.Modules.vocab)
 	}
-	if opts.Neural != nil && policy.interpretation != "canonical" {
-		a.scan.applyNeural()
+	if policy.interpretation != "canonical" {
+		a.graph = buildIntentGraphFromScan(a.scan)
+		var savedLines map[int]bool
+		if opts.Saved != nil && len(opts.Saved.Decisions) > 0 {
+			savedLines = make(map[int]bool, len(opts.Saved.Decisions))
+			for _, d := range opts.Saved.Decisions {
+				savedLines[d.Line] = true
+			}
+		}
+		a.scan.applyIntentGraph(a.graph, opts.Neural != nil, savedLines)
 	}
 	out.Diagnostics = append(out.Diagnostics, a.scan.diagnostics...)
 
@@ -261,6 +275,7 @@ type semanticAnalysis struct {
 	bucket       BudgetBucket
 	model        string
 	scan         *semanticScan
+	graph        *IntentGraph
 	edits        map[int]semanticEdit
 	decisions    []Interpretation
 	diagnostics  []Diagnostic
@@ -308,6 +323,8 @@ func (a *semanticAnalysis) resolve(nodes []*semNode, scope *semScope, parentBloc
 			a.doCriterion(n, scope)
 		case "semantic":
 			a.doSemantic(n, scope)
+		case "intent":
+			a.doIntent(n, scope, parentBlock)
 		case "neural":
 			a.doNeural(n, scope, parentBlock)
 		case "canonical":

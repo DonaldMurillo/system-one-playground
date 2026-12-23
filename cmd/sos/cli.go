@@ -379,13 +379,20 @@ parse:
 		fmt.Fprintf(stderr, "sos: run: %v\n", policyErr)
 		return 1
 	}
+	fromCache := false
+	if saved == nil && opts.replay == "" && opts.record == "" {
+		if cached := loadCachedResolution(program.Source, policy, opts.model); cached != nil {
+			saved = cached
+			fromCache = true
+		}
+	}
 	neuralTr, neuralErr := maybeOpenNeuralTranslator(opts.neuralModel, policy, program.Source, program.Modules, saved != nil)
 	if neuralErr != nil {
 		fmt.Fprintf(stderr, "sos: run: %v\n", neuralErr)
 		return 1
 	}
 	result, runErr := sos.Run(ctx, program, sos.Options{
-		Resolution: saved, Locked: saved != nil,
+		Resolution: saved, Locked: saved != nil && !fromCache,
 		Dir:         dir,
 		Args:        selection.Values,
 		CommandPath: selection.Path,
@@ -407,6 +414,9 @@ parse:
 	if result != nil {
 		reportUsage(stderr, result.Usage, runErr)
 		reportInterpretations(stderr, result.Analysis)
+		if runErr == nil && !fromCache && opts.resolution == "" && result.Analysis != nil && result.Analysis.Canonical != "" && len(result.Analysis.Diagnostics) == 0 {
+			storeCachedResolution(program.Source, policy, opts.model, result.Analysis)
+		}
 		if opts.saveResolution != "" && runErr == nil && result.Analysis != nil && result.Analysis.Canonical != "" && len(result.Analysis.Diagnostics) == 0 {
 			if err := saveResolution(opts.saveResolution, result.Analysis); err != nil {
 				fmt.Fprintf(stderr, "sos: run: save resolution: %v\n", err)
