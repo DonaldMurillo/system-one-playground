@@ -320,6 +320,16 @@ say "finished"
 			t.Fatalf("canonical missing %q:\n%s", want, analysis.Canonical)
 		}
 	}
+	if _, err := Canonicalize(src, analysis); err != nil {
+		t.Fatalf("Canonicalize failed on multi-line paragraph analysis: %v", err)
+	}
+
+	// English phrasing after print/show (e.g. "print the owner of item") must not
+	// be prematurely treated as canonical `show the owner of item`.
+	gPrint := BuildIntentGraph("read \"tickets.json\" as json called tickets\nfor each item in tickets:\n  print the owner of item\n", nil)
+	if nd := gPrint.NodeAtLine(3); nd == nil || nd.Status != IntentUnparsed {
+		t.Fatalf("expected English print clause to route to Pass 2 neural, got %+v", nd)
+	}
 }
 
 

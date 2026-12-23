@@ -258,6 +258,7 @@ func (s *semanticScan) mergeEnglishParagraphs() {
 		return
 	}
 	dropped := map[int]string{}
+	mergedHeads := map[int]string{}
 	var walk func([]*semNode) []*semNode
 	walk = func(nodes []*semNode) []*semNode {
 		if len(nodes) == 0 {
@@ -288,6 +289,9 @@ func (s *semanticScan) mergeEnglishParagraphs() {
 					lastText = next.text
 					i++
 				}
+				if len(cur.extraLines) > 0 {
+					mergedHeads[cur.line.num] = cur.text
+				}
 			}
 			out = append(out, cur)
 		}
@@ -296,6 +300,13 @@ func (s *semanticScan) mergeEnglishParagraphs() {
 	s.nodes = walk(s.nodes)
 	if len(dropped) > 0 {
 		s.diagnostics = dropReclassifiedDiagnostics(s.diagnostics, dropped)
+	}
+	if len(mergedHeads) > 0 {
+		for i := range s.diagnostics {
+			if fullText, ok := mergedHeads[s.diagnostics[i].Line]; ok && strings.HasPrefix(s.diagnostics[i].Message, "unknown construction: ") {
+				s.diagnostics[i].Message = "unknown construction: " + fullText
+			}
+		}
 	}
 }
 
@@ -435,7 +446,27 @@ func classifySemantic(text string) (role, form string, m []string) {
 		}
 		return "unknown", "", nil
 	}
-	return "canonical", kind, match(kind, text)
+	m = match(kind, text)
+	if kind == "show" && len(m) > 1 && isEnglishShowClause(m[1]) {
+		return "unknown", "", nil
+	}
+	return "canonical", kind, m
+}
+
+func isEnglishShowClause(expr string) bool {
+	masked := strings.TrimSpace(string(maskQuoted(expr)))
+	lower := strings.ToLower(masked)
+	for _, pref := range []string{"the ", "out ", "all ", "every ", "each ", "how many ", "how much "} {
+		if strings.HasPrefix(lower, pref) {
+			return true
+		}
+	}
+	for _, sep := range []string{", and ", ", then ", " and then ", " and also "} {
+		if strings.Contains(lower, sep) {
+			return true
+		}
+	}
+	return false
 }
 
 func isSemanticPronoun(word string) bool { return semanticPronouns[word] }
