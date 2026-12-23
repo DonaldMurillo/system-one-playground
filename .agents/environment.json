@@ -1,0 +1,3 @@
+{
+  "install": "sed -i '/case \\$- in/,/esac/d' ~/.bashrc 2>/dev/null || true; path_line=\"export PATH=\\\"$PWD/bin:\\$PATH\\\"\"; grep -qxF \"$path_line\" ~/.bashrc 2>/dev/null || echo \"$path_line\" >> ~/.bashrc; go mod download && (cd desktop && go mod download) && (cd docs-site && go mod download) && pnpm --dir studio install --frozen-lockfile && pnpm --dir vscode install --frozen-lockfile && pnpm --dir studio build && mkdir -p bin plugin/bin && go build -trimpath -o bin/sos ./cmd/sos && go build -trimpath -o bin/sysone ./cmd/sysone && go build -trimpath -o bin/sos-studio ./cmd/sos-studio && go build -trimpath -o bin/semlint ./cmd/semlint && go build -trimpath -o plugin/bin/typesafe-gate ./cmd/gate"
+}
