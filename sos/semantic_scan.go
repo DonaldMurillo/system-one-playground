@@ -247,6 +247,25 @@ func (s *semanticScan) applyVocabulary(v *fileVocab) {
 	s.diagnostics = dropReclassifiedDiagnostics(s.diagnostics, fixed)
 }
 
+// applyNeural promotes remaining unknown nodes to neural translation targets
+// when a local NeuralTranslator is configured, dropping their initial
+// unknown-construction diagnostics so Analyze can lower or diagnose them.
+func (s *semanticScan) applyNeural() {
+	fixed := map[int]string{}
+	var walk func([]*semNode)
+	walk = func(nodes []*semNode) {
+		for _, n := range nodes {
+			if n.role == "unknown" {
+				n.role, n.form = "neural", "neural"
+				fixed[n.line.num] = n.text
+			}
+			walk(n.children)
+		}
+	}
+	walk(s.nodes)
+	s.diagnostics = dropReclassifiedDiagnostics(s.diagnostics, fixed)
+}
+
 // onlyCanonical reports whether every significant line is a canonical
 // construction, enabling the byte-preserving fast path.
 func (s *semanticScan) onlyCanonical() bool {
@@ -312,17 +331,33 @@ func commentTail(s string) string {
 // semScope tracks collection bindings and declared criteria with block-local
 // lifetime. Bindings made inside actions, loops, and branches never leak out.
 type semScope struct {
-	collections map[string]string
-	criteria    map[string]*criterionDecl
-	bindings    map[string]string
+	collections    map[string]string
+	lastCollection string
+	criteria       map[string]*criterionDecl
+	bindings       map[string]string
+	records        map[string][]string
+	actions        map[string]string
 }
 
 func newSemScope() *semScope {
-	return &semScope{collections: map[string]string{}, criteria: map[string]*criterionDecl{}, bindings: map[string]string{}}
+	return &semScope{
+		collections: map[string]string{},
+		criteria:    map[string]*criterionDecl{},
+		bindings:    map[string]string{},
+		records:     map[string][]string{},
+		actions:     map[string]string{},
+	}
 }
 
 func (s *semScope) clone() *semScope {
-	n := &semScope{collections: map[string]string{}, criteria: map[string]*criterionDecl{}, bindings: map[string]string{}}
+	n := &semScope{
+		collections:    map[string]string{},
+		lastCollection: s.lastCollection,
+		criteria:       map[string]*criterionDecl{},
+		bindings:       map[string]string{},
+		records:        map[string][]string{},
+		actions:        map[string]string{},
+	}
 	for k, v := range s.collections {
 		n.collections[k] = v
 	}
@@ -332,7 +367,18 @@ func (s *semScope) clone() *semScope {
 	for k, v := range s.bindings {
 		n.bindings[k] = v
 	}
+	for k, v := range s.records {
+		n.records[k] = append([]string(nil), v...)
+	}
+	for k, v := range s.actions {
+		n.actions[k] = v
+	}
 	return n
+}
+
+func (s *semScope) setCollection(name, origin string) {
+	s.collections[name] = origin
+	s.lastCollection = name
 }
 
 func (s *semScope) collectionNames() []string {
@@ -362,7 +408,7 @@ func (s *semScope) referentList(explicit, pron string) (names []string, problem 
 // scopeForChildren decides whether a block introduces a local scope.
 func scopeForChildren(kind string, scope *semScope) *semScope {
 	switch kind {
-	case "to", "for", "when", "otherwise", "while", "repeat", "command", "handler":
+	case "to", "for", "streamFor", "when", "otherwise", "while", "repeat", "command", "handler":
 		return scope.clone()
 	}
 	return scope
@@ -372,71 +418,116 @@ func scopeForChildren(kind string, scope *semScope) *semScope {
 // statement, mirroring the interpreter's binding behavior conservatively.
 func applyCanonicalEffects(scope *semScope, n *semNode) {
 	switch n.form {
+	case "define":
+		if len(n.m) >= 2 {
+			var fields []string
+			for _, c := range n.children {
+				if c.role == "canonical" && c.form == "field" {
+					parts := strings.SplitN(c.text, " as ", 2)
+					if len(parts) == 2 {
+						fields = append(fields, strings.TrimSpace(parts[0])+":"+strings.TrimSpace(parts[1]))
+					}
+				}
+			}
+			scope.records[n.m[1]] = fields
+		}
+	case "to":
+		if len(n.m) >= 2 {
+			sig := n.m[1]
+			if len(n.m) >= 3 && strings.TrimSpace(n.m[2]) != "" {
+				sig += "(" + strings.TrimSpace(n.m[2]) + ")"
+			}
+			scope.actions[n.m[1]] = sig
+		}
 	case "readFile":
 		if len(n.m) >= 3 {
 			delete(scope.collections, n.m[2])
+			scope.bindings[n.m[2]] = "text"
 		}
-	case "checkExists", "inspectEntry":
+	case "checkExists":
 		if len(n.m) >= 4 {
 			delete(scope.collections, n.m[3])
+			scope.bindings[n.m[3]] = "boolean"
+		}
+	case "inspectEntry":
+		if len(n.m) >= 4 {
+			delete(scope.collections, n.m[3])
+			scope.bindings[n.m[3]] = "record"
 		}
 	case "listEntries":
 		if len(n.m) >= 4 {
-			scope.collections[n.m[3]] = "entries listed in " + n.m[2]
+			scope.setCollection(n.m[3], "entries listed in "+n.m[2])
+			scope.bindings[n.m[3]] = "list"
 		}
 	case "walkThrough":
 		if len(n.m) >= 4 {
-			scope.collections[n.m[3]] = "entries walked under " + n.m[1]
+			scope.setCollection(n.m[3], "entries walked under "+n.m[1])
+			scope.bindings[n.m[3]] = "list"
 		}
 	case "read":
 		if len(n.m) >= 4 {
 			if n.m[2] == "text" {
 				delete(scope.collections, n.m[3])
+				scope.bindings[n.m[3]] = "text"
 			} else {
-				scope.collections[n.m[3]] = "read " + n.m[1] + " as " + n.m[2]
+				scope.setCollection(n.m[3], "read "+n.m[1]+" as "+n.m[2])
+				scope.bindings[n.m[3]] = "list"
 			}
 		}
 	case "readEach":
 		if len(n.m) >= 4 {
-			scope.collections[n.m[3]] = "records read from each " + n.m[2]
+			scope.setCollection(n.m[3], "records read from each "+n.m[2])
+			scope.bindings[n.m[3]] = "list"
 		}
 	case "find":
 		if len(n.m) >= 4 {
-			scope.collections[n.m[3]] = "files found under " + n.m[1]
+			scope.setCollection(n.m[3], "files found under "+n.m[1])
+			scope.bindings[n.m[3]] = "list"
 		}
 	case "make":
 		if len(n.m) >= 3 {
 			name := n.m[1]
-			if typ := inferSemanticExprType(strings.TrimPrefix(n.m[2], "as ")); typ != "" {
+			val := strings.TrimPrefix(n.m[2], "as ")
+			if typ := inferSemanticExprType(val); typ != "" {
 				scope.bindings[name] = typ
+			} else if strings.HasSuffix(n.m[2], " with:") {
+				recType := strings.TrimSpace(strings.TrimSuffix(val, " with:"))
+				if recType == "" {
+					scope.bindings[name] = "record"
+				} else {
+					scope.bindings[name] = recType
+				}
 			} else {
 				delete(scope.bindings, name)
 			}
-			if isCollectionExpr(strings.TrimPrefix(n.m[2], "as "), scope) {
-				scope.collections[name] = "value of " + n.m[2]
+			if isCollectionExpr(val, scope) {
+				scope.setCollection(name, "value of "+n.m[2])
 			} else {
 				delete(scope.collections, name)
 			}
 		}
 	case "keep":
 		if len(n.m) >= 2 {
-			scope.collections[n.m[1]] = "filtered by keep"
+			scope.setCollection(n.m[1], "filtered by keep")
 		}
 	case "sort":
 		if len(n.m) >= 2 {
-			scope.collections[n.m[1]] = "sorted by " + n.m[2]
+			scope.setCollection(n.m[1], "sorted by "+n.m[2])
 		}
 	case "group":
 		if len(n.m) >= 4 {
-			scope.collections[n.m[3]] = "groups from " + n.m[1]
+			scope.setCollection(n.m[3], "groups from "+n.m[1])
+			scope.bindings[n.m[3]] = "list"
 		}
 	case "take":
 		if len(n.m) >= 5 {
-			scope.collections[n.m[4]] = "items taken from " + n.m[3]
+			scope.setCollection(n.m[4], "items taken from "+n.m[3])
+			scope.bindings[n.m[4]] = "list"
 		}
 	case "call":
 		if len(n.m) >= 4 && n.m[3] != "" {
 			delete(scope.collections, n.m[3])
+			scope.bindings[n.m[3]] = "any"
 		}
 	case "sent":
 		if len(n.m) >= 5 && n.m[4] != "" {
@@ -445,6 +536,16 @@ func applyCanonicalEffects(scope *semScope, n *semNode) {
 	case "remember", "classify", "judge", "score", "evaluate":
 		if len(n.m) >= 4 {
 			delete(scope.collections, n.m[3])
+		}
+	case "httpGet":
+		if len(n.m) >= 6 {
+			delete(scope.collections, n.m[5])
+			scope.bindings[n.m[5]] = "record"
+		}
+	case "httpPost":
+		if len(n.m) >= 4 {
+			delete(scope.collections, n.m[3])
+			scope.bindings[n.m[3]] = "record"
 		}
 	}
 }

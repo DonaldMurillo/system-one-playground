@@ -19,8 +19,9 @@ type semCandidate struct {
 	requiresJev bool
 	// referent is the resolved collection name when the sentence operates
 	// on one; result is a name the lowering binds.
-	referent string
-	result   string
+	referent       string
+	result         string
+	preserveIndent bool
 }
 
 // semanticExprProblem performs the pre-call structural check on expression

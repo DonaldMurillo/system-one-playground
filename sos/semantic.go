@@ -46,6 +46,13 @@ type AnalyzeOptions struct {
 	// CacheScope is a non-secret workspace/project fingerprint. Provider
 	// identity is added by the core so decisions never cross trust boundaries.
 	CacheScope string `json:"-"`
+	// Neural supplies an optional local English-to-SOS translator that proposes
+	// canonical lowerings for noncanonical English lines before Jev is consulted.
+	Neural NeuralTranslator `json:"-"`
+	// NeuralMinConfidence is the minimum local confidence required to accept a
+	// single validated neural lowering without escalating to Jev. Zero uses the
+	// default threshold (0.85).
+	NeuralMinConfidence float64 `json:"-"`
 }
 
 // Interpretation is one resolved noncanonical sentence (or criterion
@@ -164,6 +171,9 @@ func Analyze(ctx context.Context, source string, opts AnalyzeOptions) (*Analysis
 		// through to the paid semantic engine.
 		a.scan.applyVocabulary(opts.Modules.vocab)
 	}
+	if opts.Neural != nil && policy.interpretation != "canonical" {
+		a.scan.applyNeural()
+	}
 	out.Diagnostics = append(out.Diagnostics, a.scan.diagnostics...)
 
 	if opts.Locked && opts.Saved == nil {
@@ -211,7 +221,7 @@ func Analyze(ctx context.Context, source string, opts AnalyzeOptions) (*Analysis
 		return out, firstDiagnosticError(out.Diagnostics, nil)
 	}
 
-	a.resolve(a.scan.nodes, newSemScope())
+	a.resolve(a.scan.nodes, newSemScope(), "top-level")
 	out.Decisions = a.decisions
 	out.Diagnostics = append(out.Diagnostics, a.diagnostics...)
 	if a.stopped || len(a.diagnostics) > 0 {
@@ -281,7 +291,7 @@ func (a *semanticAnalysis) savedProblem(format string, args ...any) {
 // resolve walks the statement tree, interpreting noncanonical sentences and
 // tracking collection and criterion scope conservatively: bindings made in
 // actions, loops, and branches never leak to following siblings.
-func (a *semanticAnalysis) resolve(nodes []*semNode, scope *semScope) {
+func (a *semanticAnalysis) resolve(nodes []*semNode, scope *semScope, parentBlock string) {
 	for i := 0; i < len(nodes); i++ {
 		n := nodes[i]
 		if a.stopped {
@@ -298,9 +308,15 @@ func (a *semanticAnalysis) resolve(nodes []*semNode, scope *semScope) {
 			a.doCriterion(n, scope)
 		case "semantic":
 			a.doSemantic(n, scope)
+		case "neural":
+			a.doNeural(n, scope, parentBlock)
 		case "canonical":
 			applyCanonicalEffects(scope, n)
-			a.resolve(n.children, scopeForChildren(n.form, scope))
+			childScope := scopeForChildren(n.form, scope)
+			if (n.form == "for" || n.form == "streamFor") && len(n.m) >= 2 {
+				childScope.bindings[n.m[1]] = "any"
+			}
+			a.resolve(n.children, childScope, n.form)
 		}
 	}
 }
@@ -564,7 +580,7 @@ func (a *semanticAnalysis) doSemantic(n *semNode, scope *semScope) {
 }
 
 func (a *semanticAnalysis) finishSemantic(n *semNode, cand semCandidate, conf float64, method, explanation string, scope *semScope, inputTokens int, usageKnown bool, batchSize int, usageShared bool) {
-	repl := indentApply(n.line.indent, cand.lines)
+	repl := indentCandidate(n.line.indent, cand)
 	if len(cand.lines) == 1 && cand.lines[0] == n.text {
 		// The sentence is already canonical in effect (for example a
 		// reference word that names a visible collection): keep the
@@ -666,7 +682,7 @@ func (a *semanticAnalysis) interpretationRequest(n *semNode, cands []semCandidat
 	views := make([]map[string]any, 0, len(cands))
 	for _, c := range cands {
 		labels[c.id] = maskSemanticStringLiterals(c.meaning)
-		views = append(views, map[string]any{"id": c.id, "meaning": maskSemanticStringLiterals(c.meaning), "canonical": maskSemanticStringLiterals(strings.Join(indentApply(n.line.indent, c.lines), "\n")), "matches": c.matches})
+		views = append(views, map[string]any{"id": c.id, "meaning": maskSemanticStringLiterals(c.meaning), "canonical": maskSemanticStringLiterals(strings.Join(indentCandidate(n.line.indent, c), "\n")), "matches": c.matches})
 	}
 	visible := make([]map[string]any, 0, len(scope.collections))
 	for _, name := range scope.collectionNames() {
@@ -808,6 +824,18 @@ func indentApply(indent int, lines []string) []string {
 		} else {
 			out[i] = inner + line
 		}
+	}
+	return out
+}
+
+func indentCandidate(indent int, cand semCandidate) []string {
+	if !cand.preserveIndent {
+		return indentApply(indent, cand.lines)
+	}
+	out := make([]string, len(cand.lines))
+	pad := strings.Repeat(" ", indent)
+	for i, line := range cand.lines {
+		out[i] = pad + line
 	}
 	return out
 }

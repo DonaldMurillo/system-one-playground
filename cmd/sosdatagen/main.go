@@ -1,0 +1,1687 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/DonaldMurillo/system-one-playground/sos"
+)
+
+// DatasetRow is one verified training/validation example exported for SFT.
+// Prompt uses sos.FormatNeuralPrompt so training matches runtime byte for byte.
+type DatasetRow struct {
+	ID         string        `json:"id"`
+	Tier       string        `json:"tier"`
+	Category   string        `json:"category"`
+	Prompt     string        `json:"prompt"`
+	Completion string        `json:"completion"`
+	Messages   []ChatMessage `json:"messages"`
+}
+
+type ChatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+const systemInstruction = "Translate the SysOneScript English utterance in TEXT into neural-output-v1 format (LOWER:, NEEDS_INFO:, RUNTIME_JUDGMENT:, or AMBIGUOUS:) using only the provided placeholders and scope."
+
+type rawExample struct {
+	tier        string
+	category    string
+	setupSOS    string
+	parentBlock string
+	indent      int
+	english     string
+	kind        string   // lower | ambiguous | needs_info | runtime_judgment
+	maskedSOS   []string // for lower
+	altMasked   [][]string
+	reason      string
+	checkSuffix string
+}
+
+func main() {
+	outDir := flag.String("out-dir", "ml/data", "output directory for train.jsonl and val.jsonl")
+	benchPath := flag.String("benchmark", "ml/eval/benchmark.jsonl", "gold benchmark JSONL to exclude from training data")
+	trainCount := flag.Int("train", 18000, "number of verified training rows to generate")
+	valCount := flag.Int("val", 1500, "number of verified validation rows to generate")
+	seed := flag.Int64("seed", 20261224, "random seed for reproducible generation")
+	verifyAll := flag.Bool("verify-all", true, "verify every unique generated lowering against sos.Check")
+	flag.Parse()
+
+	stats, err := generateDataset(*outDir, *benchPath, *trainCount, *valCount, *seed, *verifyAll)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "dataset generation failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Generated %d train + %d val rows in %s (verified=%d, skipped_leak=%d, skipped_dup=%d)\n",
+		stats.TrainRows, stats.ValRows, *outDir, stats.CheckedUnique, stats.SkippedLeak, stats.SkippedDup)
+	fmt.Println("Train distribution by tier:")
+	for _, k := range sortedKeys(stats.ByTier) {
+		fmt.Printf("  %-20s %d\n", k, stats.ByTier[k])
+	}
+}
+
+type GenStats struct {
+	TrainRows     int
+	ValRows       int
+	CheckedUnique int
+	SkippedLeak   int
+	SkippedDup    int
+	ByTier        map[string]int
+}
+
+func generateDataset(outDir, benchPath string, trainCount, valCount int, seed int64, verifyAll bool) (GenStats, error) {
+	blockedEnglish, blockedPrompts, err := loadBlockedBenchmark(benchPath)
+	if err != nil {
+		return GenStats{}, err
+	}
+
+	rng := rand.New(rand.NewSource(seed))
+	totalTarget := trainCount + valCount
+	seenPrompts := map[string]bool{}
+	checkedCache := map[string]bool{}
+
+	var rows []DatasetRow
+	stats := GenStats{ByTier: map[string]int{}}
+
+	type weightedGen struct {
+		weight int
+		fn     func(*rand.Rand) rawExample
+	}
+	generators := []weightedGen{
+		{34, genV1Single},
+		{15, genV1Chained},
+		{11, genV1Block},
+		{9, genV1Pronoun},
+		{7, genV1Ambiguous},
+		{8, genV1NeedsInfo},
+		{5, genV1RuntimeJudgment},
+		{11, genV2MiniParagraph},
+	}
+	totalWeight := 0
+	for _, g := range generators {
+		totalWeight += g.weight
+	}
+
+	maxAttempts := totalTarget * 25
+	if maxAttempts < 10000 {
+		maxAttempts = 10000
+	}
+
+	for attempts := 0; len(rows) < totalTarget && attempts < maxAttempts; attempts++ {
+		pickW := rng.Intn(totalWeight)
+		var ex rawExample
+		acc := 0
+		for _, g := range generators {
+			acc += g.weight
+			if pickW < acc {
+				ex = g.fn(rng)
+				break
+			}
+		}
+
+		ex.english = applyConversationalStyle(rng, ex.english, ex.tier)
+
+		normEng := strings.ToLower(strings.TrimSpace(ex.english))
+		if blockedEnglish[normEng] {
+			stats.SkippedLeak++
+			continue
+		}
+
+		mask := sos.MaskEnglishLiterals(ex.english)
+		scope := sos.ExtractNeuralScope(ex.setupSOS, ex.parentBlock)
+		prompt := sos.FormatNeuralPrompt(scope, mask.Masked)
+
+		if blockedPrompts[prompt] {
+			stats.SkippedLeak++
+			continue
+		}
+		if seenPrompts[prompt] {
+			stats.SkippedDup++
+			continue
+		}
+
+		completion, err := buildAndVerifyCompletion(ex, mask, verifyAll, checkedCache)
+		if err != nil {
+			return GenStats{}, fmt.Errorf("internal generator bug for %s/%s (%q): %w", ex.tier, ex.category, ex.english, err)
+		}
+
+		seenPrompts[prompt] = true
+		idx := len(rows) + 1
+		rows = append(rows, DatasetRow{
+			ID:         fmt.Sprintf("syn-%06d", idx),
+			Tier:       ex.tier,
+			Category:   ex.category,
+			Prompt:     prompt,
+			Completion: completion,
+			Messages: []ChatMessage{
+				{Role: "system", Content: systemInstruction},
+				{Role: "user", Content: prompt},
+				{Role: "assistant", Content: completion},
+			},
+		})
+	}
+
+	if len(rows) < totalTarget {
+		return GenStats{}, fmt.Errorf("only generated %d unique verified rows out of requested %d", len(rows), totalTarget)
+	}
+
+	rng.Shuffle(len(rows), func(i, j int) { rows[i], rows[j] = rows[j], rows[i] })
+
+	trainRows := rows[:trainCount]
+	valRows := rows[trainCount : trainCount+valCount]
+	for _, r := range trainRows {
+		stats.ByTier[r.Tier]++
+	}
+	stats.TrainRows = len(trainRows)
+	stats.ValRows = len(valRows)
+	stats.CheckedUnique = len(checkedCache)
+
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return GenStats{}, err
+	}
+	if err := writeJSONL(filepath.Join(outDir, "train.jsonl"), trainRows); err != nil {
+		return GenStats{}, err
+	}
+	if err := writeJSONL(filepath.Join(outDir, "val.jsonl"), valRows); err != nil {
+		return GenStats{}, err
+	}
+	return stats, nil
+}
+
+func buildAndVerifyCompletion(ex rawExample, mask sos.NeuralMask, verifyAll bool, checkedCache map[string]bool) (string, error) {
+	var completion string
+	switch ex.kind {
+	case "lower":
+		completion = "LOWER:\n" + strings.Join(ex.maskedSOS, "\n")
+	case "ambiguous":
+		parts := make([]string, len(ex.altMasked))
+		for i, alt := range ex.altMasked {
+			parts[i] = "LOWER:\n" + strings.Join(alt, "\n")
+		}
+		completion = "AMBIGUOUS:\n" + strings.Join(parts, "\n---\n")
+	case "needs_info":
+		completion = "NEEDS_INFO: " + ex.reason
+	case "runtime_judgment":
+		completion = "RUNTIME_JUDGMENT: " + ex.reason
+	default:
+		return "", fmt.Errorf("unknown kind %q", ex.kind)
+	}
+
+	cands, err := sos.ParseNeuralOutput(completion, 0.95)
+	if err != nil {
+		return "", fmt.Errorf("ParseNeuralOutput failed: %w", err)
+	}
+
+	if !verifyAll {
+		return completion, nil
+	}
+
+	if ex.kind == "lower" || ex.kind == "ambiguous" {
+		for _, c := range cands {
+			unmasked, err := mask.UnmaskLines(c.Lines)
+			if err != nil {
+				return "", fmt.Errorf("UnmaskLines failed on %q: %w", strings.Join(c.Lines, " | "), err)
+			}
+			prog := assembleCheck(ex.setupSOS, ex.indent, unmasked, ex.checkSuffix)
+			if !checkedCache[prog] {
+				if ds := sos.Check(prog); len(ds) > 0 {
+					return "", fmt.Errorf("sos.Check failed: line %d: %s\n--- program ---\n%s", ds[0].Line, ds[0].Message, prog)
+				}
+				checkedCache[prog] = true
+			}
+		}
+	}
+	return completion, nil
+}
+
+func assembleCheck(setup string, indent int, lines []string, suffix string) string {
+	var parts []string
+	if strings.TrimSpace(setup) != "" {
+		parts = append(parts, strings.TrimRight(setup, "\n"))
+	}
+	pad := strings.Repeat(" ", indent)
+	for _, l := range lines {
+		parts = append(parts, pad+l)
+	}
+	if strings.TrimSpace(suffix) != "" {
+		for _, l := range strings.Split(strings.TrimRight(suffix, "\n"), "\n") {
+			parts = append(parts, pad+l)
+		}
+	}
+	return strings.Join(parts, "\n") + "\n"
+}
+
+func loadBlockedBenchmark(path string) (map[string]bool, map[string]bool, error) {
+	blockedEng := map[string]bool{}
+	blockedPrompts := map[string]bool{}
+	if path == "" {
+		return blockedEng, blockedPrompts, nil
+	}
+	var paths []string
+	for _, p := range strings.Split(path, ",") {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	// Also exclude sibling casual_benchmark.jsonl automatically if present.
+	if len(paths) == 1 {
+		sibling := filepath.Join(filepath.Dir(paths[0]), "casual_benchmark.jsonl")
+		if _, err := os.Stat(sibling); err == nil && sibling != paths[0] {
+			paths = append(paths, sibling)
+		}
+	}
+	for _, p := range paths {
+		f, err := os.Open(p)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, nil, err
+		}
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 64<<10), 2<<20)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if line == "" {
+				continue
+			}
+			var item struct {
+				SetupSOS    string `json:"setup_sos"`
+				ParentBlock string `json:"parent_block"`
+				English     string `json:"english"`
+			}
+			if err := json.Unmarshal([]byte(line), &item); err != nil {
+				f.Close()
+				return nil, nil, err
+			}
+			blockedEng[strings.ToLower(strings.TrimSpace(item.English))] = true
+			m := sos.MaskEnglishLiterals(item.English)
+			s := sos.ExtractNeuralScope(item.SetupSOS, item.ParentBlock)
+			blockedPrompts[sos.FormatNeuralPrompt(s, m.Masked)] = true
+		}
+		if err := sc.Err(); err != nil {
+			f.Close()
+			return nil, nil, err
+		}
+		f.Close()
+	}
+	return blockedEng, blockedPrompts, nil
+}
+
+func optColon(rng *rand.Rand) string {
+	if rng.Intn(2) == 0 {
+		return ":"
+	}
+	return ""
+}
+
+// applyConversationalStyle stochastically adds natural human phrasing wrappers
+// (polite lead-ins, sentence capitalization, trailing periods) without altering
+// any literals or placeholders.
+func applyConversationalStyle(rng *rand.Rand, eng, tier string) string {
+	s := strings.TrimSpace(eng)
+	if s == "" || tier == "v2_mini_paragraph" {
+		return s
+	}
+	lower := strings.ToLower(s)
+	// Avoid adding imperative lead-ins to clause/block headers or sentences that
+	// already start with a conversational opener.
+	canLead := !strings.HasSuffix(s, ":") &&
+		!strings.HasPrefix(lower, "if ") &&
+		!strings.HasPrefix(lower, "when ") &&
+		!strings.HasPrefix(lower, "whenever ") &&
+		!strings.HasPrefix(lower, "provided ") &&
+		!strings.HasPrefix(lower, "else") &&
+		!strings.HasPrefix(lower, "otherwise") &&
+		!strings.HasPrefix(lower, "or else") &&
+		!strings.HasPrefix(lower, "as long as ") &&
+		!strings.HasPrefix(lower, "while ") &&
+		!strings.HasPrefix(lower, "for ") &&
+		!strings.HasPrefix(lower, "let's ") &&
+		!strings.HasPrefix(lower, "please ") &&
+		!strings.HasPrefix(lower, "just ") &&
+		!strings.HasPrefix(lower, "first") &&
+		!strings.HasPrefix(lower, "only ")
+
+	if canLead && rng.Intn(4) == 0 {
+		lead := pick(rng, []string{"please ", "just ", "go ahead and ", "let's ", "now ", "next, ", "then "})
+		s = lead + s
+	}
+	if rng.Intn(5) < 2 && len(s) > 0 && s[0] >= 'a' && s[0] <= 'z' {
+		s = strings.ToUpper(s[:1]) + s[1:]
+	}
+	if !strings.HasSuffix(s, ":") && !strings.HasSuffix(s, ".") && !strings.HasSuffix(s, "!") && !strings.HasSuffix(s, "?") && rng.Intn(4) == 0 {
+		s += "."
+	}
+	return s
+}
+
+func writeJSONL(path string, rows []DatasetRow) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	w := bufio.NewWriter(f)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	for _, r := range rows {
+		if err := enc.Encode(r); err != nil {
+			return err
+		}
+	}
+	return w.Flush()
+}
+
+func sortedKeys(m map[string]int) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// --- Domain vocabularies ---
+
+var (
+	colNames = []string{
+		"records", "invoices", "customers", "alerts", "deployments", "commits",
+		"jobs", "sensors", "articles", "payments", "employees", "issues",
+		"bookings", "products", "entries", "metrics", "events", "rows",
+		"messages", "packages", "devices", "sessions", "accounts", "incidents",
+	}
+	groupNames = []string{
+		"grouped", "buckets", "by_group", "clusters", "sections", "batches", "summaries",
+	}
+	sampleNames = []string{
+		"sample", "preview", "subset", "slice", "top_items", "recent", "head_items", "shortlist",
+	}
+	fieldNames = []string{
+		"status", "priority", "severity", "amount", "region", "owner", "category",
+		"stage", "score", "latency", "created_at", "updated_at", "title", "kind",
+		"level", "tier", "env", "host", "department", "plan", "state", "id",
+	}
+	statusVals = []string{
+		"open", "closed", "pending", "active", "failed", "queued", "archived",
+		"resolved", "critical", "draft", "approved", "rejected", "debug", "warn", "error",
+	}
+	scalarVars = []string{
+		"total", "limit", "threshold", "retries", "budget", "counter", "rate",
+		"price", "tax", "score", "age", "depth", "balance", "attempts", "queue_size",
+		"temp", "load", "width", "height", "offset", "capacity", "qty", "cost",
+	}
+	textVars = []string{
+		"greeting", "summary", "message", "note", "banner", "label", "headline",
+		"body", "content", "payload", "raw_text", "notice", "reply", "output_text",
+	}
+	jsonFiles = []string{
+		"data/invoices.json", "data/alerts.json", "input/customers.json",
+		"feeds/deployments.json", "records.json", "issues.json", "metrics.json",
+		"exports/payments.json", "fixtures/jobs.json", "queue.json",
+	}
+	jsonlFiles = []string{
+		"logs/app.jsonl", "logs/access.jsonl", "stream/events.jsonl",
+		"audit/trail.jsonl", "telemetry.jsonl", "commits.jsonl",
+	}
+	textFiles = []string{
+		"notes/summary.txt", "docs/changelog.md", "config/banner.txt",
+		"state.txt", "audit.log", "output.txt", "draft.txt", "final.txt",
+	}
+	globs       = []string{"*.jsonl", "*.json", "*.txt", "*.log", "*.md", "*.csv"}
+	folders     = []string{"reports", "out", "exports", "archive", "backups", "staging", "logs", "inbox", "artifacts", "docs"}
+	urls        = []string{
+		"https://api.service.local/v1/health",
+		"https://api.example.org/v2/status",
+		"https://hooks.internal.test/events",
+		"https://status.platform.dev/ping",
+		"https://metrics.example.net/summary",
+	}
+	smallInts   = []int{0, 1, 2, 3, 5, 8, 10, 12, 15, 20, 25, 40, 50, 100, 200, 500}
+	durations   = []string{"50ms", "200ms", "500ms", "1s", "2s", "5s", "15s", "30s", "2m", "10m", "1h"}
+	quoteStyles = []string{`"`, `'`}
+)
+
+func pick[T any](rng *rand.Rand, xs []T) T { return xs[rng.Intn(len(xs))] }
+
+func pickTwo(rng *rand.Rand, xs []string) (string, string) {
+	a := pick(rng, xs)
+	for {
+		b := pick(rng, xs)
+		if b != a {
+			return a, b
+		}
+	}
+}
+
+func pickThree(rng *rand.Rand, xs []string) (string, string, string) {
+	a, b := pickTwo(rng, xs)
+	for {
+		c := pick(rng, xs)
+		if c != a && c != b {
+			return a, b, c
+		}
+	}
+}
+
+func quoteLit(rng *rand.Rand, s string) string {
+	q := pick(rng, quoteStyles)
+	return q + s + q
+}
+
+func genV1Single(rng *rand.Rand) rawExample {
+	switch rng.Intn(15) {
+	case 0: // variables: string, int, arithmetic, list literal, reset, increment, count, words
+		switch rng.Intn(8) {
+		case 0:
+			v := pick(rng, textVars)
+			val := pick(rng, []string{"Ready", "Service online", "Done processing", "Hello from SOS", "All checks passed", "Pending review"})
+			tmpl := pick(rng, []string{
+				"create a variable named %s with %s",
+				"define %s as %s",
+				"initialize %s to %s",
+				"store %s in a variable called %s",
+			})
+			var eng string
+			if strings.HasPrefix(tmpl, "store") {
+				eng = fmt.Sprintf(tmpl, quoteLit(rng, val), v)
+			} else {
+				eng = fmt.Sprintf(tmpl, v, quoteLit(rng, val))
+			}
+			return rawExample{tier: "v1_single", category: "variables", english: eng, kind: "lower", maskedSOS: []string{"make " + v + " $STR0"}}
+		case 1:
+			v := pick(rng, scalarVars)
+			n := pick(rng, smallInts)
+			tmpl := pick(rng, []string{
+				"initialize %s to %d",
+				"start %s at %d",
+				"start a %s at %d",
+				"let's start %s at %d",
+				"let's start a %s at %d",
+				"remember that %s is %d",
+				"create %s with value %d",
+				"let %s be %d",
+			})
+			return rawExample{tier: "v1_single", category: "variables", english: fmt.Sprintf(tmpl, v, n), kind: "lower", maskedSOS: []string{"make " + v + " $NUM0"}}
+		case 2: // two-variable arithmetic (both destination-first and destination-last natural English)
+			a, b, res := pickThree(rng, scalarVars)
+			setup := fmt.Sprintf("make %s 12\nmake %s 3", a, b)
+			if rng.Intn(2) == 0 {
+				op := pick(rng, []struct{ eng, sym string }{
+					{"multiplied by", "*"},
+					{"times", "*"},
+					{"plus", "+"},
+					{"added to", "+"},
+					{"minus", "-"},
+					{"divided by", "/"},
+				})
+				tmpl := pick(rng, []string{
+					"compute %s as %s %s %s",
+					"calculate %s as %s %s %s",
+					"set %s to %s %s %s",
+				})
+				return rawExample{tier: "v1_single", category: "variables", setupSOS: setup, english: fmt.Sprintf(tmpl, res, a, op.eng, b), kind: "lower", maskedSOS: []string{fmt.Sprintf("make %s %s %s %s", res, a, op.sym, b)}}
+			}
+			// Destination-last conversational arithmetic: "multiply price by qty and save it as total"
+			var eng, expr string
+			switch rng.Intn(4) {
+			case 0:
+				tmpl := pick(rng, []string{
+					"multiply %s by %s and save it as %s",
+					"multiply %s and %s and store the result in %s",
+					"take %s times %s and call it %s",
+				})
+				eng = fmt.Sprintf(tmpl, a, b, res)
+				expr = fmt.Sprintf("%s * %s", a, b)
+			case 1:
+				tmpl := pick(rng, []string{
+					"add %s and %s and save it as %s",
+					"add %s to %s and store it in %s",
+					"sum %s and %s into %s",
+				})
+				eng = fmt.Sprintf(tmpl, a, b, res)
+				expr = fmt.Sprintf("%s + %s", a, b)
+			case 2:
+				tmpl := pick(rng, []string{
+					"subtract %s from %s and call it %s",
+					"take %s minus %s and save it as %s",
+				})
+				if strings.HasPrefix(tmpl, "subtract") {
+					eng = fmt.Sprintf(tmpl, b, a, res)
+				} else {
+					eng = fmt.Sprintf(tmpl, a, b, res)
+				}
+				expr = fmt.Sprintf("%s - %s", a, b)
+			default:
+				tmpl := pick(rng, []string{
+					"divide %s by %s and save it as %s",
+					"divide %s by %s and call it %s",
+				})
+				eng = fmt.Sprintf(tmpl, a, b, res)
+				expr = fmt.Sprintf("%s / %s", a, b)
+			}
+			return rawExample{tier: "v1_single", category: "variables", setupSOS: setup, english: eng, kind: "lower", maskedSOS: []string{fmt.Sprintf("make %s %s", res, expr)}}
+		case 3: // list literal
+			v := pick(rng, []string{"nums", "values", "points", "weights", "levels", "buckets"})
+			n1, n2, n3 := pick(rng, smallInts), pick(rng, smallInts), pick(rng, smallInts)
+			tmpl := pick(rng, []string{
+				"create a list called %s with %d, %d, and %d",
+				"make a list %s containing %d, %d, %d",
+				"initialize %s to [%d, %d, %d]",
+			})
+			return rawExample{tier: "v1_single", category: "variables", english: fmt.Sprintf(tmpl, v, n1, n2, n3), kind: "lower", maskedSOS: []string{fmt.Sprintf("make %s [$NUM0, $NUM1, $NUM2]", v)}}
+		case 4: // reset existing variable directly
+			v := pick(rng, scalarVars)
+			n := pick(rng, []int{0, 1, 10, 100})
+			tmpl := pick(rng, []string{
+				"reset %s back to %d",
+				"set %s back to %d",
+				"update %s to %d",
+				"change %s to %d",
+			})
+			return rawExample{tier: "v1_single", category: "variables", setupSOS: fmt.Sprintf("make %s 5", v), english: fmt.Sprintf(tmpl, v, n), kind: "lower", maskedSOS: []string{fmt.Sprintf("assign %s $NUM0", v)}}
+		case 5: // increment/decrement
+			v := pick(rng, scalarVars)
+			n := pick(rng, []int{1, 2, 5, 10, 25})
+			op := pick(rng, []struct{ eng, sym string }{
+				{"increase %s by %d", "+"},
+				{"bump %s up by %d", "+"},
+				{"raise %s by %d", "+"},
+				{"add %d to %s", "+"},
+				{"decrease %s by %d", "-"},
+				{"drop %s by %d", "-"},
+				{"subtract %d from %s", "-"},
+			})
+			var eng string
+			if strings.Contains(op.eng, "%d to") || strings.Contains(op.eng, "%d from") {
+				eng = fmt.Sprintf(op.eng, n, v)
+			} else {
+				eng = fmt.Sprintf(op.eng, v, n)
+			}
+			return rawExample{tier: "v1_single", category: "variables", setupSOS: fmt.Sprintf("make %s 10", v), english: eng, kind: "lower", maskedSOS: []string{fmt.Sprintf("assign %s %s %s $NUM0", v, v, op.sym)}}
+		case 6: // count of
+			col := pick(rng, colNames)
+			res := pick(rng, scalarVars)
+			tmpl := pick(rng, []string{
+				"count the items in %s and call it %s",
+				"store the length of %s in %s",
+				"save how many elements are in %s as %s",
+			})
+			return rawExample{tier: "v1_single", category: "variables", setupSOS: fmt.Sprintf(`read "%s.json" as json called %s`, col, col), english: fmt.Sprintf(tmpl, col, res), kind: "lower", maskedSOS: []string{fmt.Sprintf("make %s count of %s", res, col)}}
+		default: // words of
+			v := pick(rng, textVars)
+			res := pick(rng, []string{"tokens", "parts", "terms", "word_list"})
+			tmpl := pick(rng, []string{
+				"split %s into words called %s",
+				"break %s into words and save as %s",
+			})
+			return rawExample{tier: "v1_single", category: "variables", setupSOS: fmt.Sprintf(`make %s "alpha beta gamma"`, v), english: fmt.Sprintf(tmpl, v, res), kind: "lower", maskedSOS: []string{fmt.Sprintf("make %s words of %s", res, v)}}
+		}
+
+	case 1: // output & 2/3-column tables
+		switch rng.Intn(4) {
+		case 0:
+			msg := pick(rng, []string{"Finished", "Starting sync", "No issues found", "Backup complete", "Step ready", "Welcome!", "All done", "Ready to go"})
+			tmpl := pick(rng, []string{
+				"say %s",
+				"tell the user %s",
+				"echo %s",
+				"output %s",
+				"log %s",
+				"print out %s",
+				"announce %s",
+				"write %s to stdout",
+				"display message %s",
+			})
+			return rawExample{tier: "v1_single", category: "output", english: fmt.Sprintf(tmpl, quoteLit(rng, msg)), kind: "lower", maskedSOS: []string{"show $STR0"}}
+		case 1:
+			v := pick(rng, scalarVars)
+			tmpl := pick(rng, []string{"say %s", "print out %s", "display %s", "tell the user %s", "echo %s"})
+			return rawExample{tier: "v1_single", category: "output", setupSOS: fmt.Sprintf("make %s 42", v), english: fmt.Sprintf(tmpl, v), kind: "lower", maskedSOS: []string{"show " + v}}
+		case 2:
+			col := pick(rng, colNames)
+			f1, f2 := pickTwo(rng, fieldNames)
+			tmpl := pick(rng, []string{
+				"render %s as a table with %s and %s",
+				"format %s in a table showing %s, %s",
+				"display %s as table with %s, %s",
+			})
+			return rawExample{tier: "v1_single", category: "output", setupSOS: fmt.Sprintf(`read "%s.json" as json called %s`, col, col), english: fmt.Sprintf(tmpl, col, f1, f2), kind: "lower", maskedSOS: []string{fmt.Sprintf("show %s as table with %s, %s", col, f1, f2)}}
+		default:
+			col := pick(rng, colNames)
+			f1, f2, f3 := pickThree(rng, fieldNames)
+			tmpl := pick(rng, []string{
+				"render %s in a table showing %s, %s, and %s",
+				"print %s as a table with columns %s, %s, and %s",
+				"display %s as a table with %s, %s, %s",
+			})
+			return rawExample{tier: "v1_single", category: "output", setupSOS: fmt.Sprintf(`read "%s.json" as json called %s`, col, col), english: fmt.Sprintf(tmpl, col, f1, f2, f3), kind: "lower", maskedSOS: []string{fmt.Sprintf("show %s as table with %s, %s, %s", col, f1, f2, f3)}}
+		}
+
+	case 2: // read files
+		switch rng.Intn(3) {
+		case 0:
+			file := pick(rng, jsonFiles)
+			col := pick(rng, colNames)
+			tmpl := pick(rng, []string{
+				"open %s as json and call it %s",
+				"open %s and parse the json into %s",
+				"grab json from %s into %s",
+				"parse json file %s into %s",
+				"load json from %s as %s",
+				"read %s as json into %s",
+			})
+			return rawExample{tier: "v1_single", category: "io", english: fmt.Sprintf(tmpl, quoteLit(rng, file), col), kind: "lower", maskedSOS: []string{"read $STR0 as json called " + col}}
+		case 1:
+			file := pick(rng, jsonlFiles)
+			col := pick(rng, colNames)
+			tmpl := pick(rng, []string{
+				"load %s as json lines into %s",
+				"read newline-delimited json from %s called %s",
+				"parse %s as lines of json and name it %s",
+			})
+			return rawExample{tier: "v1_single", category: "io", english: fmt.Sprintf(tmpl, quoteLit(rng, file), col), kind: "lower", maskedSOS: []string{"read $STR0 as lines of json called " + col}}
+		default:
+			file := pick(rng, textFiles)
+			v := pick(rng, textVars)
+			tmpl := pick(rng, []string{
+				"slurp text file %s into %s",
+				"load plain text from %s called %s",
+				"read the text in %s and store it in %s",
+			})
+			return rawExample{tier: "v1_single", category: "io", english: fmt.Sprintf(tmpl, quoteLit(rng, file), v), kind: "lower", maskedSOS: []string{"read $STR0 as text called " + v}}
+		}
+
+	case 3: // save files
+		v := pick(rng, colNames)
+		if rng.Intn(2) == 0 {
+			file := pick(rng, jsonFiles)
+			tmpl := pick(rng, []string{
+				"dump %s as json into %s",
+				"export %s as json to %s",
+				"serialize %s as json in %s",
+			})
+			return rawExample{tier: "v1_single", category: "io", setupSOS: fmt.Sprintf("make %s []", v), english: fmt.Sprintf(tmpl, v, quoteLit(rng, file)), kind: "lower", maskedSOS: []string{"save " + v + " as json in $STR0"}}
+		}
+		dir := pick(rng, folders)
+		name := pick(rng, []string{"summary.json", "result.json", "output.json"})
+		tmpl := pick(rng, []string{
+			"save %s as json inside folder %s named %s",
+			"write %s as json under directory %s with filename %s",
+		})
+		return rawExample{tier: "v1_single", category: "io", setupSOS: fmt.Sprintf("make %s []", v), english: fmt.Sprintf(tmpl, v, quoteLit(rng, dir), quoteLit(rng, name)), kind: "lower", maskedSOS: []string{"save " + v + " as json under $STR0 named $STR1"}}
+
+	case 4: // filesystem operations (comprehensive!)
+		switch rng.Intn(11) {
+		case 0:
+			dir := pick(rng, folders)
+			tmpl := pick(rng, []string{"ensure directory %s exists", "create folder %s if it does not exist", "make sure folder %s exists"})
+			return rawExample{tier: "v1_single", category: "filesystem", english: fmt.Sprintf(tmpl, quoteLit(rng, dir)), kind: "lower", maskedSOS: []string{"create folder $STR0 if missing"}}
+		case 1:
+			file := pick(rng, textFiles)
+			v := pick(rng, []string{"exists", "found", "has_file", "present"})
+			tmpl := pick(rng, []string{"check if file %s exists and save in %s", "see whether file %s exists called %s"})
+			return rawExample{tier: "v1_single", category: "filesystem", english: fmt.Sprintf(tmpl, quoteLit(rng, file), v), kind: "lower", maskedSOS: []string{"check whether file $STR0 exists called " + v}}
+		case 2:
+			dir := pick(rng, folders)
+			v := pick(rng, []string{"dir_files", "items", "found_files", "entries"})
+			tmpl := pick(rng, []string{
+				"list all files in directory %s as %s",
+				"list every file inside directory %s as %s",
+				"get files inside folder %s called %s",
+				"list every file in folder %s called %s",
+			})
+			return rawExample{tier: "v1_single", category: "filesystem", english: fmt.Sprintf(tmpl, quoteLit(rng, dir), v), kind: "lower", maskedSOS: []string{"list files in folder $STR0 called " + v}}
+		case 3: // find files under ... matching ...
+			dir := pick(rng, folders)
+			pat := pick(rng, globs)
+			v := pick(rng, []string{"matched_files", "log_files", "targets", "found"})
+			if rng.Intn(2) == 0 {
+				eng := fmt.Sprintf("find all %s files inside %s and call the list %s", quoteLit(rng, pat), quoteLit(rng, dir), v)
+				return rawExample{tier: "v1_single", category: "filesystem", english: eng, kind: "lower", maskedSOS: []string{"find files under $STR1 matching $STR0 called " + v}}
+			}
+			eng := fmt.Sprintf("search folder %s for files matching %s called %s", quoteLit(rng, dir), quoteLit(rng, pat), v)
+			return rawExample{tier: "v1_single", category: "filesystem", english: eng, kind: "lower", maskedSOS: []string{"find files under $STR0 matching $STR1 called " + v}}
+		case 4:
+			dir := pick(rng, folders)
+			n := pick(rng, []int{50, 100, 250, 500})
+			v := pick(rng, []string{"tree", "walked", "all_entries"})
+			tmpl := pick(rng, []string{"walk folder %s up to %d entries called %s", "recursively traverse %s with at most %d entries into %s"})
+			return rawExample{tier: "v1_single", category: "filesystem", english: fmt.Sprintf(tmpl, quoteLit(rng, dir), n, v), kind: "lower", maskedSOS: []string{"walk through folder $STR0 at most $NUM0 entries called " + v}}
+		case 5:
+			a, b := pickTwo(rng, textFiles)
+			pol := pick(rng, []struct{ eng, sos string }{
+				{"replacing any existing file", "  replacing an existing file"},
+				{"overwriting if it exists", "  replacing an existing file"},
+				{"only if it does not already exist", "  only if it does not exist"},
+			})
+			verb := pick(rng, []struct{ eng, sos string }{
+				{"copy file", "copy file"},
+				{"duplicate file", "copy file"},
+				{"move file", "move file"},
+				{"relocate file", "move file"},
+			})
+			eng := fmt.Sprintf("%s %s to %s, %s", verb.eng, quoteLit(rng, a), quoteLit(rng, b), pol.eng)
+			return rawExample{tier: "v1_single", category: "filesystem", english: eng, kind: "lower", maskedSOS: []string{verb.sos + " $STR0 to $STR1", pol.sos}}
+		case 6: // remove file (explicitly file, NOT folder!)
+			file := pick(rng, textFiles)
+			tmpl := pick(rng, []string{
+				"delete file %s",
+				"delete the file %s",
+				"remove the file %s",
+				"get rid of the file %s",
+				"trash the file %s",
+				"unlink file %s",
+				"erase the file %s",
+			})
+			return rawExample{tier: "v1_single", category: "filesystem", english: fmt.Sprintf(tmpl, quoteLit(rng, file)), kind: "lower", maskedSOS: []string{"remove file $STR0"}}
+		case 7: // atomic write with diverse overwrite phrasing
+			v := pick(rng, textVars)
+			file := pick(rng, textFiles)
+			pol := pick(rng, []struct{ eng, sos string }{
+				{"replacing any existing file", "  replacing an existing file"},
+				{"overwriting if it exists", "  replacing an existing file"},
+				{"only if it does not exist", "  only if it does not exist"},
+			})
+			tmpl := pick(rng, []string{
+				"atomically write %s to file %s, %s",
+				"atomically write %s to %s, %s",
+				"write %s atomically into %s, %s",
+			})
+			return rawExample{tier: "v1_single", category: "filesystem", setupSOS: fmt.Sprintf(`make %s "data"`, v), english: fmt.Sprintf(tmpl, v, quoteLit(rng, file), pol.eng), kind: "lower", maskedSOS: []string{"write " + v + " atomically to file $STR0", pol.sos}}
+		case 8: // inspect file metadata
+			file := pick(rng, textFiles)
+			v := pick(rng, []string{"info", "meta", "stat", "details"})
+			tmpl := pick(rng, []string{
+				"get metadata for file %s called %s",
+				"inspect metadata of file %s into %s",
+				"check file info for %s as %s",
+			})
+			return rawExample{tier: "v1_single", category: "filesystem", english: fmt.Sprintf(tmpl, quoteLit(rng, file), v), kind: "lower", maskedSOS: []string{"inspect file $STR0 called " + v}}
+		case 9: // append to file
+			v := pick(rng, textVars)
+			file := pick(rng, textFiles)
+			tmpl := pick(rng, []string{"append %s to the file %s", "add %s to the end of file %s"})
+			return rawExample{tier: "v1_single", category: "filesystem", setupSOS: fmt.Sprintf(`make %s "line"`, v), english: fmt.Sprintf(tmpl, v, quoteLit(rng, file)), kind: "lower", maskedSOS: []string{"append " + v + " to file $STR0"}}
+		default: // watch folder
+			dir := pick(rng, folders)
+			v := pick(rng, []string{"changes", "updates", "fs_events"})
+			tmpl := pick(rng, []string{
+				"watch folder %s recursively called %s",
+				"watch folder %s recursively as %s",
+				"monitor directory %s recursively into %s",
+			})
+			return rawExample{tier: "v1_single", category: "filesystem", english: fmt.Sprintf(tmpl, quoteLit(rng, dir), v), kind: "lower", maskedSOS: []string{"watch folder $STR0 recursively called " + v}, checkSuffix: "close stream " + v}
+		}
+
+	case 5: // collections: keep / remove
+		col := pick(rng, colNames)
+		f := pick(rng, fieldNames)
+		val := pick(rng, statusVals)
+		setup := fmt.Sprintf(`read "%s.json" as json called %s`, col, col)
+		if rng.Intn(2) == 0 {
+			tmpl := pick(rng, []string{
+				"only keep %s whose %s equals %s",
+				"retain %s where %s is %s",
+				"select only %s with %s equal to %s",
+			})
+			return rawExample{tier: "v1_single", category: "collections", setupSOS: setup, english: fmt.Sprintf(tmpl, col, f, quoteLit(rng, val)), kind: "lower", maskedSOS: []string{fmt.Sprintf("keep %s where %s is $STR0", col, f)}}
+		}
+		tmpl := pick(rng, []string{
+			"discard %s whose %s is %s",
+			"drop any %s where %s equals %s",
+			"exclude %s with %s set to %s",
+		})
+		return rawExample{tier: "v1_single", category: "collections", setupSOS: setup, english: fmt.Sprintf(tmpl, col, f, quoteLit(rng, val)), kind: "lower", maskedSOS: []string{fmt.Sprintf("keep %s where not (%s is $STR0)", col, f)}}
+
+	case 6: // collections: sort / group / take / append
+		col := pick(rng, colNames)
+		setup := fmt.Sprintf(`read "%s.json" as json called %s`, col, col)
+		switch rng.Intn(4) {
+		case 0:
+			f := pick(rng, fieldNames)
+			dir := pick(rng, []struct{ eng, sos string }{
+				{"highest first", "descending"},
+				{"from largest to smallest", "descending"},
+				{"in descending order", "descending"},
+				{"lowest first", "ascending"},
+				{"earliest first", "ascending"},
+				{"in ascending order", "ascending"},
+			})
+			verb := pick(rng, []string{"sort", "order", "rank", "arrange"})
+			eng := fmt.Sprintf("%s %s by %s %s", verb, col, f, dir.eng)
+			return rawExample{tier: "v1_single", category: "collections", setupSOS: setup, english: eng, kind: "lower", maskedSOS: []string{fmt.Sprintf("sort %s by %s %s", col, f, dir.sos)}}
+		case 1:
+			f := pick(rng, fieldNames)
+			out := pick(rng, groupNames)
+			tmpl := pick(rng, []string{
+				"bucket %s by %s into %s",
+				"partition %s by %s called %s",
+				"organize %s by %s and name the result %s",
+			})
+			return rawExample{tier: "v1_single", category: "collections", setupSOS: setup, english: fmt.Sprintf(tmpl, col, f, out), kind: "lower", maskedSOS: []string{fmt.Sprintf("group %s by %s called %s", col, f, out)}}
+		case 2:
+			n := pick(rng, []int{2, 3, 5, 10, 20})
+			out := pick(rng, sampleNames)
+			if rng.Intn(2) == 0 {
+				tmpl := pick(rng, []string{"grab the top %d items from %s called %s", "take the leading %d entries from %s into %s"})
+				return rawExample{tier: "v1_single", category: "collections", setupSOS: setup, english: fmt.Sprintf(tmpl, n, col, out), kind: "lower", maskedSOS: []string{fmt.Sprintf("take first $NUM0 items from %s called %s", col, out)}}
+			}
+			tmpl := pick(rng, []string{"grab the last %d items from %s called %s", "take the trailing %d entries from %s into %s"})
+			return rawExample{tier: "v1_single", category: "collections", setupSOS: setup, english: fmt.Sprintf(tmpl, n, col, out), kind: "lower", maskedSOS: []string{fmt.Sprintf("take last $NUM0 items from %s called %s", col, out)}}
+		default:
+			v := pick(rng, scalarVars)
+			tmpl := pick(rng, []string{"push %s onto %s", "add %s to the end of %s"})
+			return rawExample{tier: "v1_single", category: "collections", setupSOS: fmt.Sprintf("make %s []\nmake %s 1", col, v), english: fmt.Sprintf(tmpl, v, col), kind: "lower", maskedSOS: []string{fmt.Sprintf("append %s to %s", v, col)}}
+		}
+
+	case 7: // control flow: numeric when, string contains/is/is not, otherwise (optional trailing colon!)
+		switch rng.Intn(3) {
+		case 0:
+			v := pick(rng, scalarVars)
+			n := pick(rng, smallInts)
+			op := pick(rng, []struct{ eng, sym string }{
+				{"exceeds", ">"}, {"is over", ">"}, {"is greater than", ">"}, {"is above", ">"},
+				{"is at least", ">="}, {"is no less than", ">="},
+				{"is under", "<"}, {"is below", "<"}, {"is less than", "<"},
+				{"is at most", "<="}, {"is no more than", "<="},
+				{"equals", "is"}, {"is equal to", "is"}, {"does not equal", "is not"},
+			})
+			opener := pick(rng, []string{"if", "whenever", "provided that"})
+			eng := fmt.Sprintf("%s %s %s %d%s", opener, v, op.eng, n, optColon(rng))
+			return rawExample{tier: "v1_single", category: "control_flow", setupSOS: fmt.Sprintf("make %s 10", v), english: eng, kind: "lower", maskedSOS: []string{fmt.Sprintf("when %s %s $NUM0:", v, op.sym)}, checkSuffix: `  show "ok"`}
+		case 1:
+			v := pick(rng, textVars)
+			sub := pick(rng, []string{"error", "failed", "timeout", "ok", "retry", "ready"})
+			op := pick(rng, []struct{ eng, sym string }{
+				{"includes", "contains"},
+				{"contains", "contains"},
+				{"has substring", "contains"},
+				{"equals", "is"},
+				{"does not equal", "is not"},
+			})
+			opener := pick(rng, []string{"if", "whenever"})
+			eng := fmt.Sprintf("%s %s %s %s%s", opener, v, op.eng, quoteLit(rng, sub), optColon(rng))
+			return rawExample{tier: "v1_single", category: "control_flow", setupSOS: fmt.Sprintf(`make %s "sample"`, v), english: eng, kind: "lower", maskedSOS: []string{fmt.Sprintf("when %s %s $STR0:", v, op.sym)}, checkSuffix: `  show "ok"`}
+		default:
+			v := pick(rng, []string{"flag", "ready", "enabled", "ok", "valid"})
+			setup := fmt.Sprintf("make %s false\nwhen %s:\n  show 1", v, v)
+			eng := pick(rng, []string{"else", "otherwise", "or else", "if not"}) + optColon(rng)
+			return rawExample{tier: "v1_single", category: "control_flow", setupSOS: setup, english: eng, kind: "lower", maskedSOS: []string{"otherwise:"}, checkSuffix: "  show 2"}
+		}
+
+	case 8: // control flow: loops (optional trailing colon + broad everyday phrasing)
+		switch rng.Intn(3) {
+		case 0:
+			col := pick(rng, colNames)
+			item := pick(rng, []string{"item", "entry", "row", "record"})
+			tmpl := pick(rng, []string{
+				"go through every %s in %s%s",
+				"go through each %s in %s%s",
+				"walk through each %s in %s%s",
+				"loop over every %s in %s%s",
+				"loop through every %s in %s%s",
+				"iterate through each %s in %s%s",
+				"for every %s inside %s%s",
+				"visit every %s in %s%s",
+			})
+			return rawExample{tier: "v1_single", category: "control_flow", setupSOS: fmt.Sprintf("make %s [1, 2]", col), english: fmt.Sprintf(tmpl, item, col, optColon(rng)), kind: "lower", maskedSOS: []string{fmt.Sprintf("for each %s in %s:", item, col)}, checkSuffix: "  show " + item}
+		case 1:
+			v := pick(rng, scalarVars)
+			n := pick(rng, []int{0, 1, 5, 10})
+			tmpl := pick(rng, []string{
+				"keep looping while %s is above %d%s",
+				"keep going while %s is above %d%s",
+				"keep running while %s is over %d%s",
+				"as long as %s exceeds %d%s",
+				"while %s is greater than %d%s",
+			})
+			return rawExample{tier: "v1_single", category: "control_flow", setupSOS: fmt.Sprintf("make %s 20", v), english: fmt.Sprintf(tmpl, v, n, optColon(rng)), kind: "lower", maskedSOS: []string{fmt.Sprintf("while %s > $NUM0:", v)}, checkSuffix: fmt.Sprintf("  assign %s %s - 1", v, v)}
+		default:
+			n := pick(rng, []int{2, 3, 4, 5, 10})
+			tmpl := pick(rng, []string{"do the following %d times%s", "run this block %d times%s", "loop %d times%s", "do this %d times%s"})
+			return rawExample{tier: "v1_single", category: "control_flow", english: fmt.Sprintf(tmpl, n, optColon(rng)), kind: "lower", maskedSOS: []string{"repeat $NUM0 times:"}, checkSuffix: `  show "ok"`}
+		}
+
+	case 9: // HTTP
+		url := pick(rng, urls)
+		res := pick(rng, []string{"resp", "reply", "result", "response", "data"})
+		switch rng.Intn(3) {
+		case 0:
+			tmpl := pick(rng, []string{"fetch json from %s into %s", "HTTP GET json from %s called %s", "request JSON from %s and store in %s"})
+			return rawExample{tier: "v1_single", category: "http", english: fmt.Sprintf(tmpl, quoteLit(rng, url), res), kind: "lower", maskedSOS: []string{"get JSON from $STR0 called " + res}}
+		case 1:
+			tmpl := pick(rng, []string{"download plain text from %s called %s", "HTTP GET text from %s into %s"})
+			return rawExample{tier: "v1_single", category: "http", english: fmt.Sprintf(tmpl, quoteLit(rng, url), res), kind: "lower", maskedSOS: []string{"get text from $STR0 called " + res}}
+		default:
+			body := pick(rng, []string{"payload", "event", "body", "record"})
+			tmpl := pick(rng, []string{"send %s as json via POST to %s called %s", "POST %s as JSON to %s into %s"})
+			return rawExample{tier: "v1_single", category: "http", setupSOS: fmt.Sprintf(`make %s {"ok": true}`, body), english: fmt.Sprintf(tmpl, body, quoteLit(rng, url), res), kind: "lower", maskedSOS: []string{"post " + body + " as JSON to $STR0 called " + res}}
+		}
+
+	case 10, 11: // time (compact & spaced natural durations + deadlines)
+		switch rng.Intn(5) {
+		case 0:
+			v := pick(rng, []string{"started", "now_ts", "ts", "checked_at"})
+			tmpl := pick(rng, []string{"capture the current time as %s", "record the current timestamp in %s", "snapshot now into %s"})
+			return rawExample{tier: "v1_single", category: "time", english: fmt.Sprintf(tmpl, v), kind: "lower", maskedSOS: []string{"remember now called " + v}}
+		case 1:
+			dur := pick(rng, durations)
+			tmpl := pick(rng, []string{"sleep for %s", "pause for %s", "wait %s", "delay execution by %s", "sleep %s", "hold on for %s"})
+			return rawExample{tier: "v1_single", category: "time", english: fmt.Sprintf(tmpl, dur), kind: "lower", maskedSOS: []string{"wait for $DUR0"}}
+		case 2: // natural spaced durations: "pause for 2 seconds" -> wait for $NUM0 seconds
+			n := pick(rng, []int{2, 3, 5, 10, 30, 500})
+			unit := pick(rng, []string{"seconds", "minutes", "milliseconds"})
+			tmpl := pick(rng, []string{"pause for %d %s", "sleep for %d %s", "wait %d %s", "hold on for %d %s", "delay %d %s"})
+			return rawExample{tier: "v1_single", category: "time", english: fmt.Sprintf(tmpl, n, unit), kind: "lower", maskedSOS: []string{"wait for $NUM0 " + unit}}
+		case 3:
+			dur := pick(rng, durations)
+			tmpl := pick(rng, []string{
+				"put a %s deadline on the next block%s",
+				"give the next block at most %s%s",
+				"cap the next block at %s%s",
+				"limit the following block to %s%s",
+				"timebox the next block to %s%s",
+				"allow no more than %s for this block%s",
+			})
+			return rawExample{tier: "v1_single", category: "time", english: fmt.Sprintf(tmpl, dur, optColon(rng)), kind: "lower", maskedSOS: []string{"allow at most $DUR0 for:"}, checkSuffix: `  show "ok"`}
+		default:
+			dur := pick(rng, durations)
+			v := pick(rng, []string{"ticks", "heartbeat", "pulses"})
+			pol := pick(rng, []struct{ eng, sos string }{
+				{"skipping missed ticks", "  skipping missed ticks"},
+				{"combining missed ticks", "  combining missed ticks"},
+			})
+			eng := fmt.Sprintf("emit a tick every %s called %s, %s", dur, v, pol.eng)
+			return rawExample{tier: "v1_single", category: "time", english: eng, kind: "lower", maskedSOS: []string{"stream a tick every $DUR0 called " + v, pol.sos}, checkSuffix: "close stream " + v}
+		}
+
+	case 12: // actions
+		fn := pick(rng, []string{"normalize", "compute_score", "format_row", "double_val", "summarize"})
+		arg := pick(rng, []string{"value", "input", "entry", "amount"})
+		if rng.Intn(2) == 0 {
+			res := pick(rng, []string{"result", "answer", "out", "computed"})
+			n := pick(rng, smallInts)
+			tmpl := pick(rng, []string{"invoke %s with %d and store in %s", "run action %s passing %d called %s"})
+			return rawExample{tier: "v1_single", category: "actions", setupSOS: fmt.Sprintf("to %s with %s:\n  return %s", fn, arg, arg), english: fmt.Sprintf(tmpl, fn, n, res), kind: "lower", maskedSOS: []string{fmt.Sprintf("call %s with $NUM0 called %s", fn, res)}}
+		}
+		tmpl := pick(rng, []string{"define a function called %s taking %s as text%s", "create an action %s with %s as text%s"})
+		return rawExample{tier: "v1_single", category: "actions", english: fmt.Sprintf(tmpl, fn, arg, optColon(rng)), kind: "lower", maskedSOS: []string{fmt.Sprintf("to %s with %s as text:", fn, arg)}, checkSuffix: "  return " + arg}
+
+	case 13: // streams
+		s := pick(rng, []string{"events", "changes", "updates", "feed"})
+		setup := fmt.Sprintf(`watch folder "inbox" called %s`, s)
+		if rng.Intn(2) == 0 {
+			tmpl := pick(rng, []string{"shut down stream %s", "close the stream %s", "terminate stream %s"})
+			return rawExample{tier: "v1_single", category: "streams", setupSOS: setup, english: fmt.Sprintf(tmpl, s), kind: "lower", maskedSOS: []string{"close stream " + s}}
+		}
+		n := pick(rng, []int{5, 10, 25, 50})
+		out := pick(rng, []string{"batch", "collected", "window"})
+		tmpl := pick(rng, []string{"gather up to %d items from %s into %s", "collect at most %d events from %s as %s"})
+		return rawExample{tier: "v1_single", category: "streams", setupSOS: setup, english: fmt.Sprintf(tmpl, n, s, out), kind: "lower", maskedSOS: []string{fmt.Sprintf("collect at most $NUM0 items from %s called %s", s, out)}}
+
+	default: // stop / failure
+		msg := pick(rng, []string{"invalid configuration", "missing input file", "quota exceeded", "unauthorized request", "bad state", "something went wrong"})
+		tmpl := pick(rng, []string{
+			"abort with %s",
+			"bail out with %s",
+			"quit with %s",
+			"exit with error %s",
+			"halt execution with message %s",
+			"fail immediately with %s",
+			"abort the script with message %s",
+		})
+		return rawExample{tier: "v1_single", category: "failures", english: fmt.Sprintf(tmpl, quoteLit(rng, msg)), kind: "lower", maskedSOS: []string{"stop with $STR0"}}
+	}
+}
+
+func genV1Chained(rng *rand.Rand) rawExample {
+	switch rng.Intn(8) {
+	case 0: // inline conditional (both clause orders + decoy strings + "once"/"provided"/"has gone beyond")
+		v := pick(rng, scalarVars)
+		n := pick(rng, smallInts)
+		msg := pick(rng, []string{"threshold crossed", "alert triggered", "limit reached", "ready", "valid", "warning — not: print ok once x < 1"})
+		op := pick(rng, []struct{ eng, sym string }{
+			{"is over", ">"}, {"exceeds", ">"}, {"has gone beyond", ">"}, {"gone beyond", ">"},
+			{"is at least", ">="}, {"no less than", ">="},
+			{"is under", "<"}, {"is at most", "<="},
+		})
+		outVerb := pick(rng, []string{"show", "print", "display", "output"})
+		if rng.Intn(2) == 0 {
+			opener := pick(rng, []string{"if", "whenever", "provided"})
+			eng := fmt.Sprintf("%s %s %s %d %s %s", opener, v, op.eng, n, outVerb, quoteLit(rng, msg))
+			return rawExample{tier: "v1_chained", category: "control_flow", setupSOS: fmt.Sprintf("make %s 10", v), english: eng, kind: "lower", maskedSOS: []string{fmt.Sprintf("when %s %s $NUM0:", v, op.sym), "  show $STR0"}}
+		}
+		prefix := pick(rng, []string{"only ", ""})
+		cond := pick(rng, []string{"when", "once", "provided", "if"})
+		eng := fmt.Sprintf("%s%s %s %s %s %s %d", prefix, outVerb, quoteLit(rng, msg), cond, v, op.eng, n)
+		return rawExample{tier: "v1_chained", category: "control_flow", setupSOS: fmt.Sprintf("make %s 10", v), english: eng, kind: "lower", maskedSOS: []string{fmt.Sprintf("when %s %s $NUM0:", v, op.sym), "  show $STR0"}}
+
+	case 1: // read + keep + sort (both verbose and terse "keep field VAL")
+		file := pick(rng, jsonFiles)
+		col := pick(rng, colNames)
+		f1, f2 := pickTwo(rng, fieldNames)
+		val := pick(rng, statusVals)
+		tmpl := pick(rng, []string{
+			"load %s as json called %s, keep only where %s is %s, and sort by %s highest first",
+			"load %s as json called %s, keep %s %s, and sort by %s highest first",
+			"read %s as json into %s, keep rows with %s %s, and order by %s descending",
+		})
+		eng := fmt.Sprintf(tmpl, quoteLit(rng, file), col, f1, quoteLit(rng, val), f2)
+		return rawExample{
+			tier: "v1_chained", category: "collections", english: eng, kind: "lower",
+			maskedSOS: []string{
+				"read $STR0 as json called " + col,
+				fmt.Sprintf("keep %s where %s is $STR1", col, f1),
+				fmt.Sprintf("sort %s by %s descending", col, f2),
+			},
+		}
+
+	case 2: // create folder + save
+		dir := pick(rng, folders)
+		v := pick(rng, colNames)
+		outFile := dir + "/report.json"
+		eng := fmt.Sprintf("ensure folder %s exists and save %s as json in %s", quoteLit(rng, dir), v, quoteLit(rng, outFile))
+		return rawExample{
+			tier: "v1_chained", category: "filesystem", setupSOS: fmt.Sprintf("make %s []", v), english: eng, kind: "lower",
+			maskedSOS: []string{"create folder $STR0 if missing", "save " + v + " as json in $STR1"},
+		}
+
+	case 3: // sort + take
+		col := pick(rng, colNames)
+		f := pick(rng, fieldNames)
+		n := pick(rng, []int{3, 5, 10})
+		out := pick(rng, sampleNames)
+		eng := fmt.Sprintf("sort %s by %s highest first and take the top %d into %s", col, f, n, out)
+		return rawExample{
+			tier: "v1_chained", category: "collections", setupSOS: fmt.Sprintf(`read "%s.json" as json called %s`, col, col), english: eng, kind: "lower",
+			maskedSOS: []string{fmt.Sprintf("sort %s by %s descending", col, f), fmt.Sprintf("take first $NUM0 items from %s called %s", col, out)},
+		}
+
+	case 4: // wait + show
+		dur := pick(rng, durations)
+		msg := pick(rng, []string{"resumed", "done waiting", "next step", "ready"})
+		eng := fmt.Sprintf("pause for %s then display %s", dur, quoteLit(rng, msg))
+		return rawExample{tier: "v1_chained", category: "time", english: eng, kind: "lower", maskedSOS: []string{"wait for $DUR0", "show $STR0"}}
+
+	case 5: // make + show
+		v := pick(rng, []string{"user", "name", "env", "tag", "host"})
+		val := pick(rng, []string{"Ada", "prod", "v2", "west-1", "alpha"})
+		msg := fmt.Sprintf("Hi {%s}", v)
+		tmpl := pick(rng, []string{
+			"set %s to %s and print %s",
+			"create %s as %s then show %s",
+		})
+		eng := fmt.Sprintf(tmpl, v, quoteLit(rng, val), quoteLit(rng, msg))
+		return rawExample{tier: "v1_chained", category: "variables", english: eng, kind: "lower", maskedSOS: []string{"make " + v + " $STR0", "show $STR1"}}
+
+	case 6: // group + show count
+		col := pick(rng, colNames)
+		f := pick(rng, fieldNames)
+		out := pick(rng, groupNames)
+		tmpl := pick(rng, []string{
+			"group %s by %s into %s and show the count of %s",
+			"bucket %s by %s called %s and print how many %s there are",
+		})
+		eng := fmt.Sprintf(tmpl, col, f, out, out)
+		return rawExample{
+			tier: "v1_chained", category: "collections", setupSOS: fmt.Sprintf(`read "%s.json" as json called %s`, col, col), english: eng, kind: "lower",
+			maskedSOS: []string{fmt.Sprintf("group %s by %s called %s", col, f, out), "show count of " + out},
+		}
+
+	default: // when + stop
+		v := pick(rng, scalarVars)
+		n := pick(rng, []int{0, 1})
+		msg := pick(rng, []string{"no items found", "empty input", "limit exceeded"})
+		eng := fmt.Sprintf("if %s equals %d abort with %s", v, n, quoteLit(rng, msg))
+		return rawExample{tier: "v1_chained", category: "control_flow", setupSOS: fmt.Sprintf("make %s 0", v), english: eng, kind: "lower", maskedSOS: []string{fmt.Sprintf("when %s is $NUM0:", v), "  stop with $STR0"}}
+	}
+}
+
+func genV1Block(rng *rand.Rand) rawExample {
+	switch rng.Intn(8) {
+	case 0: // inside for loop: print field or accumulate
+		col := pick(rng, colNames)
+		if rng.Intn(2) == 0 {
+			f := pick(rng, fieldNames)
+			setup := fmt.Sprintf(`read "%s.json" as json called %s`+"\nfor each row in %s:", col, col, col)
+			tmpl := pick(rng, []string{"print the %s of row", "output %s of row", "display row's %s"})
+			return rawExample{tier: "v1_block", category: "control_flow", setupSOS: setup, parentBlock: "for", indent: 2, english: fmt.Sprintf(tmpl, f), kind: "lower", maskedSOS: []string{fmt.Sprintf("show %s of row", f)}}
+		}
+		acc := pick(rng, []string{"total", "sum_val", "running"})
+		setup := fmt.Sprintf("make %s [1, 2, 3]\nmake %s 0\nfor each item in %s:", col, acc, col)
+		tmpl := pick(rng, []string{"add item into %s", "accumulate item into %s"})
+		return rawExample{tier: "v1_block", category: "control_flow", setupSOS: setup, parentBlock: "for", indent: 2, english: fmt.Sprintf(tmpl, acc), kind: "lower", maskedSOS: []string{fmt.Sprintf("assign %s %s + item", acc, acc)}}
+
+	case 1: // inside to action: arithmetic return OR string return
+		fn := pick(rng, []string{"triple", "bump", "scale", "compute", "format_msg"})
+		if rng.Intn(2) == 0 {
+			n := pick(rng, []int{2, 3, 5, 10})
+			setup := fmt.Sprintf("to %s with x:", fn)
+			op := pick(rng, []struct{ eng, sym string }{{"times", "*"}, {"plus", "+"}, {"minus", "-"}})
+			eng := fmt.Sprintf("give back x %s %d", op.eng, n)
+			return rawExample{tier: "v1_block", category: "actions", setupSOS: setup, parentBlock: "to", indent: 2, english: eng, kind: "lower", maskedSOS: []string{fmt.Sprintf("return x %s $NUM0", op.sym)}}
+		}
+		setup := fmt.Sprintf("define Person:\n  name as text\nto %s with p as Person using name:", fn)
+		msg := pick(rng, []string{"Hello {name}", "Welcome {name}", "User: {name}"})
+		tmpl := pick(rng, []string{"return %s", "give back %s", "send back %s"})
+		return rawExample{tier: "v1_block", category: "actions", setupSOS: setup, parentBlock: "to", indent: 2, english: fmt.Sprintf(tmpl, quoteLit(rng, msg)), kind: "lower", maskedSOS: []string{"return $STR0"}}
+
+	case 2: // inside on failure handler (both clause orders)
+		file := pick(rng, textFiles)
+		msg := pick(rng, []string{"falling back to default", "ignoring missing file", "recovered safely", "using backup"})
+		setup := fmt.Sprintf(`read file "%s" as text called data`+"\n  on failure:", file)
+		tmpl := pick(rng, []string{"log %s and recover", "recover and print %s", "show %s then recover"})
+		return rawExample{tier: "v1_block", category: "failures", setupSOS: setup, parentBlock: "handler", indent: 4, english: fmt.Sprintf(tmpl, quoteLit(rng, msg)), kind: "lower", maskedSOS: []string{"show $STR0", "recover"}}
+
+	case 3: // inside HTTP stream handler: respond
+		code := pick(rng, []int{200, 201, 202, 400, 404})
+		msg := pick(rng, []string{"ok", "accepted", "not found", "bad request", "healthy", "pong"})
+		setup := "listen for HTTP requests on loopback port 8080 called reqs:\n  request deadline 30 seconds\nfor each req from reqs:"
+		tmpl := pick(rng, []string{
+			"reply to req with status %d and text %s",
+			"respond to req with HTTP %d and text %s",
+			"send status %d with text %s back to req",
+		})
+		return rawExample{tier: "v1_block", category: "http", setupSOS: setup, parentBlock: "streamFor", indent: 2, english: fmt.Sprintf(tmpl, code, quoteLit(rng, msg)), kind: "lower", maskedSOS: []string{"respond to req with status $NUM0 and text $STR0"}}
+
+	case 4: // inside HTTP stream handler: read JSON/text body
+		out := pick(rng, []string{"payload", "body", "data", "incoming"})
+		setup := "listen for HTTP requests on loopback port 8080 called reqs:\n  request deadline 30 seconds\nfor each req from reqs:"
+		if rng.Intn(2) == 0 {
+			tmpl := pick(rng, []string{
+				"parse the JSON body from req into %s",
+				"read the json request body from req called %s",
+				"decode JSON body of req as %s",
+			})
+			return rawExample{tier: "v1_block", category: "http", setupSOS: setup, parentBlock: "streamFor", indent: 2, english: fmt.Sprintf(tmpl, out), kind: "lower", maskedSOS: []string{"read JSON body from req called " + out}, checkSuffix: "respond to req with status 204"}
+		}
+		tmpl := pick(rng, []string{"read the plain text body from req into %s", "get text body of req called %s"})
+		return rawExample{tier: "v1_block", category: "http", setupSOS: setup, parentBlock: "streamFor", indent: 2, english: fmt.Sprintf(tmpl, out), kind: "lower", maskedSOS: []string{"read text body from req called " + out}, checkSuffix: "respond to req with status 204"}
+
+	case 5: // inside streamFor: stop reading
+		s := pick(rng, []string{"events", "changes", "updates"})
+		setup := fmt.Sprintf(`watch folder "inbox" called %s`+"\nfor each ev from %s:", s, s)
+		eng := pick(rng, []string{
+			"break out of reading the stream",
+			"stop reading from the stream",
+			"exit the stream loop",
+			"stop consuming items",
+		})
+		return rawExample{tier: "v1_block", category: "streams", setupSOS: setup, parentBlock: "streamFor", indent: 2, english: eng, kind: "lower", maskedSOS: []string{"stop reading"}}
+
+	case 6: // inside when block
+		v := pick(rng, scalarVars)
+		msg := pick(rng, []string{"pass", "ok", "matched", "triggered"})
+		setup := fmt.Sprintf("make %s 85\nwhen %s >= 50:", v, v)
+		eng := fmt.Sprintf("%s %s", pick(rng, []string{"output", "log", "display"}), quoteLit(rng, msg))
+		return rawExample{tier: "v1_block", category: "control_flow", setupSOS: setup, parentBlock: "when", indent: 2, english: eng, kind: "lower", maskedSOS: []string{"show $STR0"}}
+
+	default: // inside deadline block
+		url := pick(rng, urls)
+		res := pick(rng, []string{"resp", "health", "payload", "page"})
+		dur := pick(rng, durations)
+		setup := fmt.Sprintf("allow at most %s for:", dur)
+		if rng.Intn(2) == 0 {
+			eng := fmt.Sprintf("fetch json from %s called %s", quoteLit(rng, url), res)
+			return rawExample{tier: "v1_block", category: "time", setupSOS: setup, parentBlock: "deadline", indent: 2, english: eng, kind: "lower", maskedSOS: []string{"get JSON from $STR0 called " + res}}
+		}
+		eng := fmt.Sprintf("fetch text from %s called %s", quoteLit(rng, url), res)
+		return rawExample{tier: "v1_block", category: "time", setupSOS: setup, parentBlock: "deadline", indent: 2, english: eng, kind: "lower", maskedSOS: []string{"get text from $STR0 called " + res}}
+	}
+}
+
+func genV1Pronoun(rng *rand.Rand) rawExample {
+	col := pick(rng, colNames)
+	setup := fmt.Sprintf(`read "%s.json" as json called %s`, col, col)
+	pron := pick(rng, []string{"them", "those", "the ones"})
+	switch rng.Intn(7) {
+	case 0:
+		f := pick(rng, fieldNames)
+		val := pick(rng, statusVals)
+		eng := fmt.Sprintf("keep only %s where %s is %s", pron, f, quoteLit(rng, val))
+		return rawExample{tier: "v1_pronoun", category: "pronouns", setupSOS: setup, english: eng, kind: "lower", maskedSOS: []string{fmt.Sprintf("keep %s where %s is $STR0", col, f)}}
+	case 1:
+		f := pick(rng, fieldNames)
+		dir := pick(rng, []struct{ eng, sos string }{{"highest first", "descending"}, {"lowest first", "ascending"}})
+		eng := fmt.Sprintf("sort %s by %s %s", pick(rng, []string{"them", "those"}), f, dir.eng)
+		return rawExample{tier: "v1_pronoun", category: "pronouns", setupSOS: setup, english: eng, kind: "lower", maskedSOS: []string{fmt.Sprintf("sort %s by %s %s", col, f, dir.sos)}}
+	case 2:
+		f := pick(rng, fieldNames)
+		out := pick(rng, groupNames)
+		eng := fmt.Sprintf("group %s by %s called %s", pick(rng, []string{"them", "those"}), f, out)
+		return rawExample{tier: "v1_pronoun", category: "pronouns", setupSOS: setup, english: eng, kind: "lower", maskedSOS: []string{fmt.Sprintf("group %s by %s called %s", col, f, out)}}
+	case 3:
+		file := pick(rng, jsonFiles)
+		eng := fmt.Sprintf("save %s as json into %s", pick(rng, []string{"them", "those"}), quoteLit(rng, file))
+		return rawExample{tier: "v1_pronoun", category: "pronouns", setupSOS: setup, english: eng, kind: "lower", maskedSOS: []string{"save " + col + " as json in $STR0"}}
+	case 4:
+		n := pick(rng, []int{3, 5, 10})
+		out := pick(rng, sampleNames)
+		eng := fmt.Sprintf("take the first %d of %s called %s", n, pick(rng, []string{"them", "those"}), out)
+		return rawExample{tier: "v1_pronoun", category: "pronouns", setupSOS: setup, english: eng, kind: "lower", maskedSOS: []string{fmt.Sprintf("take first $NUM0 items from %s called %s", col, out)}}
+	case 5: // count of pronoun
+		eng := pick(rng, []string{
+			"print how many of them there are",
+			"show how many of those exist",
+			"output the count of them",
+		})
+		return rawExample{tier: "v1_pronoun", category: "pronouns", setupSOS: setup, english: eng, kind: "lower", maskedSOS: []string{"show count of " + col}}
+	default: // display them as table
+		f1, f2 := pickTwo(rng, fieldNames)
+		eng := fmt.Sprintf("display them as a table with %s, %s", f1, f2)
+		return rawExample{tier: "v1_pronoun", category: "pronouns", setupSOS: setup, english: eng, kind: "lower", maskedSOS: []string{fmt.Sprintf("show %s as table with %s, %s", col, f1, f2)}}
+	}
+}
+
+func genV1Ambiguous(rng *rand.Rand) rawExample {
+	switch rng.Intn(4) {
+	case 0: // filter keep vs remove
+		col := pick(rng, colNames)
+		f := pick(rng, fieldNames)
+		val := pick(rng, statusVals)
+		setup := fmt.Sprintf(`read "%s.json" as json called %s`, col, col)
+		eng := fmt.Sprintf("filter %s where %s is %s", col, f, quoteLit(rng, val))
+		return rawExample{
+			tier: "v1_ambiguous", category: "ambiguity", setupSOS: setup, english: eng, kind: "ambiguous",
+			altMasked: [][]string{
+				{fmt.Sprintf("keep %s where %s is $STR0", col, f)},
+				{fmt.Sprintf("keep %s where not (%s is $STR0)", col, f)},
+			},
+		}
+	case 1: // two competing collections: group them
+		c1, c2 := pickTwo(rng, colNames)
+		if c1 > c2 {
+			c1, c2 = c2, c1
+		}
+		f := pick(rng, fieldNames)
+		out := pick(rng, groupNames)
+		setup := fmt.Sprintf(`read "%s.json" as json called %s`+"\n"+`read "%s.json" as json called %s`, c1, c1, c2, c2)
+		eng := fmt.Sprintf("group them by %s called %s", f, out)
+		return rawExample{
+			tier: "v1_ambiguous", category: "ambiguity", setupSOS: setup, english: eng, kind: "ambiguous",
+			altMasked: [][]string{
+				{fmt.Sprintf("group %s by %s called %s", c1, f, out)},
+				{fmt.Sprintf("group %s by %s called %s", c2, f, out)},
+			},
+		}
+	case 2: // two competing collections: sort them or keep the ones
+		c1, c2 := pickTwo(rng, colNames)
+		if c1 > c2 {
+			c1, c2 = c2, c1
+		}
+		f := pick(rng, fieldNames)
+		setup := fmt.Sprintf(`read "%s.json" as json called %s`+"\n"+`read "%s.json" as json called %s`, c1, c1, c2, c2)
+		if rng.Intn(2) == 0 {
+			dir := pick(rng, []string{"descending", "ascending"})
+			eng := fmt.Sprintf("sort them by %s %s", f, dir)
+			return rawExample{
+				tier: "v1_ambiguous", category: "ambiguity", setupSOS: setup, english: eng, kind: "ambiguous",
+				altMasked: [][]string{
+					{fmt.Sprintf("sort %s by %s %s", c1, f, dir)},
+					{fmt.Sprintf("sort %s by %s %s", c2, f, dir)},
+				},
+			}
+		}
+		val := pick(rng, statusVals)
+		eng := fmt.Sprintf("keep the ones where %s is %s", f, quoteLit(rng, val))
+		return rawExample{
+			tier: "v1_ambiguous", category: "ambiguity", setupSOS: setup, english: eng, kind: "ambiguous",
+			altMasked: [][]string{
+				{fmt.Sprintf("keep %s where %s is $STR0", c1, f)},
+				{fmt.Sprintf("keep %s where %s is $STR0", c2, f)},
+			},
+		}
+	default: // sort/order with unspecified direction
+		col := pick(rng, colNames)
+		f := pick(rng, fieldNames)
+		setup := fmt.Sprintf(`read "%s.json" as json called %s`, col, col)
+		verb := pick(rng, []string{"sort", "order", "rank"})
+		eng := fmt.Sprintf("%s %s by %s", verb, col, f)
+		return rawExample{
+			tier: "v1_ambiguous", category: "ambiguity", setupSOS: setup, english: eng, kind: "ambiguous",
+			altMasked: [][]string{
+				{fmt.Sprintf("sort %s by %s ascending", col, f)},
+				{fmt.Sprintf("sort %s by %s descending", col, f)},
+			},
+		}
+	}
+}
+
+func genV1NeedsInfo(rng *rand.Rand) rawExample {
+	ambient := ""
+	if rng.Intn(2) == 0 {
+		c := pick(rng, colNames)
+		ambient = fmt.Sprintf(`read "%s.json" as json called %s`, c, c)
+	} else if rng.Intn(2) == 0 {
+		v := pick(rng, scalarVars)
+		ambient = fmt.Sprintf("make %s %d", v, pick(rng, smallInts))
+	}
+
+	switch rng.Intn(9) {
+	case 0:
+		file := pick(rng, jsonFiles)
+		tmpl := pick(rng, []string{
+			"load %s", "open %s", "read %s", "import %s", "read file %s",
+			"load data from %s", "pull records from %s", "grab contents of %s",
+		})
+		return rawExample{tier: "v1_needs_info", category: "needs_info", setupSOS: ambient, english: fmt.Sprintf(tmpl, quoteLit(rng, file)), kind: "needs_info", reason: "specify representation (json, text, or lines of json) and result variable name for $STR0"}
+	case 1:
+		v := pick(rng, colNames)
+		file := pick(rng, textFiles)
+		setup := fmt.Sprintf("make %s []", v)
+		if ambient != "" && !strings.Contains(ambient, "called "+v) {
+			setup = ambient + "\n" + setup
+		}
+		tmpl := pick(rng, []string{
+			"save %s to %s", "save %s into %s", "write %s into %s", "export %s to %s",
+			"store %s at %s", "dump %s to %s", "persist %s into %s",
+		})
+		return rawExample{tier: "v1_needs_info", category: "needs_info", setupSOS: setup, english: fmt.Sprintf(tmpl, v, quoteLit(rng, file)), kind: "needs_info", reason: "specify output format (json or text) for $STR0"}
+	case 2:
+		a, b := pickTwo(rng, textFiles)
+		tmpl := pick(rng, []string{
+			"copy file %s to %s", "copy %s over to %s", "duplicate %s as %s",
+			"move file %s to %s", "rename file %s to %s", "relocate %s to %s",
+		})
+		return rawExample{tier: "v1_needs_info", category: "needs_info", setupSOS: ambient, english: fmt.Sprintf(tmpl, quoteLit(rng, a), quoteLit(rng, b)), kind: "needs_info", reason: "specify overwrite policy: only if it does not exist or replacing an existing file"}
+	case 3:
+		dir := pick(rng, folders)
+		tmpl := pick(rng, []string{
+			"delete folder %s", "delete the folder %s", "remove directory %s", "wipe folder %s",
+			"wipe out the folder %s", "nuke the folder %s", "get rid of the folder %s",
+			"clean up directory %s", "erase folder %s", "drop directory %s",
+		})
+		return rawExample{tier: "v1_needs_info", category: "needs_info", setupSOS: ambient, english: fmt.Sprintf(tmpl, quoteLit(rng, dir)), kind: "needs_info", reason: "specify whether to remove empty folder $STR0 or remove folder $STR0 including its contents"}
+	case 4:
+		url := pick(rng, urls)
+		tmpl := pick(rng, []string{
+			"fetch %s", "download %s", "get %s", "request %s", "call endpoint %s", "pull from %s",
+		})
+		return rawExample{tier: "v1_needs_info", category: "needs_info", setupSOS: ambient, english: fmt.Sprintf(tmpl, quoteLit(rng, url)), kind: "needs_info", reason: "specify response format (text or JSON) and result variable name for $STR0"}
+	case 5:
+		tmpl := pick(rng, []string{
+			"start an HTTP server", "listen for HTTP requests", "open a web server",
+			"serve HTTP traffic", "spin up a local HTTP server", "run an API server",
+		})
+		return rawExample{tier: "v1_needs_info", category: "needs_info", setupSOS: ambient, english: tmpl, kind: "needs_info", reason: "specify port number and stream variable name"}
+	case 6:
+		col := pick(rng, colNames)
+		setup := fmt.Sprintf(`read "%s.json" as json called %s`, col, col)
+		tmpl := pick(rng, []string{
+			"save each group in its own file",
+			"write each item in %s to a separate file",
+			"export every bucket of %s into individual files",
+			"save each entry from %s on disk",
+		})
+		eng := tmpl
+		if strings.Contains(tmpl, "%s") {
+			eng = fmt.Sprintf(tmpl, col)
+		}
+		return rawExample{tier: "v1_needs_info", category: "needs_info", setupSOS: setup, english: eng, kind: "needs_info", reason: "specify destination folder, output format, and file naming pattern"}
+	case 7: // under-specified implicit filter on a file without field/value or format
+		file := pick(rng, jsonFiles)
+		col := pick(rng, colNames)
+		adj := pick(rng, []string{"open", "active", "recent", "pending", "valid", "important"})
+		f := pick(rng, fieldNames)
+		tmpl := pick(rng, []string{
+			"grab the %s %s from %s and put the highest %s ones first",
+			"pull all %s %s from %s and sort by %s",
+			"get the %s %s out of %s",
+			"load the %s %s from %s",
+		})
+		var eng string
+		if strings.Count(tmpl, "%s") == 4 {
+			eng = fmt.Sprintf(tmpl, adj, col, quoteLit(rng, file), f)
+		} else {
+			eng = fmt.Sprintf(tmpl, adj, col, quoteLit(rng, file))
+		}
+		return rawExample{tier: "v1_needs_info", category: "needs_info", setupSOS: ambient, english: eng, kind: "needs_info", reason: fmt.Sprintf("specify how to identify %s %s (field and value, or declared criterion) and result variable name for $STR0", adj, col)}
+	default: // vague open-ended request with no concrete operation
+		col := pick(rng, colNames)
+		setup := fmt.Sprintf(`read "%s.json" as json called %s`, col, col)
+		tmpl := pick(rng, []string{
+			"clean up the messy data",
+			"fix the broken records in %s",
+			"tidy up %s",
+			"handle %s properly",
+			"make %s look better",
+			"do something useful with %s",
+		})
+		eng := tmpl
+		if strings.Contains(tmpl, "%s") {
+			eng = fmt.Sprintf(tmpl, col)
+		}
+		return rawExample{tier: "v1_needs_info", category: "needs_info", setupSOS: setup, english: eng, kind: "needs_info", reason: "specify concrete transformation rules (filter, sort, or declared criterion) for " + col}
+	}
+}
+
+func genV1RuntimeJudgment(rng *rand.Rand) rawExample {
+	col := pick(rng, colNames)
+	setup := fmt.Sprintf(`read "%s.json" as json called %s`, col, col)
+	adj := pick(rng, []struct{ phrase, nounPhrase, name, q string }{
+		{"urgent", "urgent outage reports", "urgent", "Does this item require urgent attention?"},
+		{"suspicious", "suspicious activity", "suspicious", "Does this item indicate suspicious behavior?"},
+		{"spam", "spam content", "spam", "Is this item spam?"},
+		{"high-risk", "high-risk changes", "high_risk", "Does this item represent a high operational risk?"},
+		{"angry", "angry customer tone", "angry", "Does this item express customer frustration or anger?"},
+		{"security-related", "security fixes", "security_related", "Is this item related to a security issue?"},
+		{"misleading", "misleading error messages", "misleading", "Does this item contain misleading information?"},
+		{"asking for a refund", "refund requests", "refund_request", "Does this item ask for a refund?"},
+		{"duplicate-looking", "likely duplicates", "duplicate", "Does this item appear to be a duplicate?"},
+	})
+	var eng string
+	switch rng.Intn(7) {
+	case 0:
+		eng = fmt.Sprintf("keep the %s %s", adj.phrase, col)
+	case 1:
+		eng = fmt.Sprintf("only retain %s that are %s", col, adj.phrase)
+	case 2:
+		eng = fmt.Sprintf("select the %s ones", adj.phrase)
+	case 3:
+		eng = fmt.Sprintf("only keep the %s ones", adj.phrase)
+	case 4:
+		eng = fmt.Sprintf("keep %s that look like %s", col, adj.nounPhrase)
+	case 5:
+		eng = fmt.Sprintf("filter out %s %s", adj.phrase, col)
+	default:
+		eng = fmt.Sprintf("flag %s with %s", col, adj.nounPhrase)
+	}
+	return rawExample{
+		tier: "v1_runtime_judgment", category: "runtime_judgment", setupSOS: setup, english: eng, kind: "runtime_judgment",
+		reason: fmt.Sprintf(`criterion=%s; collection=%s; question=%q`, adj.name, col, adj.q),
+	}
+}
+
+func genV2MiniParagraph(rng *rand.Rand) rawExample {
+	switch rng.Intn(11) {
+	case 0:
+		file := pick(rng, jsonFiles)
+		col := pick(rng, colNames)
+		f1, f2 := pickTwo(rng, fieldNames)
+		val := pick(rng, statusVals)
+		tmpl := pick(rng, []string{
+			"Load %s as json into %s. Keep only the ones where %s is %s. Sort them by %s highest first.",
+			"Grab %s as json into %s, keep the ones where %s is %s, and put the highest %s ones first.",
+			"Open %s as json into %s. Only keep rows where %s is %s, then sort by %s descending.",
+		})
+		eng := fmt.Sprintf(tmpl, quoteLit(rng, file), col, f1, quoteLit(rng, val), f2)
+		return rawExample{
+			tier: "v2_mini_paragraph", category: "paragraphs", english: eng, kind: "lower",
+			maskedSOS: []string{
+				"read $STR0 as json called " + col,
+				fmt.Sprintf("keep %s where %s is $STR1", col, f1),
+				fmt.Sprintf("sort %s by %s descending", col, f2),
+			},
+		}
+	case 1:
+		col := pick(rng, colNames)
+		f := pick(rng, fieldNames)
+		grp := pick(rng, groupNames)
+		dir := pick(rng, folders)
+		outFile := dir + "/" + grp + ".json"
+		setup := fmt.Sprintf(`read "%s.json" as json called %s`, col, col)
+		eng := fmt.Sprintf("Group %s by %s called %s. Ensure folder %s exists. Save %s as json in %s.", col, f, grp, quoteLit(rng, dir), grp, quoteLit(rng, outFile))
+		return rawExample{
+			tier: "v2_mini_paragraph", category: "paragraphs", setupSOS: setup, english: eng, kind: "lower",
+			maskedSOS: []string{
+				fmt.Sprintf("group %s by %s called %s", col, f, grp),
+				"create folder $STR0 if missing",
+				"save " + grp + " as json in $STR1",
+			},
+		}
+	case 2: // init accumulator + list + loop + add
+		acc := pick(rng, []string{"total", "sum_val", "running"})
+		listName := pick(rng, []string{"values", "nums", "scores", "weights"})
+		n1, n2, n3 := pick(rng, smallInts), pick(rng, smallInts), pick(rng, smallInts)
+		eng := fmt.Sprintf("Start %s at 0. Create %s [%d, %d, %d]. Loop through each value in %s and add it to %s.", acc, listName, n1, n2, n3, listName, acc)
+		return rawExample{
+			tier: "v2_mini_paragraph", category: "paragraphs", english: eng, kind: "lower",
+			maskedSOS: []string{
+				"make " + acc + " $NUM0",
+				"make " + listName + " [$NUM1, $NUM2, $NUM3]",
+				"for each value in " + listName + ":",
+				fmt.Sprintf("  assign %s %s + value", acc, acc),
+			},
+		}
+	case 3: // remember now + HTTP GET + show
+		ts := pick(rng, []string{"started", "checked_at", "now_ts"})
+		url := pick(rng, urls)
+		res := pick(rng, []string{"health", "resp", "status_body"})
+		eng := fmt.Sprintf("Record the current time as %s. Fetch JSON from %s called %s. Show %s.", ts, quoteLit(rng, url), res, res)
+		return rawExample{
+			tier: "v2_mini_paragraph", category: "paragraphs", english: eng, kind: "lower",
+			maskedSOS: []string{
+				"remember now called " + ts,
+				"get JSON from $STR0 called " + res,
+				"show " + res,
+			},
+		}
+	case 4: // take first N + show as table
+		col := pick(rng, colNames)
+		n := pick(rng, []int{3, 5, 10})
+		out := pick(rng, sampleNames)
+		f1, f2 := pickTwo(rng, fieldNames)
+		setup := fmt.Sprintf(`read "%s.json" as json called %s`, col, col)
+		eng := fmt.Sprintf("Take the first %d items from %s called %s. Display %s as a table with %s, %s.", n, col, out, out, f1, f2)
+		return rawExample{
+			tier: "v2_mini_paragraph", category: "paragraphs", setupSOS: setup, english: eng, kind: "lower",
+			maskedSOS: []string{
+				fmt.Sprintf("take first $NUM0 items from %s called %s", col, out),
+				fmt.Sprintf("show %s as table with %s, %s", out, f1, f2),
+			},
+		}
+	case 5: // check exists + conditional stop (explicit var name)
+		file := pick(rng, textFiles)
+		v := pick(rng, []string{"locked", "exists", "present"})
+		msg := pick(rng, []string{"already running", "lock present", "cannot proceed"})
+		eng := fmt.Sprintf("Check whether file %s exists called %s. If %s is true stop with %s.", quoteLit(rng, file), v, v, quoteLit(rng, msg))
+		return rawExample{
+			tier: "v2_mini_paragraph", category: "paragraphs", english: eng, kind: "lower",
+			maskedSOS: []string{
+				"check whether file $STR0 exists called " + v,
+				"when " + v + " is true:",
+				"  stop with $STR1",
+			},
+		}
+	case 6: // casual prose: First check if FILE exists. If it does, abort with MSG.
+		file := pick(rng, textFiles)
+		msg := pick(rng, []string{"already running", "file already exists", "cannot overwrite", "lock active"})
+		stopVerb := pick(rng, []string{"abort with", "bail out with", "stop with", "exit with"})
+		tmpl := pick(rng, []string{
+			"First check if %s exists. If it does, %s %s.",
+			"Check if file %s exists. If so, %s %s.",
+			"See if %s exists, and if it does %s %s.",
+		})
+		eng := fmt.Sprintf(tmpl, quoteLit(rng, file), stopVerb, quoteLit(rng, msg))
+		return rawExample{
+			tier: "v2_mini_paragraph", category: "paragraphs", english: eng, kind: "lower",
+			maskedSOS: []string{
+				"check whether file $STR0 exists called exists",
+				"when exists is true:",
+				"  stop with $STR1",
+			},
+		}
+	case 7: // casual prose: Open FILE as json into COL. Only keep the ones where FIELD is true, then print them.
+		file := pick(rng, jsonFiles)
+		col := pick(rng, colNames)
+		f := pick(rng, []string{"active", "enabled", "verified", "approved", "ready"})
+		outVerb := pick(rng, []string{"print them", "show them", "display them", "print them out"})
+		tmpl := pick(rng, []string{
+			"Open %s as json into %s. Only keep the ones where %s is true, then %s.",
+			"Read %s as json into %s, keep only the ones where %s is true, and %s.",
+			"Load %s as json into %s. Filter to rows where %s is true and %s.",
+		})
+		eng := fmt.Sprintf(tmpl, quoteLit(rng, file), col, f, outVerb)
+		return rawExample{
+			tier: "v2_mini_paragraph", category: "paragraphs", english: eng, kind: "lower",
+			maskedSOS: []string{
+				"read $STR0 as json called " + col,
+				fmt.Sprintf("keep %s where %s is true", col, f),
+				"show " + col,
+			},
+		}
+	case 8: // casual prose: Start V at N, bump it up by M, and say MSG.
+		v := pick(rng, scalarVars)
+		n1 := pick(rng, []int{0, 1, 5, 10, 20})
+		n2 := pick(rng, []int{1, 2, 5, 10})
+		msg := pick(rng, []string{"Done", "All set", "Updated", "Ready"})
+		sayVerb := pick(rng, []string{"say", "print", "show", "output"})
+		tmpl := pick(rng, []string{
+			"Start %s at %d, bump it up by %d, and %s %s.",
+			"Initialize %s to %d. Add %d to it, then %s %s.",
+			"Let's start %s at %d, increase it by %d, and %s %s.",
+		})
+		eng := fmt.Sprintf(tmpl, v, n1, n2, sayVerb, quoteLit(rng, msg))
+		return rawExample{
+			tier: "v2_mini_paragraph", category: "paragraphs", english: eng, kind: "lower",
+			maskedSOS: []string{
+				"make " + v + " $NUM0",
+				fmt.Sprintf("assign %s %s + $NUM1", v, v),
+				"show $STR0",
+			},
+		}
+	case 9: // casual prose: Check if V is over N. If so, say MSG.
+		v := pick(rng, scalarVars)
+		n := pick(rng, smallInts)
+		msg := pick(rng, []string{"Too high!", "Warning triggered", "Over limit", "Threshold exceeded"})
+		sayVerb := pick(rng, []string{"say", "print", "show", "output"})
+		tmpl := pick(rng, []string{
+			"Check if %s is over %d. If so, %s %s.",
+			"See if %s exceeds %d. If it does, %s %s.",
+			"Test whether %s is above %d, and if so %s %s.",
+		})
+		eng := fmt.Sprintf(tmpl, v, n, sayVerb, quoteLit(rng, msg))
+		return rawExample{
+			tier: "v2_mini_paragraph", category: "paragraphs", setupSOS: fmt.Sprintf("make %s 50", v), english: eng, kind: "lower",
+			maskedSOS: []string{
+				fmt.Sprintf("when %s > $NUM0:", v),
+				"  show $STR0",
+			},
+		}
+	default: // casual prose: Read FILE as json into COL, keep where F is VAL, and save as json in OUT
+		file := pick(rng, jsonFiles)
+		col := pick(rng, colNames)
+		f := pick(rng, fieldNames)
+		val := pick(rng, statusVals)
+		outFile := pick(rng, []string{"filtered.json", "out/clean.json", "result.json"})
+		eng := fmt.Sprintf("Open %s as json into %s. Keep only the ones where %s is %s, then save %s as json in %s.", quoteLit(rng, file), col, f, quoteLit(rng, val), col, quoteLit(rng, outFile))
+		return rawExample{
+			tier: "v2_mini_paragraph", category: "paragraphs", english: eng, kind: "lower",
+			maskedSOS: []string{
+				"read $STR0 as json called " + col,
+				fmt.Sprintf("keep %s where %s is $STR1", col, f),
+				"save " + col + " as json in $STR2",
+			},
+		}
+	}
+}
