@@ -42,7 +42,15 @@ func TestLazyTranslatorDefersLoadAndResolveModelPath(t *testing.T) {
 	defer func() { _ = os.Chdir(origWD) }()
 
 	got := ResolveModelPath("")
-	if got != v7File {
-		t.Fatalf("ResolveModelPath(\"\") = %q, want %q", got, v7File)
+	gotEval, _ := filepath.EvalSymlinks(got)
+	wantEval, _ := filepath.EvalSymlinks(v7File)
+	if gotEval == "" {
+		gotEval = got
+	}
+	if wantEval == "" {
+		wantEval = v7File
+	}
+	if gotEval != wantEval {
+		t.Fatalf("ResolveModelPath(\"\") = %q (resolved %q), want %q", got, gotEval, wantEval)
 	}
 }
