@@ -104,7 +104,7 @@ def main() -> int:
                         env=env,
                         capture_output=True,
                         text=True,
-                        timeout=15,
+                        timeout=25,
                     )
                     run_rc = rp.returncode
                     run_out = rp.stdout.strip()

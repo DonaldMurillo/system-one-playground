@@ -597,7 +597,7 @@ func (r *runtime) callHasResult(s *Statement) bool {
 		}
 		return false
 	}
-	if s.Kind == "collectStream" || s.Kind == "take" {
+	if s.Kind == "collectStream" || s.Kind == "take" || s.Kind == "httpGet" || s.Kind == "httpPost" || s.Kind == "httpRequest" {
 		return true
 	}
 	if s.Kind == "sent" {
@@ -689,6 +689,18 @@ func bindCallResult(s *Statement, value any, r *runtime) bool {
 	}
 	if s.Kind == "take" {
 		r.env[match("take", s.Text)[4]] = value
+		return true
+	}
+	if s.Kind == "httpGet" {
+		r.env[match("httpGet", s.Text)[5]] = value
+		return true
+	}
+	if s.Kind == "httpPost" {
+		r.env[match("httpPost", s.Text)[3]] = value
+		return true
+	}
+	if s.Kind == "httpRequest" {
+		r.env[match("httpRequest", s.Text)[2]] = value
 		return true
 	}
 	if s.Kind == "sent" {
@@ -1594,6 +1606,69 @@ func (r *runtime) execute(s *Statement) error {
 			g["items"] = append(g["items"].([]any), v)
 		}
 		r.env[m[3]] = groups
+		return nil
+	case "merge":
+		leftList, e := r.list(m[1])
+		if e != nil {
+			return e
+		}
+		rightList, e := r.list(m[2])
+		if e != nil {
+			return e
+		}
+		keyField := m[3]
+		rightByKey := map[string][]map[string]any{}
+		for _, rv := range rightList {
+			rm, ok := rv.(map[string]any)
+			if !ok {
+				return fmt.Errorf("merge requires lists of records")
+			}
+			if kv, exists := rm[keyField]; exists && kv != nil {
+				k := display(kv)
+				rightByKey[k] = append(rightByKey[k], rm)
+			}
+		}
+		merged := make([]any, 0, len(leftList))
+		for _, lv := range leftList {
+			lm, ok := lv.(map[string]any)
+			if !ok {
+				return fmt.Errorf("merge requires lists of records")
+			}
+			kv, exists := lm[keyField]
+			k := ""
+			if exists && kv != nil {
+				k = display(kv)
+			}
+			matches := rightByKey[k]
+			if len(matches) == 0 {
+				row := make(map[string]any, len(lm)+1)
+				for fk, fv := range lm {
+					row[fk] = fv
+				}
+				row["matched"] = false
+				merged = append(merged, row)
+				continue
+			}
+			for _, rm := range matches {
+				row := make(map[string]any, len(lm)+len(rm)+1)
+				for fk, fv := range lm {
+					row[fk] = fv
+				}
+				for rk, rv := range rm {
+					if rk == keyField {
+						continue
+					}
+					if _, dup := row[rk]; dup {
+						row["right_"+rk] = rv
+					} else {
+						row[rk] = rv
+					}
+				}
+				row["matched"] = true
+				merged = append(merged, row)
+			}
+		}
+		r.env[m[4]] = merged
 		return nil
 	case "map":
 		return r.parallelMap(s, m)

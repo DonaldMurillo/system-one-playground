@@ -72,6 +72,7 @@ type NeuralTranslator interface {
 var (
 	neuralDurationTokenRe = regexp.MustCompile(`^(?:\d+(?:\.\d+)?(?:ns|us|ms|s|m|h|d))+`)
 	neuralNumberTokenRe   = regexp.MustCompile(`^-?\d+(?:\.\d+)?`)
+	neuralBareURLRe       = regexp.MustCompile(`^https?://[^\s,;"'<>()]+`)
 	neuralBareFilenameRe  = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-]+\.(?:json|jsonl|ndjson|csv|tsv|txt|log|md|yaml|yml|toml|xml|sos)\b`)
 	neuralPlaceholderRe   = regexp.MustCompile(`\$(STR|DUR|NUM)(\d+)`)
 
@@ -295,6 +296,21 @@ func MaskEnglishLiterals(text string) NeuralMask {
 				fmt.Fprintf(&out, "$STR%d", idx)
 				i = j
 				continue
+			}
+		}
+
+		// 2.4 Bare HTTP/HTTPS URLs (trimming trailing sentence punctuation like '.' or '?').
+		if (ch == 'h' || ch == 'H') && (i == 0 || !isMaskWordByte(text[i-1])) {
+			if loc := neuralBareURLRe.FindStringIndex(text[i:]); loc != nil {
+				rawURL := strings.TrimRight(text[i:i+loc[1]], ".?!:")
+				if len(rawURL) > len("http://") {
+					quoted, _ := json.Marshal(rawURL)
+					idx := len(m.Strings)
+					m.Strings = append(m.Strings, string(quoted))
+					fmt.Fprintf(&out, "$STR%d", idx)
+					i += len(rawURL)
+					continue
+				}
 			}
 		}
 

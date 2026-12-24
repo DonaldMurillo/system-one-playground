@@ -140,10 +140,10 @@ func analyze(p *Program) []Diagnostic {
 			} // a field name in "record has field"
 			if i > 0 && i+1 < len(tokens) && tokens[i+1].text == "in" {
 				switch tokens[i-1].text {
-				case "of", "sum", "average", "min", "max", "unique":
+				case "of", "sum", "average", "min", "max", "unique", "by":
 					continue
 				}
-			} // a field name in "sum of field in list" or "unique field in list"
+			} // a field name in "sum of field in list" or "unique [by] field in list"
 			base := strings.Split(t.text, ".")[0]
 			if !validName(base) || names[base] || fields {
 				if !fields && names[base] && strings.Contains(t.text, ".") {
@@ -154,7 +154,7 @@ func analyze(p *Program) []Diagnostic {
 				continue
 			}
 			switch base {
-			case "true", "false", "on", "off", "null", "now", "empty", "list", "record", "not", "count", "length", "of", "words", "first", "last", "items", "and", "or", "is", "contains", "has", "in", "to", "sum", "average", "min", "max", "round", "decimal", "decimals", "lowercase", "uppercase", "trim", "unique", "copy", "plus", "minus", "times", "millisecond", "milliseconds", "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days":
+			case "true", "false", "on", "off", "null", "now", "empty", "list", "record", "not", "count", "length", "of", "words", "first", "last", "items", "and", "or", "is", "contains", "has", "in", "by", "to", "sum", "average", "min", "max", "round", "decimal", "decimals", "lowercase", "uppercase", "trim", "unique", "copy", "env", "default", "markdown", "table", "plus", "minus", "times", "millisecond", "milliseconds", "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days":
 				continue
 			}
 			if i > 0 && isDurationUnit(base) {
@@ -587,6 +587,14 @@ func analyze(p *Program) []Diagnostic {
 				if s.Kind == "group" {
 					names[m[3]] = true
 				}
+			case "merge":
+				if !names[m[1]] {
+					add(s, "unknown name "+m[1])
+				}
+				if !names[m[2]] {
+					add(s, "unknown name "+m[2])
+				}
+				names[m[4]] = true
 			case "map":
 				checkExpr(s, m[2], false)
 				checkExpr(s, m[3], false)

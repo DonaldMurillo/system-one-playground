@@ -245,6 +245,32 @@ func Analyze(ctx context.Context, source string, opts AnalyzeOptions) (*Analysis
 		return out, firstDiagnosticError(out.Diagnostics, nil)
 	}
 
+	if a.graph != nil && !a.replay {
+		for _, nd := range a.graph.Nodes {
+			if nd.Line <= 0 || strings.TrimSpace(a.opts.IntentAnswers[nd.Line]) != "" {
+				continue
+			}
+			if nd.Status == IntentNeedsInfo {
+				msg := nd.Message
+				if msg == "" {
+					msg = "more information needed"
+				}
+				a.diagAt(nd.Line, "more information needed: %s", msg)
+			} else if nd.Status == IntentSubjective {
+				msg := nd.Message
+				if msg == "" {
+					msg = "declare a runtime judgment criterion"
+				}
+				a.diagAt(nd.Line, "sentence requires a declared runtime judgment criterion: %s", msg)
+			}
+		}
+		if len(a.diagnostics) > 0 {
+			out.Diagnostics = append(out.Diagnostics, a.diagnostics...)
+			sortSemanticDiagnostics(out.Diagnostics)
+			return out, firstDiagnosticError(out.Diagnostics, a.failureCause)
+		}
+	}
+
 	a.resolve(a.scan.nodes, newSemScope(), "top-level")
 	out.Decisions = a.decisions
 	out.Diagnostics = append(out.Diagnostics, a.diagnostics...)

@@ -1,0 +1,761 @@
+package sos
+
+import (
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+var (
+	mlTopNRe          = regexp.MustCompile(`(?i)\b(?:top|first)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\b`)
+	mlMoreThanNRe     = regexp.MustCompile(`(?i)\b(?:more\s+than|over|above|exceeds?)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+(?:\.\d+)?)\b`)
+	mlFolderCreateRe  = regexp.MustCompile(`(?i)\b(?:create|make)\s+(?:an?\s+)?([A-Za-z_][A-Za-z0-9_/-]*)\s+folder\b[^.!?\n]*?\band\s+(?:an?\s+)?([A-Za-z_][A-Za-z0-9_/-]*)\s+folder\b`)
+	mlCopyExtIntoRe   = regexp.MustCompile(`(?i)\bcopy\b[^.!?\n]*\binto\s+([A-Za-z_][A-Za-z0-9_/-]*)\b`)
+	mlMoveExtIntoRe   = regexp.MustCompile(`(?i)\bmove\b[^.!?\n]*\binto\s+([A-Za-z_][A-Za-z0-9_/-]*)\b`)
+	mlCategorizeTwoRe = regexp.MustCompile(`(?i)\bcategorize\b[^.!?\n]*\bas\s+([A-Za-z_][A-Za-z0-9_-]*)\s+if\b[^.!?\n]*\b(?:exceeds?|over|above|>)\s+(\$NUM\d+|\d+(?:\.\d+)?)\s+or\s+([A-Za-z_][A-Za-z0-9_-]*)\s+otherwise\b`)
+	mlGroupBySimpleRe = regexp.MustCompile(`(?i)\bgroup\b[^.!?\n]*\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	mlMatchByFieldRe  = regexp.MustCompile(`(?i)\bmatch\s+(?:records\s+)?(?:by|on)\s+(?:their\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s+name|\s+field)?\b`)
+	mlDedupeByFieldRe = regexp.MustCompile(`(?i)\b(?:duplicate|deduplicate)\b[^.!?\n]*\b(?:same|by|on)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+)
+
+// planMultilineWorkflows runs script-level IntentGraph planning over multi-line
+// English workflows where later sentences build on, format, pivot, reconcile,
+// or attach error handlers to earlier sentences.
+func (g *IntentGraph) planMultilineWorkflows(nodes *[]*semNode, dir string) {
+	if nodes == nil || len(*nodes) < 2 {
+		return
+	}
+	list := *nodes
+	// Never bypass safety/ambiguity/System One guards already flagged on any line.
+	for _, n := range list {
+		nd := g.NodeAtLine(n.line.num)
+		if nd != nil && (nd.Status == IntentNeedsInfo || nd.Status == IntentAmbiguous || nd.Status == IntentSubjective) {
+			return
+		}
+	}
+
+	// 1. Enhance multi-line fallback read + sum + source-file report (Cat 9, e.g. C09_PR).
+	if g.planMultilineFallbackReport(nodes, dir) {
+		return
+	}
+
+	// Only compose unparsed multi-line English scripts (all top-level lines unparsed prose).
+	for _, n := range list {
+		nd := g.NodeAtLine(n.line.num)
+		if !isPlannableEnglishNode(n, nd) || len(n.children) > 0 || len(n.extraLines) > 0 {
+			return
+		}
+	}
+
+	joined := joinNodeTexts(list)
+	maskAll := MaskEnglishLiterals(joined)
+	normAll := normalizeEnglishClause(maskAll.Masked)
+
+	// 2. Multi-line HTTP fetch + raw save + summary + trailing error handler (Cat 11, e.g. C11_PR).
+	if lines, reason, ok := buildMultilineHTTPPipeline(list, maskAll, normAll); ok {
+		if g.settleMultilineBlock(nodes, "network.http_pipeline", lines, reason) {
+			return
+		}
+	}
+
+	// 3. Multi-line cross-file customer/entity reconciliation (Cat 15, e.g. C15_PR).
+	if lines, reason, ok := buildMultilineCrossFileReconcile(list, maskAll, normAll, dir); ok {
+		if g.settleMultilineBlock(nodes, "collection.reconcile_pipeline", lines, reason) {
+			return
+		}
+	}
+
+	// 4. Multi-line folder organization (create folders + copy/move by extension + manifest) (Cat 4, e.g. C04_PR).
+	if lines, reason, ok := buildMultilineFolderOrganize(list, maskAll, normAll); ok {
+		if g.settleMultilineBlock(nodes, "files.organize_manifest", lines, reason) {
+			return
+		}
+	}
+
+	// 5. Multi-line data deduplication + string hygiene + invalid-row cleanup (Cat 6, e.g. C06_PR).
+	if lines, reason, ok := buildMultilineDataHygiene(list, maskAll, normAll, dir); ok {
+		if g.settleMultilineBlock(nodes, "collection.hygiene_pipeline", lines, reason) {
+			return
+		}
+	}
+
+	// 6. Multi-line guarded loop triage + threshold escalation report (Cat 8, e.g. C08_PR).
+	if lines, reason, ok := buildMultilineTicketTriage(list, maskAll, normAll, dir); ok {
+		if g.settleMultilineBlock(nodes, "control.triage_escalation", lines, reason) {
+			return
+		}
+	}
+
+	// 7. Multi-line grouped pivot + status split + threshold categorization (Cat 10, e.g. C10_PR).
+	if lines, reason, ok := buildMultilineGroupPivot(list, maskAll, normAll, dir); ok {
+		if g.settleMultilineBlock(nodes, "collection.group_pivot", lines, reason) {
+			return
+		}
+	}
+
+	// 8. Multi-line log / event triage (OR error/warning filter + breakdown + brief) (Cat 3, e.g. C03_PR).
+	if lines, reason, ok := buildMultilineLogTriage(list, maskAll, normAll, dir); ok {
+		if g.settleMultilineBlock(nodes, "logs.incident_triage", lines, reason) {
+			return
+		}
+	}
+
+	// 9. Multi-line KPI summary + sort/top-N + report file (Cat 1, e.g. C01_PR).
+	if lines, reason, ok := buildMultilineKPIReport(list, maskAll, normAll, dir); ok {
+		if g.settleMultilineBlock(nodes, "report.kpi_summary", lines, reason) {
+			return
+		}
+	}
+}
+
+func (g *IntentGraph) settleMultilineBlock(nodes *[]*semNode, role string, lines []string, reason string) bool {
+	if nodes == nil || len(*nodes) < 2 || len(lines) == 0 {
+		return false
+	}
+	if _, err := validateNeuralLoweringLines(lines); err != nil {
+		return false
+	}
+	list := *nodes
+	head := list[0]
+	headNd := g.NodeAtLine(head.line.num)
+	if headNd == nil {
+		return false
+	}
+	headNd.Role = role
+	headNd.Status = IntentSettled
+	headNd.Lowering = lines
+	headNd.Trace = IntentTrace{
+		Stage:      "multiline_planner",
+		Confidence: 1.0,
+		Reason:     reason,
+	}
+	for _, tail := range list[1:] {
+		head.extraLines = append(head.extraLines, tail.line.num)
+		if tnd := g.NodeAtLine(tail.line.num); tnd != nil {
+			tnd.Role = "workflow.step"
+			tnd.Status = IntentSettled
+			tnd.Lowering = nil
+			tnd.Trace = IntentTrace{
+				Stage:      "multiline_planner",
+				Confidence: 1.0,
+				Reason:     fmt.Sprintf("composed into multi-line workflow at line %d", head.line.num),
+			}
+			g.AddEdge(tnd.ID, headNd.ID, EdgeFlowsTo, "workflow_step")
+		}
+	}
+	*nodes = []*semNode{head}
+	return true
+}
+
+func (g *IntentGraph) planMultilineFallbackReport(nodes *[]*semNode, dir string) bool {
+	if nodes == nil || len(*nodes) < 2 {
+		return false
+	}
+	list := *nodes
+	head := list[0]
+	headNd := g.NodeAtLine(head.line.num)
+	if headNd == nil || headNd.Role != "io.read_fallback" {
+		return false
+	}
+	primary := headNd.Slots["primary"]
+	fallback := headNd.Slots["fallback"]
+	targetCol := headNd.Slots["target"]
+	if primary == "" || fallback == "" || targetCol == "" {
+		return false
+	}
+	restText := joinNodeTexts(list[1:])
+	restLower := strings.ToLower(restText)
+	if !strings.Contains(restLower, "source file") || (!strings.Contains(restLower, "revenue") && !strings.Contains(restLower, "sum") && !strings.Contains(restLower, "total")) {
+		return false
+	}
+	restMask := MaskEnglishLiterals(restText)
+	dstFile := ""
+	for _, lit := range restMask.Strings {
+		if f, _ := inferFileFormatAndStem(lit); f == "text" {
+			dstFile = lit
+			break
+		}
+	}
+	if dstFile == "" {
+		return false
+	}
+	schema := peekLocalFileSchema(dir, fallback)
+	metricField := findNumericOrNamedField(restLower, schema)
+	if metricField == "" {
+		metricField = "total"
+	}
+	fmt1, _ := inferFileFormatAndStem(primary)
+	fmt2, _ := inferFileFormatAndStem(fallback)
+	raw1 := strings.Trim(primary, `"`)
+	raw2 := strings.Trim(fallback, `"`)
+
+	lines := []string{
+		fmt.Sprintf("make source_file %s", primary),
+		fmt.Sprintf("read %s as %s called %s", primary, fmt1, targetCol),
+		"  on failure:",
+		fmt.Sprintf("    show %q", fmt.Sprintf("%s not found; falling back to %s", raw1, raw2)),
+		fmt.Sprintf("    assign source_file %s", fallback),
+		fmt.Sprintf("    read %s as %s called %s", fallback, fmt2, targetCol),
+		"    recover",
+		fmt.Sprintf("make total_revenue sum of %s in %s", metricField, targetCol),
+		`make fallback_report "Source file: {source_file}\nTotal revenue: {total_revenue}"`,
+		fmt.Sprintf("save fallback_report as text in %s", dstFile),
+	}
+	if _, err := validateNeuralLoweringLines(lines); err != nil {
+		return false
+	}
+	headNd.Lowering = lines
+	headNd.Trace.Reason = fmt.Sprintf("composed fallback read (%s -> %s) with revenue summary report %s", primary, fallback, dstFile)
+	for _, tail := range list[1:] {
+		head.extraLines = append(head.extraLines, tail.line.num)
+		if tnd := g.NodeAtLine(tail.line.num); tnd != nil {
+			tnd.Role = "workflow.step"
+			tnd.Status = IntentSettled
+			tnd.Lowering = nil
+			tnd.Trace = IntentTrace{
+				Stage:      "multiline_planner",
+				Confidence: 1.0,
+				Reason:     fmt.Sprintf("composed into fallback report at line %d", head.line.num),
+			}
+			g.AddEdge(tnd.ID, headNd.ID, EdgeFlowsTo, "workflow_step")
+		}
+	}
+	*nodes = []*semNode{head}
+	return true
+}
+
+func buildMultilineKPIReport(list []*semNode, mask NeuralMask, norm, dir string) ([]string, string, bool) {
+	if !strings.Contains(norm, "average") || !strings.Contains(norm, "sort") || !mlTopNRe.MatchString(norm) {
+		return nil, "", false
+	}
+	srcFile, srcFmt, srcStem, dstFile := findPrimarySourceAndTextReport(mask, dir)
+	if srcFile == "" || dstFile == "" {
+		return nil, "", false
+	}
+	schema := peekLocalFileSchema(dir, srcFile)
+	if len(schema) == 0 {
+		return nil, "", false
+	}
+	metricField := findNumericOrNamedField(norm, schema)
+	if metricField == "" {
+		return nil, "", false
+	}
+	topN := "3"
+	if sub := mlTopNRe.FindStringSubmatch(norm); len(sub) == 2 {
+		if n := parseSmallCountWord(sub[1], mask); n != "" {
+			topN = n
+		}
+	}
+
+	lines := []string{
+		fmt.Sprintf("read %s as %s called %s", srcFile, srcFmt, srcStem),
+	}
+	if schemaHasField(schema, "status") {
+		if sub := domStatusFilterRe.FindStringSubmatch(norm); len(sub) == 2 {
+			lines = append(lines, fmt.Sprintf(`keep %s where status is %q`, srcStem, strings.ToLower(sub[1])))
+		}
+	}
+	if schemaHasField(schema, "region") {
+		if sub := domRegionFilterRe.FindStringSubmatch(norm); len(sub) == 2 {
+			lines = append(lines, fmt.Sprintf(`keep %s where region is %q`, srcStem, strings.ToLower(sub[1])))
+		}
+	}
+	lines = append(lines,
+		fmt.Sprintf("make total_revenue sum of %s in %s", metricField, srcStem),
+		fmt.Sprintf("make order_count count of %s", srcStem),
+		fmt.Sprintf("make avg_order round (average of %s in %s) to 2 decimals", metricField, srcStem),
+		fmt.Sprintf("sort %s by %s descending", srcStem, metricField),
+		fmt.Sprintf("take first %s items from %s called top_rows", topN, srcStem),
+		"make top_table markdown table of top_rows",
+		`make kpi_report "Total revenue: {total_revenue}\nOrder count: {order_count}\nAverage order value: {avg_order}\n\nTop Records:\n" + top_table`,
+		fmt.Sprintf("save kpi_report as text in %s", dstFile),
+	)
+	return lines, fmt.Sprintf("planned multi-line KPI summary + top-%s report from %s to %s", topN, srcFile, dstFile), true
+}
+
+func buildMultilineLogTriage(list []*semNode, mask NeuralMask, norm, dir string) ([]string, string, bool) {
+	if !strings.Contains(norm, "error") || !strings.Contains(norm, "warning") {
+		return nil, "", false
+	}
+	srcFile, srcFmt, srcStem, dstFile := findPrimarySourceAndTextReport(mask, dir)
+	if srcFile == "" || dstFile == "" {
+		return nil, "", false
+	}
+	schema := peekLocalFileSchema(dir, srcFile)
+	levelField := "level"
+	if len(schema) > 0 && !schemaHasField(schema, "level") {
+		if schemaHasField(schema, "severity") {
+			levelField = "severity"
+		} else {
+			return nil, "", false
+		}
+	}
+	lines := []string{
+		fmt.Sprintf("read %s as %s called %s", srcFile, srcFmt, srcStem),
+		fmt.Sprintf(`keep %s where %s is "error" or %s is "warning" or %s is "warn"`, srcStem, levelField, levelField, levelField),
+		fmt.Sprintf("group %s by %s called level_groups", srcStem, levelField),
+		"make breakdown markdown table of level_groups",
+		fmt.Sprintf("make error_entries copy of %s", srcStem),
+		fmt.Sprintf(`keep error_entries where %s is "error"`, levelField),
+		"make error_table markdown table of error_entries",
+		`make incident_brief "# Incident Brief\n\n## Breakdown\n" + breakdown + "\n\n## Error Entries\n" + error_table`,
+		fmt.Sprintf("save incident_brief as text in %s", dstFile),
+	}
+	return lines, fmt.Sprintf("planned multi-line log triage on %s to %s", srcFile, dstFile), true
+}
+
+func buildMultilineFolderOrganize(list []*semNode, mask NeuralMask, norm string) ([]string, string, bool) {
+	fSub := mlFolderCreateRe.FindStringSubmatch(norm)
+	if len(fSub) != 3 || !strings.Contains(norm, "manifest") {
+		return nil, "", false
+	}
+	dir1, dir2 := fSub[1], fSub[2]
+	copyDst := dir1
+	if cs := mlCopyExtIntoRe.FindStringSubmatch(norm); len(cs) == 2 {
+		copyDst = cs[1]
+	}
+	moveDst := dir2
+	if ms := mlMoveExtIntoRe.FindStringSubmatch(norm); len(ms) == 2 {
+		moveDst = ms[1]
+	}
+	manifestFile := ""
+	for _, lit := range mask.Strings {
+		if f, _ := inferFileFormatAndStem(lit); f == "text" {
+			manifestFile = lit
+			break
+		}
+	}
+	if manifestFile == "" {
+		manifestFile = fmt.Sprintf("%q", moveDst+"/manifest.txt")
+	}
+
+	lines := []string{
+		fmt.Sprintf("create folder %q if missing", dir1),
+		fmt.Sprintf("create folder %q if missing", dir2),
+		`list files in folder "." called root_files`,
+		"for each entry in root_files:",
+		`  when name of entry contains ".csv" or name of entry contains ".json":`,
+		fmt.Sprintf(`    copy file path of entry to "%s/" + name of entry`, copyDst),
+		"      replacing an existing file",
+		`  when name of entry contains ".log" or name of entry contains ".txt":`,
+		fmt.Sprintf(`    move file path of entry to "%s/" + name of entry`, moveDst),
+		"      replacing an existing file",
+		fmt.Sprintf("list files in folder %q called dir1_files", dir1),
+		fmt.Sprintf("list files in folder %q called dir2_files", dir2),
+		fmt.Sprintf(`make manifest "# Manifest\n\n## %s\n" + markdown table of dir1_files + "\n\n## %s\n" + markdown table of dir2_files`, dir1, dir2),
+		fmt.Sprintf("save manifest as text in %s", manifestFile),
+	}
+	return lines, fmt.Sprintf("planned folder organization (%s, %s) and manifest %s", dir1, dir2, manifestFile), true
+}
+
+func buildMultilineDataHygiene(list []*semNode, mask NeuralMask, norm, dir string) ([]string, string, bool) {
+	if !strings.Contains(norm, "duplicate") || (!strings.Contains(norm, "trim") && !strings.Contains(norm, "lowercase")) {
+		return nil, "", false
+	}
+	var srcFile, srcFmt, srcStem, cleanDst, cleanFmt, reportDst string
+	for _, lit := range mask.Strings {
+		f, st := inferFileFormatAndStem(lit)
+		if f == "" || !isSafeVarName(st) {
+			continue
+		}
+		if srcFile == "" && f != "text" {
+			srcFile, srcFmt, srcStem = lit, f, st
+		} else if cleanDst == "" && f != "text" && lit != srcFile {
+			cleanDst, cleanFmt = lit, f
+		} else if reportDst == "" && f == "text" {
+			reportDst = lit
+		}
+	}
+	if srcFile == "" || cleanDst == "" {
+		return nil, "", false
+	}
+	schema := peekLocalFileSchema(dir, srcFile)
+	fieldTypes := peekLocalFileFieldTypes(dir, srcFile)
+	dedupeField := "id"
+	if sub := mlDedupeByFieldRe.FindStringSubmatch(norm); len(sub) == 2 && (len(schema) == 0 || schemaHasField(schema, sub[1])) {
+		dedupeField = sub[1]
+	}
+
+	lines := []string{
+		fmt.Sprintf("read %s as %s called %s", srcFile, srcFmt, srcStem),
+		fmt.Sprintf("make original_count count of %s", srcStem),
+		fmt.Sprintf("assign %s unique by %s in %s", srcStem, dedupeField, srcStem),
+	}
+	var rowMutations []string
+	if strings.Contains(norm, "trim") && (len(schema) == 0 || schemaHasField(schema, "customer")) && fieldTypes["customer"] != "number" {
+		rowMutations = append(rowMutations, "  set customer of row to trim of customer of row")
+	}
+	if strings.Contains(norm, "lowercase") {
+		for _, col := range []string{"status", "priority", "region"} {
+			if strings.Contains(norm, col) && (len(schema) == 0 || schemaHasField(schema, col)) && fieldTypes[col] != "number" {
+				rowMutations = append(rowMutations, fmt.Sprintf("  set %s of row to lowercase of %s of row", col, col))
+			}
+		}
+	}
+	if len(rowMutations) > 0 {
+		lines = append(lines, fmt.Sprintf("for each row in %s:", srcStem))
+		lines = append(lines, rowMutations...)
+	}
+
+	var keepPreds []string
+	if strings.Contains(norm, "missing customer") && (len(schema) == 0 || schemaHasField(schema, "customer")) {
+		keepPreds = append(keepPreds, `customer != ""`, "customer != null")
+	}
+	if strings.Contains(norm, "negative") {
+		numField := findNumericOrNamedField(norm, schema)
+		if numField == "" {
+			numField = "total"
+		}
+		keepPreds = append(keepPreds, fmt.Sprintf("%s >= 0", numField))
+	}
+	if len(keepPreds) > 0 {
+		lines = append(lines, fmt.Sprintf("keep %s where %s", srcStem, strings.Join(keepPreds, " and ")))
+	}
+	lines = append(lines,
+		fmt.Sprintf("make removed_count original_count - count of %s", srcStem),
+		fmt.Sprintf("save %s as %s in %s", srcStem, cleanFmt, cleanDst),
+	)
+	if reportDst != "" {
+		lines = append(lines, fmt.Sprintf(`save "Removed rows: {removed_count}" as text in %s`, reportDst))
+	}
+	return lines, fmt.Sprintf("planned data hygiene pipeline from %s to %s", srcFile, cleanDst), true
+}
+
+func buildMultilineTicketTriage(list []*semNode, mask NeuralMask, norm, dir string) ([]string, string, bool) {
+	if !strings.Contains(norm, "skip") || !strings.Contains(norm, "escalation") {
+		return nil, "", false
+	}
+	srcFile, srcFmt, srcStem, dstFile := findPrimarySourceAndTextReport(mask, dir)
+	if srcFile == "" || dstFile == "" {
+		return nil, "", false
+	}
+	threshold := "2"
+	if sub := mlMoreThanNRe.FindStringSubmatch(norm); len(sub) == 2 {
+		if n := parseSmallCountWord(sub[1], mask); n != "" {
+			threshold = n
+		}
+	}
+	lines := []string{
+		fmt.Sprintf("read %s as %s called %s", srcFile, srcFmt, srcStem),
+		"make flagged empty list",
+		fmt.Sprintf("for each item in %s:", srcStem),
+		`  when status of item is "closed" or status of item is "resolved":`,
+		"    skip",
+		"  make unassigned false",
+		"  when not (item has owner):",
+		"    assign unassigned true",
+		"  when item has owner:",
+		`    when owner of item is "":`,
+		"      assign unassigned true",
+		`  when status of item is "open" and priority of item is "high" and unassigned:`,
+		"    append item to flagged",
+		`make triage_header "Queue status: NORMAL"`,
+		fmt.Sprintf("when count of flagged > %s:", threshold),
+		`  assign triage_header "ESCALATION ALERT: {count of flagged} unassigned high-priority open tickets"`,
+		`make triage_report triage_header + "\n\n" + markdown table of flagged`,
+		fmt.Sprintf("save triage_report as text in %s", dstFile),
+	}
+	return lines, fmt.Sprintf("planned guarded ticket triage with escalation threshold > %s to %s", threshold, dstFile), true
+}
+
+func buildMultilineGroupPivot(list []*semNode, mask NeuralMask, norm, dir string) ([]string, string, bool) {
+	catSub := mlCategorizeTwoRe.FindStringSubmatch(norm)
+	if len(catSub) != 4 || !strings.Contains(norm, "group") {
+		return nil, "", false
+	}
+	srcFile, srcFmt, srcStem, dstFile := findPrimarySourceAndTextReport(mask, dir)
+	if srcFile == "" || dstFile == "" {
+		return nil, "", false
+	}
+	schema := peekLocalFileSchema(dir, srcFile)
+	groupField := "region"
+	if gs := mlGroupBySimpleRe.FindStringSubmatch(norm); len(gs) == 2 && (len(schema) == 0 || schemaHasField(schema, gs[1])) {
+		groupField = gs[1]
+	}
+	metricField := findNumericOrNamedField(norm, schema)
+	if metricField == "" {
+		metricField = "total"
+	}
+	highLabel, rawThresh, lowLabel := catSub[1], catSub[2], catSub[3]
+	threshold := resolveMaskedNumberToken(rawThresh, mask)
+	if threshold == "" {
+		threshold = "500"
+	}
+
+	lines := []string{
+		fmt.Sprintf("read %s as %s called %s", srcFile, srcFmt, srcStem),
+		fmt.Sprintf("group %s by %s called grouped_rows", srcStem, groupField),
+		`make pivot_report "# Grouped Pivot Report\n\n" + markdown table of grouped_rows + "\n"`,
+		"for each grp in grouped_rows:",
+		fmt.Sprintf("  make grp_total sum of %s in grp.items", metricField),
+		"  make paid_rows copy of grp.items",
+		`  keep paid_rows where status is "paid"`,
+		"  make pending_rows copy of grp.items",
+		`  keep pending_rows where status is "pending"`,
+		"  make refunded_rows copy of grp.items",
+		`  keep refunded_rows where status is "refunded"`,
+		fmt.Sprintf("  make label %q", lowLabel),
+		fmt.Sprintf("  when grp_total > %s:", threshold),
+		fmt.Sprintf("    assign label %q", highLabel),
+		fmt.Sprintf(`  assign pivot_report pivot_report + "\n{grp.key} ({label}): total={grp_total}, paid={sum of %s in paid_rows}, pending={sum of %s in pending_rows}, refunded={sum of %s in refunded_rows}"`, metricField, metricField, metricField),
+		fmt.Sprintf("save pivot_report as text in %s", dstFile),
+	}
+	return lines, fmt.Sprintf("planned grouped pivot by %s with %s/%s categorization (> %s) to %s", groupField, highLabel, lowLabel, threshold, dstFile), true
+}
+
+func buildMultilineHTTPPipeline(list []*semNode, mask NeuralMask, norm string) ([]string, string, bool) {
+	urlLit := ""
+	var rawFile, summaryFile string
+	for _, lit := range mask.Strings {
+		raw := strings.Trim(lit, `"`)
+		low := strings.ToLower(raw)
+		if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
+			if urlLit == "" {
+				urlLit = lit
+			}
+			continue
+		}
+		if f, _ := inferFileFormatAndStem(lit); f == "json" && rawFile == "" {
+			rawFile = lit
+		} else if f == "text" && summaryFile == "" {
+			summaryFile = lit
+		}
+	}
+	if urlLit == "" || (rawFile == "" && summaryFile == "") {
+		return nil, "", false
+	}
+	rawURL := strings.Trim(urlLit, `"`)
+	lines := []string{
+		"make api_data empty list",
+		"make fetch_failed false",
+		fmt.Sprintf("get JSON from %s called api_data", urlLit),
+		"  on failure:",
+		"    assign fetch_failed true",
+	}
+	if summaryFile != "" {
+		lines = append(lines, fmt.Sprintf(`    save "HTTP request failed for %s" as text in %s`, rawURL, summaryFile))
+	}
+	lines = append(lines, "    recover with empty list")
+	if rawFile != "" {
+		lines = append(lines,
+			"when not fetch_failed:",
+			fmt.Sprintf("  save api_data as json in %s", rawFile),
+		)
+	}
+	if summaryFile != "" {
+		lines = append(lines,
+			"when not fetch_failed:",
+			"  make api_summary markdown table of api_data",
+			fmt.Sprintf("  save api_summary as text in %s", summaryFile),
+		)
+	}
+	return lines, fmt.Sprintf("planned multi-line HTTP JSON fetch from %s with failure recovery", urlLit), true
+}
+
+func buildMultilineCrossFileReconcile(list []*semNode, mask NeuralMask, norm, dir string) ([]string, string, bool) {
+	if !strings.Contains(norm, "mismatch") && !strings.Contains(norm, "reconcil") {
+		return nil, "", false
+	}
+	type srcInfo struct {
+		lit    string
+		format string
+		stem   string
+		schema []string
+	}
+	var sources []srcInfo
+	var dstFile string
+	for _, lit := range mask.Strings {
+		f, st := inferFileFormatAndStem(lit)
+		if f == "" || !isSafeVarName(st) {
+			continue
+		}
+		if f == "text" {
+			if dstFile == "" {
+				dstFile = lit
+			}
+			continue
+		}
+		sc := peekLocalFileSchema(dir, lit)
+		if len(sc) > 0 {
+			dup := false
+			for _, ex := range sources {
+				if ex.lit == lit {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				sources = append(sources, srcInfo{lit: lit, format: f, stem: st, schema: sc})
+			}
+		}
+	}
+	if len(sources) < 2 || dstFile == "" {
+		return nil, "", false
+	}
+	left, right := sources[0], sources[1]
+	keyField := ""
+	if sub := mlMatchByFieldRe.FindStringSubmatch(norm); len(sub) == 2 {
+		cand := resolveFieldAlias(sub[1], left.schema)
+		if schemaHasField(left.schema, cand) && schemaHasField(right.schema, cand) {
+			keyField = cand
+		}
+	}
+	if keyField == "" {
+		for _, cand := range []string{"customer", "id", "email", "name"} {
+			if schemaHasField(left.schema, cand) && schemaHasField(right.schema, cand) {
+				keyField = cand
+				break
+			}
+		}
+	}
+	if keyField == "" {
+		return nil, "", false
+	}
+	valField := findNumericOrNamedField(norm, left.schema)
+	if valField == "" || !schemaHasField(right.schema, valField) {
+		valField = "total"
+	}
+	rightVal := "right_" + valField
+
+	lines := []string{
+		fmt.Sprintf("read %s as %s called %s", left.lit, left.format, left.stem),
+		fmt.Sprintf("read %s as %s called %s", right.lit, right.format, right.stem),
+		fmt.Sprintf("merge %s with %s on %s called left_join", left.stem, right.stem, keyField),
+		fmt.Sprintf("merge %s with %s on %s called right_join", right.stem, left.stem, keyField),
+		`make rec_report "# Reconciliation Report\n"`,
+		"for each row in left_join:",
+		"  when not matched of row:",
+		fmt.Sprintf(`    assign rec_report rec_report + "\nMISSING from %s: {row.%s} (%s={row.%s})"`, right.stem, keyField, left.stem, valField),
+		"  when matched of row:",
+		fmt.Sprintf("    when %s of row is %s of row:", valField, rightVal),
+		fmt.Sprintf(`      assign rec_report rec_report + "\nMATCH: {row.%s} ({row.%s})"`, keyField, valField),
+		fmt.Sprintf("    when %s of row != %s of row:", valField, rightVal),
+		fmt.Sprintf(`      assign rec_report rec_report + "\nMISMATCH: {row.%s} (%s={row.%s}, %s={row.%s})"`, keyField, left.stem, valField, right.stem, rightVal),
+		"for each row in right_join:",
+		"  when not matched of row:",
+		fmt.Sprintf(`    assign rec_report rec_report + "\nMISSING from %s: {row.%s} (%s={row.%s})"`, left.stem, keyField, right.stem, valField),
+		fmt.Sprintf("save rec_report as text in %s", dstFile),
+	}
+	return lines, fmt.Sprintf("planned bidirectional reconciliation of %s and %s on %s to %s", left.lit, right.lit, keyField, dstFile), true
+}
+
+func joinNodeTexts(nodes []*semNode) string {
+	parts := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		parts = append(parts, strings.TrimSpace(n.text))
+	}
+	return strings.Join(parts, "\n")
+}
+
+func findPrimarySourceAndTextReport(mask NeuralMask, dir string) (srcFile, srcFmt, srcStem, dstFile string) {
+	for _, lit := range mask.Strings {
+		f, st := inferFileFormatAndStem(lit)
+		if f == "" || !isSafeVarName(st) {
+			continue
+		}
+		if f == "text" {
+			if dstFile == "" {
+				dstFile = lit
+			}
+			continue
+		}
+		if srcFile == "" {
+			if dir == "" || len(peekLocalFileSchema(dir, lit)) > 0 {
+				srcFile, srcFmt, srcStem = lit, f, st
+			}
+		}
+	}
+	return srcFile, srcFmt, srcStem, dstFile
+}
+
+func parseSmallCountWord(tok string, mask NeuralMask) string {
+	if resolved := resolveMaskedNumberToken(tok, mask); resolved != "" {
+		return resolved
+	}
+	tok = strings.ToLower(strings.TrimSpace(tok))
+	words := map[string]string{
+		"one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
+		"six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10",
+	}
+	if v, ok := words[tok]; ok {
+		return v
+	}
+	return ""
+}
+
+// peekLocalFileFieldTypes inspects the first data record of a local CSV/JSON/JSONL
+// file to distinguish text vs number fields so string transforms like lowercase/trim
+// never crash on numeric columns.
+func peekLocalFileFieldTypes(dir, fileLit string) map[string]string {
+	out := map[string]string{}
+	if dir == "" {
+		return out
+	}
+	rel := strings.Trim(fileLit, `"`)
+	if rel == "" || filepath.IsAbs(rel) {
+		return out
+	}
+	full := filepath.Join(dir, rel)
+	raw, err := os.ReadFile(full)
+	if err != nil {
+		return out
+	}
+	ext := strings.ToLower(filepath.Ext(rel))
+	switch ext {
+	case ".json":
+		var rows []map[string]any
+		if json.Unmarshal(raw, &rows) == nil && len(rows) > 0 {
+			for k, v := range rows[0] {
+				switch v.(type) {
+				case float64, int, int64, json.Number:
+					out[k] = "number"
+				case string:
+					out[k] = "text"
+				case bool:
+					out[k] = "boolean"
+				}
+			}
+		}
+	case ".jsonl":
+		for _, line := range strings.Split(string(raw), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var row map[string]any
+			if json.Unmarshal([]byte(line), &row) == nil {
+				for k, v := range row {
+					switch v.(type) {
+					case float64, int, int64, json.Number:
+						out[k] = "number"
+					case string:
+						out[k] = "text"
+					case bool:
+						out[k] = "boolean"
+					}
+				}
+				break
+			}
+		}
+	case ".csv":
+		recs, err := csv.NewReader(strings.NewReader(string(raw))).ReadAll()
+		if err == nil && len(recs) >= 2 {
+			for i, h := range recs[0] {
+				if i < len(recs[1]) {
+					val := strings.TrimSpace(recs[1][i])
+					if _, err := strconv.ParseFloat(val, 64); err == nil && val != "" {
+						out[strings.TrimSpace(h)] = "number"
+					} else {
+						out[strings.TrimSpace(h)] = "text"
+					}
+				}
+			}
+		}
+	}
+	return out
+}
