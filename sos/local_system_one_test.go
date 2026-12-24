@@ -189,3 +189,38 @@ func TestLocalSystemOneEnvFlagCustomEvaluatorAndCloudGuard(t *testing.T) {
 		t.Fatalf("expected custom evaluator called once with local:custom-stub, got called=%d traces=%+v", stub.called, res3.Traces)
 	}
 }
+
+func TestLocalSystemOneBM25DomainRubrics(t *testing.T) {
+	// Verify cross-candidate IDF filters shared boilerplate ("This document clause relates to...")
+	// and cleanly separates Legal Risk vs Sales Lead vs HR Candidate!
+	rawLegal, err := EvaluateLocalSystemOne(
+		"Vendor accepts unlimited liability and full indemnification for any breach of intellectual property rights.",
+		typesafe.Choice("Classify contract clause risk", map[string]any{
+			"high_risk": "This document clause relates to unlimited liability, uncapped indemnification, or severe penalty",
+			"standard":  "This document clause relates to routine notice address, standard schedule, or minor typo",
+			"billing":   "This document clause relates to invoice payment schedule or tax credit",
+		}),
+	)
+	if err != nil {
+		t.Fatalf("legal rubric failed: %v", err)
+	}
+	if rawLegal["choice"] != "high_risk" {
+		t.Fatalf("expected high_risk for unlimited liability clause, got %#v", rawLegal)
+	}
+
+	rawSales, err := EvaluateLocalSystemOne(
+		"Enterprise VP requesting annual contract pricing quote and procurement demo for 500 seats.",
+		typesafe.Choice("Qualify inbound message", map[string]any{
+			"enterprise_sales": "enterprise lead asking for annual contract pricing quote or procurement demo",
+			"hr_applicant":     "job candidate sending resume for software engineer interview",
+			"support_bug":      "existing customer reporting login timeout or crash",
+		}),
+	)
+	if err != nil {
+		t.Fatalf("sales rubric failed: %v", err)
+	}
+	if rawSales["choice"] != "enterprise_sales" {
+		t.Fatalf("expected enterprise_sales, got %#v", rawSales)
+	}
+}
+

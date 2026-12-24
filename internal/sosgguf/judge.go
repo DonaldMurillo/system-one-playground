@@ -3,6 +3,8 @@ package sosgguf
 import (
 	"context"
 	"fmt"
+	"math"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -13,9 +15,15 @@ import (
 	"github.com/DonaldMurillo/system-one-playground/typesafe"
 )
 
-// LocalJudge implements sos.LocalEvaluator backed by a local GGUF model with
-// lazy loading and automatic calibrated fallback to sos.EvaluateLocalSystemOne
-// whenever the GGUF model is unavailable or produces an out-of-vocabulary token.
+// EnvSystemOneGGUF optionally points to a general instruct GGUF model (such as
+// SmolLM2-360M-Instruct or Qwen2.5-0.5B-Instruct) for single-pass logit-scored
+// local System One judgments.
+const EnvSystemOneGGUF = "SOS_SYSTEM_ONE_GGUF"
+
+// LocalJudge implements sos.LocalEvaluator backed by a local GGUF model using
+// direct single-pass logit-level probability scoring (Model.ScoreCandidates),
+// with lazy loading and automatic calibrated fallback to sos.EvaluateLocalSystemOne
+// whenever no GGUF model is configured or available.
 type LocalJudge struct {
 	path string
 	name string
@@ -37,8 +45,19 @@ func NewLocalJudge(path string) *LocalJudge {
 	}
 }
 
-// EvaluateLocal satisfies sos.LocalEvaluator using constrained local GGUF
-// generation with calibrated fallback to sos.EvaluateLocalSystemOne.
+// NewAutoLocalJudge returns a LocalJudge configured from SOS_SYSTEM_ONE_GGUF
+// if set, or nil if no external instruct GGUF is configured.
+func NewAutoLocalJudge() *LocalJudge {
+	p := strings.TrimSpace(os.Getenv(EnvSystemOneGGUF))
+	if p == "" || strings.EqualFold(p, "off") || strings.EqualFold(p, "none") {
+		return nil
+	}
+	return NewLocalJudge(p)
+}
+
+// EvaluateLocal satisfies sos.LocalEvaluator using direct single-pass GGUF
+// logit scoring over candidate labels, falling back cleanly to
+// sos.EvaluateLocalSystemOne when the model file is unavailable.
 func (j *LocalJudge) EvaluateLocal(ctx context.Context, state any, q typesafe.Question) (map[string]any, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
@@ -48,7 +67,7 @@ func (j *LocalJudge) EvaluateLocal(ctx context.Context, state any, q typesafe.Qu
 			j.model, j.err = LoadModel(j.path)
 		})
 		if j.err == nil && j.model != nil {
-			if raw, ok := j.evalWithGGUF(ctx, state, q); ok {
+			if raw, ok := j.evalWithGGUFLogits(ctx, state, q); ok {
 				return raw, j.name, nil
 			}
 		}
@@ -60,99 +79,77 @@ func (j *LocalJudge) EvaluateLocal(ctx context.Context, state any, q typesafe.Qu
 	return raw, "local:system-one", nil
 }
 
-func (j *LocalJudge) evalWithGGUF(ctx context.Context, state any, q typesafe.Question) (map[string]any, bool) {
+func (j *LocalJudge) evalWithGGUFLogits(ctx context.Context, state any, q typesafe.Question) (map[string]any, bool) {
 	prompt := buildConstrainedJudgePrompt(state, q)
-	res, err := j.model.Generate(ctx, prompt, 12)
-	if err != nil {
-		return nil, false
-	}
-	reply := strings.ToLower(strings.TrimSpace(res.Text))
-	if nl := strings.IndexByte(reply, '\n'); nl >= 0 {
-		reply = strings.TrimSpace(reply[:nl])
-	}
-	reply = strings.Trim(reply, "\"'`.,:;!? ")
-	if reply == "" {
-		return nil, false
-	}
-	conf := res.Confidence
-	if conf < 0.55 || conf > 0.95 {
-		conf = 0.85
-	}
-
 	switch q.Type {
 	case "noul":
-		switch {
-		case strings.HasPrefix(reply, "yes") || reply == "true":
-			return map[string]any{"type": "noul", "noul": conf}, true
-		case strings.HasPrefix(reply, "no") || reply == "false":
-			return map[string]any{"type": "noul", "noul": 1.0 - conf}, true
-		case strings.HasPrefix(reply, "uncertain") || strings.HasPrefix(reply, "maybe"):
-			return map[string]any{"type": "noul", "noul": 0.50}, true
-		default:
+		probs, err := j.model.ScoreCandidates(ctx, prompt, []string{"yes", "no"})
+		if err != nil || len(probs) != 2 {
 			return nil, false
 		}
+		pYes := math.Round(probs[0]*10000) / 10000
+		return map[string]any{"type": "noul", "noul": pYes}, true
+
 	case "choice":
 		options, ok := q.Criteria.(map[string]any)
 		if !ok || len(options) == 0 {
 			return nil, false
 		}
 		keys := make([]string, 0, len(options))
-		matched := ""
 		for k := range options {
 			keys = append(keys, k)
-			if strings.EqualFold(reply, k) || strings.HasPrefix(reply, strings.ToLower(k)) {
-				matched = k
-			}
-		}
-		if matched == "" {
-			return nil, false
 		}
 		sort.Strings(keys)
-		probs := make(map[string]float64, len(keys))
-		rem := (1.0 - conf) / float64(maxInt(1, len(keys)-1))
-		for _, k := range keys {
-			if k == matched {
-				probs[k] = conf
-			} else {
-				probs[k] = rem
+		probs, err := j.model.ScoreCandidates(ctx, prompt, keys)
+		if err != nil || len(probs) != len(keys) {
+			return nil, false
+		}
+		probMap := make(map[string]float64, len(keys))
+		bestIdx := 0
+		for i, k := range keys {
+			probMap[k] = probs[i]
+			if probs[i] > probs[bestIdx] {
+				bestIdx = i
 			}
 		}
+		bestKey := keys[bestIdx]
 		return map[string]any{
 			"type":          "choice",
-			"choice":        matched,
-			"confidence":    conf,
-			"probabilities": probs,
+			"choice":        bestKey,
+			"confidence":    probMap[bestKey],
+			"probabilities": probMap,
 		}, true
+
 	case "score":
 		levels, ok := q.Criteria.([]any)
 		if !ok || len(levels) == 0 {
 			return nil, false
 		}
-		fields := strings.Fields(reply)
-		if len(fields) == 0 {
-			return nil, false
-		}
-		n, err := strconv.Atoi(fields[0])
-		if err != nil || n < 0 || n >= len(levels) {
-			return nil, false
-		}
-		probs := make(map[string]float64, len(levels))
-		rem := (1.0 - conf) / float64(maxInt(1, len(levels)-1))
-		expected := 0.0
+		keys := make([]string, len(levels))
 		for i := range levels {
-			p := rem
-			if i == n {
-				p = conf
+			keys[i] = strconv.Itoa(i)
+		}
+		probs, err := j.model.ScoreCandidates(ctx, prompt, keys)
+		if err != nil || len(probs) != len(keys) {
+			return nil, false
+		}
+		probMap := make(map[string]float64, len(keys))
+		expected := 0.0
+		maxP := 0.0
+		for i, k := range keys {
+			probMap[k] = probs[i]
+			expected += float64(i) * probs[i]
+			if probs[i] > maxP {
+				maxP = probs[i]
 			}
-			probs[strconv.Itoa(i)] = p
-			expected += float64(i) * p
 		}
 		return map[string]any{
 			"type":          "score",
-			"score":         expected,
-			"confidence":    conf,
-			"probabilities": probs,
+			"score":         math.Round(expected*10000) / 10000,
+			"confidence":    math.Round(maxP*10000) / 10000,
+			"probabilities": probMap,
 		}, true
+
 	default:
 		return nil, false
 	}
@@ -160,13 +157,13 @@ func (j *LocalJudge) evalWithGGUF(ctx context.Context, state any, q typesafe.Que
 
 func buildConstrainedJudgePrompt(state any, q typesafe.Question) string {
 	var b strings.Builder
-	b.WriteString("<|im_start|>system\nAnswer with a single valid label only.<|im_end|>\n")
+	b.WriteString("<|im_start|>system\nRespond with a single valid label only.<|im_end|>\n")
 	b.WriteString("<|im_start|>user\n")
-	fmt.Fprintf(&b, "Question: %s\n", q.Instructions)
+	fmt.Fprintf(&b, "Question: %v\n", q.Instructions)
 	fmt.Fprintf(&b, "Input: %v\n", state)
 	switch q.Type {
 	case "noul":
-		b.WriteString("Answer ONLY yes or no.\n")
+		b.WriteString("Answer yes or no.\n")
 	case "choice":
 		if opts, ok := q.Criteria.(map[string]any); ok {
 			keys := make([]string, 0, len(opts))
@@ -178,7 +175,7 @@ func buildConstrainedJudgePrompt(state any, q typesafe.Question) string {
 			for _, k := range keys {
 				fmt.Fprintf(&b, "- %s: %v\n", k, opts[k])
 			}
-			b.WriteString("Answer ONLY one choice name.\n")
+			b.WriteString("Answer with one choice label.\n")
 		}
 	case "score":
 		if lvls, ok := q.Criteria.([]any); ok {
@@ -186,16 +183,9 @@ func buildConstrainedJudgePrompt(state any, q typesafe.Question) string {
 			for i, v := range lvls {
 				fmt.Fprintf(&b, "- %d: %v\n", i, v)
 			}
-			fmt.Fprintf(&b, "Answer ONLY an integer from 0 to %d.\n", len(lvls)-1)
+			fmt.Fprintf(&b, "Answer with an integer from 0 to %d.\n", len(lvls)-1)
 		}
 	}
 	b.WriteString("<|im_end|>\n<|im_start|>assistant\n")
 	return b.String()
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }
