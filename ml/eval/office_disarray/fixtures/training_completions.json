@@ -1,0 +1,5 @@
+[
+  {"employee_id": "emp1", "name": "Maya Lin", "course": "Security 2026", "completed": true, "date": "2026-11-01"},
+  {"employee_id": "emp2", "name": "Jordan Park", "course": "Security 2026", "completed": false, "date": ""},
+  {"employee_id": "emp3", "name": "Samira Patel", "course": "Security 2026", "completed": true, "date": "2026-11-15"}
+]

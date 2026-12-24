@@ -1,0 +1,9 @@
+id,employee,department,category,amount,status,date
+e1,Maya Lin,Engineering,Travel,1240.50,approved,2026-12-01
+e2,Jordan Park,Sales,Meals,85.20,approved,2026-12-02
+e3,Alex Rivera,Engineering,Software,499.00,approved,2026-12-03
+e4,Samira Patel,Marketing,Events,2450.00,pending,2026-12-04
+e5,Chris Wu,Sales,Travel,910.75,approved,2026-12-05
+e6,Maya Lin,Engineering,Hardware,1899.99,pending,2026-12-06
+e7,Taylor Brooks,Operations,Supplies,142.30,approved,2026-12-07
+e8,Jordan Park,Sales,Software,320.00,approved,2026-12-08

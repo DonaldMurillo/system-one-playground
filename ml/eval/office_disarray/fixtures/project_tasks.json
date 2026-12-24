@@ -1,0 +1,7 @@
+[
+  {"id": "T-101", "title": "Finalize Q4 budget sheet", "owner": "maya", "status": "open", "priority": "high", "due_date": "2026-12-20"},
+  {"id": "T-102", "title": "Renew vendor SSL certs", "owner": "alex", "status": "open", "priority": "urgent", "due_date": "2026-12-18"},
+  {"id": "T-103", "title": "Update onboarding checklist", "owner": "maya", "status": "open", "priority": "medium", "due_date": "2026-12-28"},
+  {"id": "T-104", "title": "Archive Q3 invoices", "owner": "maya", "status": "done", "priority": "low", "due_date": "2026-12-10"},
+  {"id": "T-105", "title": "Audit CRM duplicates", "owner": "jordan", "status": "open", "priority": "high", "due_date": "2026-12-22"}
+]

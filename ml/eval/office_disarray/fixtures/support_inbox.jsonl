@@ -1,0 +1,5 @@
+{"id":"S-1","customer":"Acme Corp","severity":"info","topic":"billing","msg":"Requested copy of Q3 receipt"}
+{"id":"S-2","customer":"Northstar Labs","severity":"critical","topic":"outage","msg":"Checkout API outage returning 503"}
+{"id":"S-3","customer":"Solaris Tech","severity":"warn","topic":"latency","msg":"Dashboard slow during peak sync"}
+{"id":"S-4","customer":"Zeta Works","severity":"error","topic":"auth","msg":"SSO login failed for 12 users"}
+{"id":"S-5","customer":"Beacon Systems","severity":"critical","topic":"data","msg":"Nightly CSV import crashed with timeout"}

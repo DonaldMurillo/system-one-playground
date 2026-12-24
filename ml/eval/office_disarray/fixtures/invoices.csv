@@ -1,0 +1,9 @@
+id,client,amount,status,due_date
+inv101,Acme Corp,5000.00,paid,2026-11-15
+inv102,Northstar Labs,3200.50,overdue,2026-11-20
+inv103,Solaris Tech,7800.00,unpaid,2026-12-01
+inv104,Beacon Systems,1450.00,overdue,2026-11-10
+inv105,Zeta Works,9200.00,unpaid,2026-12-10
+inv106,Orion AI,2100.00,paid,2026-11-25
+inv107,Summit Retail,4300.00,overdue,2026-11-05
+inv108,Harbor Logistics,6150.00,unpaid,2026-12-12

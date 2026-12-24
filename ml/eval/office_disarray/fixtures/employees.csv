@@ -1,0 +1,5 @@
+id,name,department,role,manager
+emp1,Maya Lin,Engineering,Staff Engineer,VP Eng
+emp2,Jordan Park,Sales,Account Executive,VP Sales
+emp3,Samira Patel,Marketing,Events Lead,CMO
+emp4,Taylor Brooks,Operations,Ops Coordinator,COO
