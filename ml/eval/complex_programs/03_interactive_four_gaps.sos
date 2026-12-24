@@ -1,0 +1,6 @@
+render in a web ui
+read "tickets.json" as json called tickets
+rank tickets by priority
+save tickets to "sorted_tickets.json"
+wipe the folder "tmp_scratch"
+say "interactive complete"

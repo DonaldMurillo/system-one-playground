@@ -1,0 +1,7 @@
+make scores [10, 20, 30, 40]
+let's start sum_total at 0
+for each s in scores:
+  add s into sum_total
+make n count of scores
+divide sum_total by n and save it as avg
+say avg

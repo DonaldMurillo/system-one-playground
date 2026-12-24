@@ -135,6 +135,15 @@ func analyze(p *Program) []Diagnostic {
 				}
 				continue
 			} // a field name in "field of object"
+			if i > 0 && tokens[i-1].text == "has" {
+				continue
+			} // a field name in "record has field"
+			if i > 0 && i+1 < len(tokens) && tokens[i+1].text == "in" {
+				switch tokens[i-1].text {
+				case "of", "sum", "average", "min", "max", "unique":
+					continue
+				}
+			} // a field name in "sum of field in list" or "unique field in list"
 			base := strings.Split(t.text, ".")[0]
 			if !validName(base) || names[base] || fields {
 				if !fields && names[base] && strings.Contains(t.text, ".") {
@@ -145,7 +154,7 @@ func analyze(p *Program) []Diagnostic {
 				continue
 			}
 			switch base {
-			case "true", "false", "on", "off", "null", "now", "empty", "list", "record", "not", "count", "length", "of", "words", "first", "last", "items", "and", "or", "is", "contains", "plus", "minus", "times", "millisecond", "milliseconds", "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days":
+			case "true", "false", "on", "off", "null", "now", "empty", "list", "record", "not", "count", "length", "of", "words", "first", "last", "items", "and", "or", "is", "contains", "has", "in", "to", "sum", "average", "min", "max", "round", "decimal", "decimals", "lowercase", "uppercase", "trim", "unique", "copy", "plus", "minus", "times", "millisecond", "milliseconds", "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days":
 				continue
 			}
 			if i > 0 && isDurationUnit(base) {
@@ -435,8 +444,13 @@ func analyze(p *Program) []Diagnostic {
 				walk(s.Body)
 				names = old
 				continue
-			case "stopReading":
-				// Stream-loop placement is validated by the ownership pass.
+			case "stopReading", "skip", "stopLoop":
+				// Loop placement is validated by loop/ownership checks.
+			case "setField":
+				if !names[m[2]] {
+					add(s, "unknown name "+m[2])
+				}
+				checkExpr(s, m[3], false)
 			case "quietStream", "limitStream", "batchStream", "distinctStream", "distinctKeyStream", "idleStream", "takeForStream", "deadlineStream", "filterStream", "projectStream", "handleEachStream", "handleOneStream", "newestStream", "conflateStream", "exhaustStream":
 				var inline string
 				switch s.Kind {
@@ -830,7 +844,37 @@ func analyze(p *Program) []Diagnostic {
 	ds = append(ds, checkStreamOwnership(p, actions)...)
 	ds = append(ds, checkStreamAliasCalls(p)...)
 	ds = append(ds, checkStreamSendPlacement(p.Statements)...)
+	ds = append(ds, checkLoopControlPlacement(p.Statements)...)
 	return ds
+}
+
+func checkLoopControlPlacement(statements []*Statement) []Diagnostic {
+	var diagnostics []Diagnostic
+	var walk func([]*Statement, bool)
+	walk = func(items []*Statement, inLoop bool) {
+		for _, statement := range items {
+			switch statement.Kind {
+			case "skip":
+				if !inLoop {
+					diagnostics = append(diagnostics, Diagnostic{statement.Line, 1, "skip requires an active loop"})
+				}
+			case "stopLoop":
+				if !inLoop {
+					diagnostics = append(diagnostics, Diagnostic{statement.Line, 1, "stop loop requires an active loop"})
+				}
+			}
+			childInLoop := inLoop
+			switch statement.Kind {
+			case "for", "while", "repeat", "streamFor":
+				childInLoop = true
+			case "to":
+				childInLoop = false
+			}
+			walk(statement.Body, childInLoop)
+		}
+	}
+	walk(statements, false)
+	return diagnostics
 }
 
 func checkStreamSendPlacement(statements []*Statement) []Diagnostic {
@@ -1123,6 +1167,11 @@ func checkStreamOwnership(p *Program, actions map[string]*Statement) []Diagnosti
 				expr := strings.TrimSpace(m[1])
 				if name := expressionOwnedStream(expr, owned); name != "" {
 					ds = append(ds, Diagnostic{s.Line, 1, "cannot copy stream " + name + " with append"})
+				}
+			case "setField":
+				expr := strings.TrimSpace(m[3])
+				if name := expressionOwnedStream(expr, owned); name != "" {
+					ds = append(ds, Diagnostic{s.Line, 1, "cannot copy stream " + name + " with set"})
 				}
 			case "readEach":
 				if state := owned[m[1]]; state != nil && !state.consumed {

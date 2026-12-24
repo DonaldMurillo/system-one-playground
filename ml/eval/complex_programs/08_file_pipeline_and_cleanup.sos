@@ -1,0 +1,5 @@
+make a folder called "work_out"
+Read "events.jsonl" as lines of json into events. Only keep the ones where level is "error", then save them as json in "work_out/errors.json".
+read "work_out/errors.json" as text called raw_errors
+show raw_errors
+delete the file "work_out/errors.json"

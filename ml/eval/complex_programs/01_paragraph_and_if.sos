@@ -1,0 +1,11 @@
+Open "orders.json" as json into orders,
+keep only the ones where status is "open",
+and sort them by total highest first.
+
+show orders
+
+let's start quota at 500
+store 120 in discount
+subtract discount from quota and save it as net_target
+if net_target is over 300:
+  take net_target, print it out, and also tell the user "above target"

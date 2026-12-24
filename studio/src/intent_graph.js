@@ -1,0 +1,89 @@
+// Pure helpers for normalizing and projecting a SysOneScript IntentGraph
+// payload received from `sos/intentGraph` or `/api/analyze`.
+
+export function normalizeIntentPayload(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const graph = raw.intentGraph || raw.intent_graph || (raw.version && Array.isArray(raw.nodes) ? raw : null)
+  if (!graph || !Array.isArray(graph.nodes)) return null
+  const summary = raw.intentSummary || raw.intent_summary || summarizeGraph(graph)
+  return { graph, summary }
+}
+
+export function summarizeGraph(graph) {
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : []
+  const root = nodes.find((n) => n.kind === 'program') || {}
+  const summary = {
+    envelope: root.envelope || { lifecycle: 'one_shot', surface: 'silent' },
+    total_steps: 0,
+    settled: 0,
+    unparsed: 0,
+    ambiguous: 0,
+    needs_info: 0,
+    subjective: 0,
+    modifiers: 0,
+    entities: 0,
+    needs_neural: false,
+    needs_system_one: false,
+    open_questions: [],
+  }
+  for (const n of nodes) {
+    if (n.kind === 'entity') { summary.entities++; continue }
+    if (n.kind === 'modifier') {
+      summary.modifiers++
+      if (n.status === 'needs_info') {
+        summary.needs_info++
+        if (n.message) summary.open_questions.push(`line ${n.line}: ${n.message}`)
+      }
+      continue
+    }
+    if (n.kind !== 'step') continue
+    summary.total_steps++
+    if (n.status === 'settled') summary.settled++
+    else if (n.status === 'unparsed') { summary.unparsed++; summary.needs_neural = true }
+    else if (n.status === 'ambiguous') { summary.ambiguous++; summary.needs_system_one = true }
+    else if (n.status === 'needs_info') {
+      summary.needs_info++
+      if (n.message) summary.open_questions.push(`line ${n.line}: ${n.message}`)
+    } else if (n.status === 'subjective') {
+      summary.subjective++
+      summary.needs_system_one = true
+    }
+  }
+  return summary
+}
+
+export function intentGraphSteps(graph) {
+  if (!graph || !Array.isArray(graph.nodes)) return []
+  return graph.nodes.filter((n) => n.kind === 'step' || n.kind === 'modifier')
+}
+
+export function intentGraphEntities(graph) {
+  if (!graph || !Array.isArray(graph.nodes)) return []
+  return graph.nodes.filter((n) => n.kind === 'entity')
+}
+
+export function intentNodeRelations(graph, nodeId) {
+  const edges = Array.isArray(graph?.edges) ? graph.edges : []
+  const byId = new Map((graph?.nodes || []).map((n) => [n.id, n]))
+  const out = []
+  for (const e of edges) {
+    if (e.from !== nodeId) continue
+    if (e.kind === 'refers_to' || e.kind === 'flows_to' || e.kind === 'shapes') {
+      const target = byId.get(e.to)
+      const label = target?.slots?.name || target?.id || e.to
+      out.push({ kind: e.kind, label: e.label ? `${e.label}:${label}` : label })
+    }
+  }
+  return out
+}
+
+export function intentStatusBadge(status) {
+  switch (status) {
+    case 'settled': return { label: 'settled', cls: 'ig-badge-settled' }
+    case 'unparsed': return { label: 'neural', cls: 'ig-badge-neural' }
+    case 'ambiguous': return { label: 'ambiguous', cls: 'ig-badge-ambiguous' }
+    case 'needs_info': return { label: 'needs info', cls: 'ig-badge-needs-info' }
+    case 'subjective': return { label: 'system one', cls: 'ig-badge-subjective' }
+    default: return { label: status || 'unknown', cls: 'ig-badge-muted' }
+  }
+}

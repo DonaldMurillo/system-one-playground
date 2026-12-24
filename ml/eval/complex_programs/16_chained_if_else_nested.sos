@@ -1,0 +1,10 @@
+let's start env at "production-us-east"
+let's start alerts at 0
+if env contains "prod":
+  bump alerts up by 1
+  if alerts equals 1:
+    say "prod alert armed"
+  else:
+    say "unexpected"
+else:
+  say "non-prod"

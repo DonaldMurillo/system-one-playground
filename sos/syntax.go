@@ -26,7 +26,7 @@ var forms = []struct{ kind, pattern string }{
 	{"find", `^find files under (.+) matching (.+) called ([A-Za-z_]\w*)$`},
 	{"readEach", `^read each (\w+) in (.+) as lines of json into (\w+)$`},
 	{"readFile", `^read file (.+) as text called ([A-Za-z_]\w*)$`},
-	{"read", `^read (.+) as (json|text|lines of json) called (\w+)$`},
+	{"read", `^read (.+) as (json|text|lines of json|csv) called (\w+)$`},
 	{"httpGet", `^get (text|JSON) from (.+?)(?: expecting status (\d+) through (\d+))? called ([A-Za-z_]\w*)$`},
 	{"httpPost", `^post (.+?) as JSON to (.+?) called ([A-Za-z_]\w*)$`},
 	{"httpRequest", `^send an HTTP request to (.+?) called ([A-Za-z_]\w*):$`},
@@ -53,11 +53,14 @@ var forms = []struct{ kind, pattern string }{
 	{"removeFolder", `^remove folder (.+) including its contents$`},
 	{"streamFiles", `^stream (files|entries|folders) under folder (.+) called ([A-Za-z_]\w*)$`},
 	{"watchFolder", `^watch folder (.+?)( recursively)? called ([A-Za-z_]\w*)$`},
+	{"setField", `^set ([A-Za-z_]\w*) of ([A-Za-z_]\w*) to (.+)$`},
 	{"make", `^(?:make|assign|set) (\w+) (.+)$`},
 	{"openStream", `^stream ([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?: with (.+?))? called ([A-Za-z_]\w*)$`},
 	{"closeStream", `^close stream ([A-Za-z_]\w*)$`},
 	{"collectStream", `^collect at most (.+) items from (.+) called ([A-Za-z_]\w*)$`},
 	{"stopReading", `^stop reading$`},
+	{"skip", `^skip$`},
+	{"stopLoop", `^stop loop$`},
 	{"streamFor", `^for each ([A-Za-z_]\w*) from (.+):$`},
 	{"quietStream", `^wait for (?:each (\w+) in )?([A-Za-z_]\w*) to be quiet for (.+?)(?: with at most (\d+) pending \w+)?(?: called ([A-Za-z_]\w*))?$`},
 	{"limitStream", `^limit ([A-Za-z_]\w*)(?: for each (\w+))? to (.+?) each (millisecond|second|minute|hour|day)s?(?: keeping the (first|latest))?(?: with at most (\d+) \w+)?(?: called ([A-Za-z_]\w*))?$`},
@@ -102,7 +105,7 @@ var forms = []struct{ kind, pattern string }{
 	{"judge", `^judge (.+) by (.+) called ([A-Za-z_]\w*)$`},
 	{"score", `^score (.+) by (.+) called ([A-Za-z_]\w*):$`},
 	{"append", `^append (.+) to (\w+)$`},
-	{"save", `^save (.+) as (json|text) (?:in (.+)|under (.+) named (.+))$`},
+	{"save", `^save (.+) as (json|text|csv) (?:in (.+)|under (.+) named (.+))$`},
 	{"send", `^send (.+)$`},
 	{"show", `^(?:show|print|emit) (.+)$`},
 	{"rethrow", `^rethrow$`},
@@ -173,7 +176,7 @@ func match(kind, text string) []string {
 }
 
 func Keywords() []string {
-	return append([]string{"wait for", "to be quiet for", "limit", "handle each", "handle only the newest", "handle one", "keeping the first", "keeping the latest", "keeping only the latest waiting", "ignoring new", "rejecting new", "rejecting excess", "canceling an older", "acknowledging completed effects are not reversed", "or after", "into batches of at most", "ignore consecutive duplicate", "keep only changes in", "keep each", "listen to", "then stop normally", "at least every", "to finish within", "at once", "one at a time", "while busy", "use", "read file", "write to file", "check whether", "inspect entry", "inspect file", "inspect folder", "list entries in folder", "list files in folder", "list folders in folder", "walk through folder", "stream files under folder", "watch folder", "copy file", "copy folder", "move file", "move folder", "remove file", "remove empty folder", "remove folder", "create folders through", "atomically", "recursively", "folders deep", "following symbolic links", "without following symbolic links", "including files and folders", "including its contents", "only if it does not exist", "only if the destination does not exist", "replacing an existing file", "matching", "excluding", "wait", "format", "in time zone", "allow at most", "stop stream", "advance test time", "stream one tick", "stream a tick", "stream scheduled times"}, originalKeywords()...)
+	return append([]string{"skip", "stop loop", "wait for", "to be quiet for", "limit", "handle each", "handle only the newest", "handle one", "keeping the first", "keeping the latest", "keeping only the latest waiting", "ignoring new", "rejecting new", "rejecting excess", "canceling an older", "acknowledging completed effects are not reversed", "or after", "into batches of at most", "ignore consecutive duplicate", "keep only changes in", "keep each", "listen to", "then stop normally", "at least every", "to finish within", "at once", "one at a time", "while busy", "use", "read file", "write to file", "check whether", "inspect entry", "inspect file", "inspect folder", "list entries in folder", "list files in folder", "list folders in folder", "walk through folder", "stream files under folder", "watch folder", "copy file", "copy folder", "move file", "move folder", "remove file", "remove empty folder", "remove folder", "create folders through", "atomically", "recursively", "folders deep", "following symbolic links", "without following symbolic links", "including files and folders", "including its contents", "only if it does not exist", "only if the destination does not exist", "replacing an existing file", "matching", "excluding", "wait", "format", "in time zone", "allow at most", "stop stream", "advance test time", "stream one tick", "stream a tick", "stream scheduled times"}, originalKeywords()...)
 }
 
 func originalKeywords() []string {
@@ -458,7 +461,7 @@ func Parse(source string) (*Program, []Diagnostic) {
 		*fr.list = append(*fr.list, st)
 		if kind == "otherwise" {
 			siblings := *fr.list
-			if len(siblings) < 2 || siblings[len(siblings)-2].Kind != "when" {
+			if len(siblings) < 2 || (siblings[len(siblings)-2].Kind != "when" && siblings[len(siblings)-2].Kind != "invalid") {
 				ds = append(ds, Diagnostic{i + 1, indent + 1, "otherwise must follow when at the same indentation"})
 			}
 		}
@@ -519,7 +522,7 @@ func Parse(source string) (*Program, []Diagnostic) {
 						ds = append(ds, Diagnostic{c.Line, 1, "unexpected line under this stream construction: " + c.Text})
 					}
 				}
-			} else {
+			} else if s.Kind != "invalid" {
 				for _, c := range s.Body {
 					if !block && c.Kind != "handler" && !fileContinuationAllowed(s.Kind, c.Kind) {
 						ds = append(ds, Diagnostic{c.Line, 1, "only on handlers may follow this operation"})

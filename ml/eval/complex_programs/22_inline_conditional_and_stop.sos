@@ -1,0 +1,4 @@
+let's start errors at 4
+if errors is over 10 abort with "boom"
+only print "warning active" when errors is over 2
+say "survived"

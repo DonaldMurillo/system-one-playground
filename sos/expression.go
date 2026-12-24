@@ -139,6 +139,21 @@ func (p *exprParser) expr(min int) (any, error) {
 			}
 			continue
 		}
+		if op == "has" {
+			if p.i >= len(p.t) {
+				return nil, fmt.Errorf("expected field name after has")
+			}
+			fieldName := p.t[p.i].text
+			p.i++
+			rec, ok := left.(map[string]any)
+			if !ok {
+				left = false
+				continue
+			}
+			val, exists := rec[fieldName]
+			left = exists && val != nil
+			continue
+		}
 		right, e := p.expr(prec + 1)
 		if e != nil {
 			return nil, e
@@ -156,7 +171,7 @@ func precedence(s string) int {
 		return 1
 	case "and":
 		return 2
-	case "is", "==", "!=", "<", ">", "<=", ">=", "contains":
+	case "is", "==", "!=", "<", ">", "<=", ">=", "contains", "has":
 		return 3
 	case "+", "-", "plus", "minus":
 		return 4
@@ -309,6 +324,94 @@ func (p *exprParser) atom() (any, error) {
 			return nil, e
 		}
 		return sliceItems(v, n, t.text == "last")
+	case "sum", "average", "min", "max":
+		p.eat("of")
+		field := ""
+		if p.i+1 < len(p.t) && !p.t[p.i].quoted && validName(p.t[p.i].text) && !p.t[p.i+1].quoted && p.t[p.i+1].text == "in" {
+			field = p.t[p.i].text
+			p.i += 2
+		}
+		v, e := p.atom()
+		if e != nil {
+			return nil, e
+		}
+		p.lastType = TypeRef{Name: "number"}
+		return aggregateList(t.text, v, field)
+	case "round":
+		v, e := p.atom()
+		if e != nil {
+			return nil, e
+		}
+		n, ok := number(v)
+		if !ok {
+			return nil, fmt.Errorf("round requires a number")
+		}
+		decimals := 0
+		if p.eat("to") {
+			dv, e := p.atom()
+			if e != nil {
+				return nil, e
+			}
+			df, ok := number(dv)
+			if !ok || df < 0 || df > 15 || df != math.Trunc(df) {
+				return nil, fmt.Errorf("round decimal places must be an integer between 0 and 15")
+			}
+			decimals = int(df)
+			if !p.eat("decimals") {
+				p.eat("decimal")
+			}
+		}
+		pow := math.Pow(10, float64(decimals))
+		p.lastType = TypeRef{Name: "number"}
+		return math.Round(n*pow) / pow, nil
+	case "lowercase", "uppercase", "trim":
+		p.eat("of")
+		v, e := p.atom()
+		if e != nil {
+			return nil, e
+		}
+		s, ok := v.(string)
+		if !ok {
+			return nil, fmt.Errorf("%s requires text", t.text)
+		}
+		p.lastType = TypeRef{Name: "text"}
+		switch t.text {
+		case "lowercase":
+			return strings.ToLower(s), nil
+		case "uppercase":
+			return strings.ToUpper(s), nil
+		default:
+			return strings.TrimSpace(s), nil
+		}
+	case "unique":
+		if p.eat("items") {
+			if !p.eat("of") {
+				p.eat("in")
+			}
+			v, e := p.atom()
+			if e != nil {
+				return nil, e
+			}
+			return uniqueItems(v, "")
+		}
+		p.eat("of")
+		field := ""
+		if p.i+1 < len(p.t) && !p.t[p.i].quoted && validName(p.t[p.i].text) && !p.t[p.i+1].quoted && p.t[p.i+1].text == "in" {
+			field = p.t[p.i].text
+			p.i += 2
+		}
+		v, e := p.atom()
+		if e != nil {
+			return nil, e
+		}
+		return uniqueItems(v, field)
+	case "copy":
+		p.eat("of")
+		v, e := p.atom()
+		if e != nil {
+			return nil, e
+		}
+		return deepCopyValue(v), nil
 	}
 	if n, e := strconv.ParseFloat(t.text, 64); e == nil {
 		if math.IsNaN(n) || math.IsInf(n, 0) {
@@ -542,6 +645,138 @@ func sliceItems(v, n any, last bool) (any, error) {
 		return append([]any{}, a[len(a)-i:]...), nil
 	}
 	return append([]any{}, a[:i]...), nil
+}
+
+func aggregateList(op string, v any, field string) (any, error) {
+	a, ok := v.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s requires a list", op)
+	}
+	nums := make([]float64, 0, len(a))
+	for _, item := range a {
+		raw := item
+		if field != "" {
+			rec, ok := item.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("%s of %s requires a list of records", op, field)
+			}
+			val, exists := rec[field]
+			if !exists || val == nil {
+				continue
+			}
+			raw = val
+		} else if raw == nil {
+			continue
+		}
+		n, ok := number(raw)
+		if !ok {
+			if field != "" {
+				return nil, fmt.Errorf("%s of %s requires numeric values", op, field)
+			}
+			return nil, fmt.Errorf("%s requires numeric values", op)
+		}
+		nums = append(nums, n)
+	}
+	if len(nums) == 0 {
+		if op == "sum" {
+			return 0.0, nil
+		}
+		return nil, fmt.Errorf("cannot compute %s of an empty list", op)
+	}
+	switch op {
+	case "sum":
+		total := 0.0
+		for _, n := range nums {
+			total += n
+		}
+		return total, nil
+	case "average":
+		total := 0.0
+		for _, n := range nums {
+			total += n
+		}
+		return total / float64(len(nums)), nil
+	case "min":
+		best := nums[0]
+		for _, n := range nums[1:] {
+			if n < best {
+				best = n
+			}
+		}
+		return best, nil
+	case "max":
+		best := nums[0]
+		for _, n := range nums[1:] {
+			if n > best {
+				best = n
+			}
+		}
+		return best, nil
+	}
+	return nil, fmt.Errorf("unsupported aggregate %q", op)
+}
+
+func uniqueItems(v any, field string) (any, error) {
+	a, ok := v.([]any)
+	if !ok {
+		return nil, fmt.Errorf("unique requires a list")
+	}
+	out := make([]any, 0, len(a))
+	seen := map[string]bool{}
+	for _, item := range a {
+		val := item
+		if field != "" {
+			rec, ok := item.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("unique %s requires a list of records", field)
+			}
+			fv, exists := rec[field]
+			if !exists || fv == nil {
+				continue
+			}
+			val = fv
+		}
+		keyBytes, err := json.Marshal(val)
+		if err == nil {
+			key := string(keyBytes)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, val)
+			continue
+		}
+		dup := false
+		for _, existing := range out {
+			if reflect.DeepEqual(existing, val) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			out = append(out, val)
+		}
+	}
+	return out, nil
+}
+
+func deepCopyValue(v any) any {
+	switch x := v.(type) {
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = deepCopyValue(item)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[k] = deepCopyValue(val)
+		}
+		return out
+	default:
+		return v
+	}
 }
 func interpolate(s string, env map[string]any, item any) (string, error) {
 	var b strings.Builder

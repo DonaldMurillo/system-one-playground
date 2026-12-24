@@ -1,0 +1,7 @@
+Load orders from orders.json.
+Make a separate untouched copy of orders called original_orders
+for each o in orders:
+  Set o's status to "reviewed"
+Get the unique customer values in original_orders called customers
+Show count of customers
+Show sum of total in original_orders

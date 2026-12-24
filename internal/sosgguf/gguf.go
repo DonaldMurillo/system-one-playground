@@ -22,11 +22,15 @@ const (
 
 	// GGML tensor element types supported by this runner.
 	GGMLTypeF32  uint32 = 0
+	GGMLTypeQ4_0 uint32 = 2
 	GGMLTypeQ8_0 uint32 = 8
 
 	// Q8_0 block layout: 2-byte IEEE-754 float16 scale + 32 int8 quants = 34 bytes.
 	q8BlockSize  = 32
 	q8BlockBytes = 34
+	// Q4_0 block layout: 2-byte IEEE-754 float16 scale + 16 packed uint4 bytes = 18 bytes.
+	q4BlockSize  = 32
+	q4BlockBytes = 18
 )
 
 // GGUF value type tags defined by the GGUF v2/v3 specification.
@@ -218,13 +222,18 @@ func tensorByteSize(dims []uint64, ttype uint32) (uint64, error) {
 	switch ttype {
 	case GGMLTypeF32:
 		return elems * 4, nil
+	case GGMLTypeQ4_0:
+		if dims[0]%q4BlockSize != 0 {
+			return 0, fmt.Errorf("Q4_0 innermost dim %d not divisible by %d", dims[0], q4BlockSize)
+		}
+		return (elems / q4BlockSize) * q4BlockBytes, nil
 	case GGMLTypeQ8_0:
 		if dims[0]%q8BlockSize != 0 {
 			return 0, fmt.Errorf("Q8_0 innermost dim %d not divisible by %d", dims[0], q8BlockSize)
 		}
 		return (elems / q8BlockSize) * q8BlockBytes, nil
 	default:
-		return 0, fmt.Errorf("unsupported ggml tensor type %d (this pure-Go runner supports F32=0 and Q8_0=8; use sos-english-q8_0.gguf)", ttype)
+		return 0, fmt.Errorf("unsupported ggml tensor type %d (this pure-Go runner supports F32=0, Q4_0=2, and Q8_0=8)", ttype)
 	}
 }
 

@@ -1,0 +1,7 @@
+hey please start retries at 0
+actually set retries to 2
+add 3 to retries
+if retries is at least 5:
+  please print out "too many retries"
+otherwise:
+  say "still ok"

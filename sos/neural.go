@@ -72,8 +72,149 @@ type NeuralTranslator interface {
 var (
 	neuralDurationTokenRe = regexp.MustCompile(`^(?:\d+(?:\.\d+)?(?:ns|us|ms|s|m|h|d))+`)
 	neuralNumberTokenRe   = regexp.MustCompile(`^-?\d+(?:\.\d+)?`)
+	neuralBareFilenameRe  = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-]+\.(?:json|jsonl|ndjson|csv|tsv|txt|log|md|yaml|yml|toml|xml|sos)\b`)
 	neuralPlaceholderRe   = regexp.MustCompile(`\$(STR|DUR|NUM)(\d+)`)
+
+	// Unquoted natural-English enum/value patterns (applied only to unquoted
+	// segments of English prose before literal masking).
+	unquotedFieldCmpRe = regexp.MustCompile(`(?i)\b(status|priority|region|level|tier|state|stage|category)\s+(is(?:\s+not)?|equal\s+to|equals?|==|!=)\s+([A-Za-z][A-Za-z0-9_-]*)(?:\s+(or|nor)\s+([A-Za-z][A-Za-z0-9_-]*))?\b`)
+	unquotedAssignedRe = regexp.MustCompile(`(?i)\b(assigned\s+to|owned\s+by)\s+([A-Za-z][A-Za-z0-9_-]*)\b`)
+	unquotedHasFieldRe = regexp.MustCompile(`(?i)\b(have|has|with)\s+(the\s+)?(status|priority|region|level|tier|state)\s+([A-Za-z][A-Za-z0-9_-]*)\b`)
+	unquotedSetFieldRe = regexp.MustCompile(`(?i)\b(set|change|update|mark)\s+(the\s+)?(status|priority|region|level|tier|owner|state)(\s+field)?\s+(of\s+[A-Za-z_][A-Za-z0-9_]*\s+)?(to|as)\s+([A-Za-z][A-Za-z0-9_-]*)\b`)
+	unquotedContainsRe = regexp.MustCompile(`(?i)\b(containing|contains|mentioning|mentions)\s+([A-Za-z][A-Za-z0-9_-]*(?:\s+[A-Za-z][A-Za-z0-9_-]*){0,3}?)(\s+(?:and|or|then|in|from|to|so|while|for|as)\b|[,.?!]|$)`)
 )
+
+func isReservedNonLiteralWord(w string) bool {
+	switch strings.ToLower(strings.TrimSpace(w)) {
+	case "", "true", "false", "null", "nil", "none", "not", "empty", "missing", "blank",
+		"any", "all", "a", "an", "the", "this", "that", "these", "those", "it", "them",
+		"equal", "equals", "still", "over", "under", "above", "below", "at", "greater",
+		"less", "between", "neither", "either", "in", "of", "on", "off", "by", "to", "from",
+		"higher", "lower", "more", "same", "different", "changed", "unchanged", "present",
+		"absent", "set", "defined", "valid", "invalid", "numeric", "text", "string", "number",
+		"field", "value", "item", "items", "row", "rows", "record", "records", "key", "keys",
+		"anyone", "someone", "nobody", "everyone", "their", "its", "our", "my", "your",
+		"is", "are", "was", "were", "be", "being", "been", "and", "or", "nor", "if", "when":
+		return true
+	}
+	return false
+}
+
+// preQuoteUnquotedEnglishValues wraps unambiguous bare enum/string values in
+// unquoted segments of English prose (e.g. "status is pending" ->
+// `status is "pending"`, "assigned to Alice" -> `assigned to "Alice"`,
+// "containing database timeout" -> `containing "database timeout"`) so literal
+// masking produces clean $STRk placeholders without altering quoted literals.
+func preQuoteUnquotedEnglishValues(text string) string {
+	// Only transform outside double/single quoted spans.
+	var out strings.Builder
+	out.Grow(len(text) + 16)
+	n := len(text)
+	segStart := 0
+	flush := func(end int) {
+		if end <= segStart {
+			return
+		}
+		seg := text[segStart:end]
+		seg = unquotedFieldCmpRe.ReplaceAllStringFunc(seg, func(m string) string {
+			sub := unquotedFieldCmpRe.FindStringSubmatch(m)
+			if len(sub) < 4 || isReservedNonLiteralWord(sub[3]) {
+				return m
+			}
+			res := sub[1] + " " + sub[2] + ` "` + sub[3] + `"`
+			if sub[4] != "" && sub[5] != "" {
+				if isReservedNonLiteralWord(sub[5]) {
+					res += " " + sub[4] + " " + sub[5]
+				} else {
+					res += " " + sub[4] + ` "` + sub[5] + `"`
+				}
+			}
+			return res
+		})
+		seg = unquotedAssignedRe.ReplaceAllStringFunc(seg, func(m string) string {
+			sub := unquotedAssignedRe.FindStringSubmatch(m)
+			if len(sub) < 3 || isReservedNonLiteralWord(sub[2]) {
+				return m
+			}
+			return sub[1] + ` "` + sub[2] + `"`
+		})
+		seg = unquotedHasFieldRe.ReplaceAllStringFunc(seg, func(m string) string {
+			sub := unquotedHasFieldRe.FindStringSubmatch(m)
+			if len(sub) < 5 || isReservedNonLiteralWord(sub[4]) {
+				return m
+			}
+			return sub[1] + " " + sub[2] + sub[3] + ` "` + sub[4] + `"`
+		})
+		seg = unquotedSetFieldRe.ReplaceAllStringFunc(seg, func(m string) string {
+			sub := unquotedSetFieldRe.FindStringSubmatch(m)
+			if len(sub) < 8 || isReservedNonLiteralWord(sub[7]) {
+				return m
+			}
+			return sub[1] + " " + sub[2] + sub[3] + sub[4] + " " + sub[5] + sub[6] + ` "` + sub[7] + `"`
+		})
+		seg = unquotedContainsRe.ReplaceAllStringFunc(seg, func(m string) string {
+			sub := unquotedContainsRe.FindStringSubmatch(m)
+			if len(sub) < 4 {
+				return m
+			}
+			phrase := strings.TrimSpace(sub[2])
+			words := strings.Fields(phrase)
+			if len(words) == 0 || isReservedNonLiteralWord(words[0]) {
+				return m
+			}
+			return sub[1] + ` "` + phrase + `"` + sub[3]
+		})
+		out.WriteString(seg)
+	}
+	for i := 0; i < n; {
+		ch := text[i]
+		if ch == '"' {
+			flush(i)
+			start := i
+			i++
+			for i < n {
+				if text[i] == '\\' && i+1 < n {
+					i += 2
+					continue
+				}
+				if text[i] == '"' {
+					i++
+					break
+				}
+				i++
+			}
+			out.WriteString(text[start:i])
+			segStart = i
+			continue
+		}
+		if ch == '\'' && (i == 0 || !isMaskWordByte(text[i-1])) {
+			j := i + 1
+			closed := false
+			for j < n {
+				if text[j] == '\\' && j+1 < n {
+					j += 2
+					continue
+				}
+				if text[j] == '\'' && (j+1 == n || !isMaskWordByte(text[j+1])) {
+					j++
+					closed = true
+					break
+				}
+				j++
+			}
+			if closed {
+				flush(i)
+				out.WriteString(text[i:j])
+				i = j
+				segStart = i
+				continue
+			}
+		}
+		i++
+	}
+	flush(n)
+	return out.String()
+}
 
 func isMaskWordByte(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
@@ -81,9 +222,11 @@ func isMaskWordByte(b byte) bool {
 
 // MaskEnglishLiterals deterministically replaces double-quoted strings,
 // standalone single-quoted literals (excluding contractions like don't / it's),
-// duration literals, and numeric literals with typed placeholders ($STRk,
-// $DURk, $NUMk).
+// bare filenames with common data/text extensions, unambiguous unquoted enum
+// values, duration literals, and numeric literals with typed placeholders
+// ($STRk, $DURk, $NUMk).
 func MaskEnglishLiterals(text string) NeuralMask {
+	text = preQuoteUnquotedEnglishValues(text)
 	var m NeuralMask
 	var out strings.Builder
 	n := len(text)
@@ -152,6 +295,24 @@ func MaskEnglishLiterals(text string) NeuralMask {
 				fmt.Fprintf(&out, "$STR%d", idx)
 				i = j
 				continue
+			}
+		}
+
+		// 2.5 Bare unquoted filenames with common data/text extensions
+		// (e.g. orders.json, events.jsonl, reports/summary.txt, top_customers.csv).
+		prevFileOK := i == 0 || (!isMaskWordByte(text[i-1]) && text[i-1] != '.' && text[i-1] != '/' && text[i-1] != '$')
+		if prevFileOK && (isMaskWordByte(ch) || ch == '.') {
+			if loc := neuralBareFilenameRe.FindStringIndex(text[i:]); loc != nil {
+				end := i + loc[1]
+				nextContinuesPath := end < n && (isMaskWordByte(text[end]) || text[end] == '/' || (text[end] == '.' && end+1 < n && isMaskWordByte(text[end+1])))
+				if !nextContinuesPath {
+					quoted, _ := json.Marshal(text[i:end])
+					idx := len(m.Strings)
+					m.Strings = append(m.Strings, string(quoted))
+					fmt.Fprintf(&out, "$STR%d", idx)
+					i = end
+					continue
+				}
 			}
 		}
 
@@ -580,6 +741,58 @@ func applyLoweredCanonicalEffects(scope *semScope, lines []string) string {
 	return lastForm
 }
 
+// tryNeuralOverCandidates asks the local NeuralTranslator to translate a
+// lexical-semantic sentence (such as an inline composed conditional) and
+// accepts a high-confidence lowering if it matches one of the host-validated
+// lexical candidates — avoiding a cloud Jev call when running offline.
+func (a *semanticAnalysis) tryNeuralOverCandidates(n *semNode, cands []semCandidate, scope *semScope) (semCandidate, float64, bool) {
+	if a.opts.Neural == nil || len(cands) == 0 {
+		return semCandidate{}, 0, false
+	}
+	mask := MaskEnglishLiterals(n.text)
+	ns := scope.toNeuralScope("top-level")
+	req := NeuralRequest{
+		Line:   n.line.num,
+		Indent: n.line.indent,
+		Source: n.text,
+		Mask:   mask,
+		Scope:  ns,
+		Prompt: FormatNeuralPrompt(ns, mask.Masked),
+	}
+	rawCands, err := a.opts.Neural.Translate(a.ctx, req)
+	if err != nil {
+		return semCandidate{}, 0, false
+	}
+	minConf := a.opts.NeuralMinConfidence
+	if minConf <= 0 {
+		minConf = neuralDefaultMinConfidence
+	}
+	for _, rc := range rawCands {
+		if rc.Kind != "lower" || rc.Confidence < minConf || len(rc.Lines) == 0 {
+			continue
+		}
+		unmasked, err := mask.UnmaskLines(rc.Lines)
+		if err != nil {
+			continue
+		}
+		key := strings.Join(unmasked, "\n")
+		for _, c := range cands {
+			if strings.Join(c.lines, "\n") == key || strings.Join(indentCandidate(0, c), "\n") == key {
+				return c, rc.Confidence, true
+			}
+		}
+		if _, valErr := validateNeuralLoweringLines(unmasked); valErr == nil {
+			return semCandidate{
+				id:             "neural:1",
+				meaning:        "lower to canonical SysOneScript: " + strings.Join(unmasked, "; "),
+				lines:          unmasked,
+				preserveIndent: true,
+			}, rc.Confidence, true
+		}
+	}
+	return semCandidate{}, 0, false
+}
+
 // doNeural resolves a noncanonical English node via the configured local
 // NeuralTranslator, filtering candidates through deterministic masking and
 // syntax validation, accepting high-confidence single lowerings locally, and
@@ -619,6 +832,9 @@ func (a *semanticAnalysis) doNeural(n *semNode, scope *semScope, parentBlock str
 			return
 		}
 		a.edits[n.line.num] = semanticEdit{repl: rawLines, mapTo: n.line.num}
+		for _, ln := range n.extraLines {
+			a.edits[ln] = semanticEdit{repl: nil, mapTo: n.line.num}
+		}
 		lastForm := applyLoweredCanonicalEffects(scope, unindented)
 		if len(n.children) > 0 {
 			childScope := scopeForNeuralChildren(unindented, lastForm, scope)
@@ -632,6 +848,7 @@ func (a *semanticAnalysis) doNeural(n *semNode, scope *semScope, parentBlock str
 	}
 	mask := MaskEnglishLiterals(n.text)
 	ns := scope.toNeuralScope(parentBlock)
+	populateSchemaFromScopeAndMask(a.opts.Dir, scope, mask, &ns)
 	req := NeuralRequest{
 		Line:   n.line.num,
 		Indent: n.line.indent,
@@ -680,6 +897,11 @@ func (a *semanticAnalysis) doNeural(n *semNode, scope *semScope, parentBlock str
 			unmasked, uerr := mask.UnmaskLines(c.Lines)
 			if uerr != nil {
 				rejectReason = uerr.Error()
+				continue
+			}
+			unmasked, serr := sanitizeNeuralLines(unmasked, scope, a.opts.Dir, mask.Strings...)
+			if serr != nil {
+				rejectReason = serr.Error()
 				continue
 			}
 			lastForm, verr := validateNeuralLoweringLines(unmasked)
@@ -817,3 +1039,5 @@ func scopeForNeuralChildren(loweredLines []string, lastForm string, parent *semS
 	}
 	return child
 }
+
+

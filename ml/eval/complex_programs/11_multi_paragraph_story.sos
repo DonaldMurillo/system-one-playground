@@ -1,0 +1,7 @@
+Open "orders.json" as json into orders,
+keep only the ones where status is "open",
+and sort them by total highest first.
+
+Take the first 2 of orders into top_orders,
+save top_orders as json in "top.json",
+and print how many top_orders there are.

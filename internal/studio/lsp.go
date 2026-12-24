@@ -29,6 +29,7 @@ var lspBridgeMethods = map[string]bool{
 	"textDocument/inlayHint":           true,
 	"textDocument/codeAction":          true,
 	"sos/vocabulary":                   true,
+	"sos/intentGraph":                  true,
 }
 
 // The browser transports LSP requests over an authenticated HTTP bridge.

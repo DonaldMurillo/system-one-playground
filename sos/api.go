@@ -167,6 +167,9 @@ type Options struct {
 	// during interpretation before escalating to Jev.
 	Neural              NeuralTranslator
 	NeuralMinConfidence float64
+	// IntentAnswers supplies explicit user answers keyed by 1-based source line
+	// to resolve open IntentGraph nodes (needs_info or ambiguous).
+	IntentAnswers map[int]string
 	// attached. It is nil for ordinary runs.
 	Debugger Debugger
 }

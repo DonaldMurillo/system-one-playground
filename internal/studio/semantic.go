@@ -102,9 +102,11 @@ func (s *Server) handleAnalyze(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"analysis": result.Analysis,
-		"promoted": result.Promoted,
-		"reused":   result.Reused,
+		"analysis":      result.Analysis,
+		"intentGraph":   result.IntentGraph,
+		"intentSummary": result.IntentSummary,
+		"promoted":      result.Promoted,
+		"reused":        result.Reused,
 	})
 }
 
@@ -176,6 +178,10 @@ func writeAnalysisError(w http.ResponseWriter, err error) {
 	response := map[string]any{"error": map[string]string{"kind": ae.Kind, "message": message}}
 	if ae.Analysis != nil {
 		response["analysis"] = ae.Analysis
+		if ae.Analysis.IntentGraph != nil {
+			response["intentGraph"] = ae.Analysis.IntentGraph
+			response["intentSummary"] = ae.Analysis.IntentGraph.Summary()
+		}
 	}
 	writeJSON(w, status, response)
 }

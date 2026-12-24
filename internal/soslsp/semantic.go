@@ -94,9 +94,28 @@ type AnalyzeRequest struct {
 // an executable compilation. Reused is true when the saved analysis
 // validated without new resolution work.
 type AnalyzeResult struct {
-	Analysis *sos.Analysis
-	Promoted bool
-	Reused   bool
+	Analysis      *sos.Analysis
+	IntentGraph   *sos.IntentGraph
+	IntentSummary *sos.IntentSummary
+	Promoted      bool
+	Reused        bool
+}
+
+func populateIntentGraph(r *AnalyzeResult, source string, modules *sos.ModuleTable) {
+	if r == nil {
+		return
+	}
+	var g *sos.IntentGraph
+	if r.Analysis != nil && r.Analysis.IntentGraph != nil {
+		g = r.Analysis.IntentGraph
+	} else {
+		g = sos.BuildIntentGraph(source, modules)
+	}
+	if g != nil {
+		r.IntentGraph = g
+		s := g.Summary()
+		r.IntentSummary = &s
+	}
 }
 
 // Analyze runs one explicit on-demand analysis under the effective editor
@@ -186,12 +205,16 @@ func Analyze(ctx context.Context, req AnalyzeRequest) (*AnalyzeResult, error) {
 			CacheScope: cacheScope,
 		})
 		if err == nil {
-			return &AnalyzeResult{Analysis: reused, Promoted: promoted, Reused: true}, nil
+			res := &AnalyzeResult{Analysis: reused, Promoted: promoted, Reused: true}
+			populateIntentGraph(res, req.Source, program.Modules)
+			return res, nil
 		}
 		if ctx.Err() != nil {
 			return nil, &AnalyzeError{Kind: classifyAnalyzeError(ctx, err), Err: err, Analysis: reused}
 		}
-		return &AnalyzeResult{Analysis: reused, Promoted: promoted}, &AnalyzeError{Kind: KindAnalysis, Message: "saved analysis is invalid or incompatible; remove it or explicitly analyze without reuse", Err: err, Analysis: reused}
+		res := &AnalyzeResult{Analysis: reused, Promoted: promoted}
+		populateIntentGraph(res, req.Source, program.Modules)
+		return res, &AnalyzeError{Kind: KindAnalysis, Message: "saved analysis is invalid or incompatible; remove it or explicitly analyze without reuse", Err: err, Analysis: reused}
 	}
 
 	analysis, err := sos.Analyze(ctx, req.Source, sos.AnalyzeOptions{
@@ -202,10 +225,12 @@ func Analyze(ctx context.Context, req AnalyzeRequest) (*AnalyzeResult, error) {
 		Cache:      req.Cache,
 		CacheScope: cacheScope,
 	})
+	res := &AnalyzeResult{Analysis: analysis, Promoted: promoted}
+	populateIntentGraph(res, req.Source, program.Modules)
 	if err != nil {
-		return &AnalyzeResult{Analysis: analysis, Promoted: promoted}, &AnalyzeError{Kind: classifyAnalyzeError(ctx, err), Err: err, Analysis: analysis}
+		return res, &AnalyzeError{Kind: classifyAnalyzeError(ctx, err), Err: err, Analysis: analysis}
 	}
-	return &AnalyzeResult{Analysis: analysis, Promoted: promoted}, nil
+	return res, nil
 }
 
 func classifyAnalyzeError(ctx context.Context, err error) string {
@@ -232,11 +257,61 @@ func classifyAnalyzeError(ctx context.Context, err error) string {
 // analyzeResultJSON is the transport shape shared by sos/analyze and the
 // studio HTTP route: the core analysis plus how it was obtained.
 func analyzeResultJSON(r *AnalyzeResult) map[string]any {
-	return map[string]any{
+	out := map[string]any{
 		"analysis": r.Analysis,
 		"promoted": r.Promoted,
 		"reused":   r.Reused,
 	}
+	if r.IntentGraph != nil {
+		out["intentGraph"] = r.IntentGraph
+	}
+	if r.IntentSummary != nil {
+		out["intentSummary"] = r.IntentSummary
+	}
+	return out
+}
+
+// sosIntentGraph handles the custom zero-cost `sos/intentGraph` request.
+// It runs Pass 1 (structural, discourse, envelope, safety, and fast-path
+// triage) purely in Go without loading any neural model or contacting Jev.
+func (s *server) sosIntentGraph(id json.RawMessage, params json.RawMessage) {
+	var p struct {
+		Text         string `json:"text"`
+		TextDocument *struct {
+			URI string `json:"uri"`
+		} `json:"textDocument"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		s.writeError(id, codeInvalidRequest, "sos/intentGraph: invalid params: "+err.Error())
+		return
+	}
+	source := p.Text
+	if source == "" && p.TextDocument != nil {
+		if doc, ok := s.docs[p.TextDocument.URI]; ok {
+			source = doc.text
+		}
+	}
+	if len(source) > maxAnalyzeBytes {
+		s.writeError(id, codeInvalidRequest, fmt.Sprintf("sos/intentGraph: source exceeds %d byte limit", maxAnalyzeBytes))
+		return
+	}
+	filename := ""
+	if p.TextDocument != nil {
+		filename = uriToPath(p.TextDocument.URI)
+	}
+	if filename == "" {
+		filename = filepath.Join(s.workspaceRoot, "buffer.sos")
+	}
+	var modules *sos.ModuleTable
+	if program, _ := sos.LoadProgram(filename, source); program != nil {
+		modules = program.Modules
+	}
+	g := sos.BuildIntentGraph(source, modules)
+	summary := g.Summary()
+	s.writeResult(id, map[string]any{
+		"intentGraph":   g,
+		"intentSummary": summary,
+	})
 }
 
 // sosAnalyze handles the custom sos/analyze request. Params carry either

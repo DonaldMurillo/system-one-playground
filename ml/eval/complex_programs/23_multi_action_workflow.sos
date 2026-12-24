@@ -1,0 +1,8 @@
+to add_tax with amount:
+  give back amount + 15
+to double_it with v:
+  give back v times 2
+call add_tax with 85 called taxed
+call double_it with taxed called final_price
+if final_price equals 200:
+  say "exact match 200"

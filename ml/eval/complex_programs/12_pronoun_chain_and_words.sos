@@ -1,0 +1,6 @@
+read "tickets.json" as json called tickets
+keep only the ones where status is "open"
+sort them by priority highest first
+show count of tickets
+let's start headline at "hello world from sos"
+print how many words are in headline

@@ -1,0 +1,7 @@
+let's start fuel at 3
+keep looping while fuel is over 0:
+  say fuel
+  decrease fuel by 1
+do this 2 times:
+  say "ping"
+say "empty"

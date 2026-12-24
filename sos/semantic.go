@@ -53,6 +53,14 @@ type AnalyzeOptions struct {
 	// single validated neural lowering without escalating to Jev. Zero uses the
 	// default threshold (0.85).
 	NeuralMinConfidence float64 `json:"-"`
+	// IntentAnswers supplies explicit user answers keyed by 1-based source line
+	// for open IntentGraph nodes (needs_info or ambiguous) collected via
+	// interactive clarification (e.g. `sos run --interactive`).
+	IntentAnswers map[int]string `json:"-"`
+	// Dir optionally supplies the workspace root directory so the local neural
+	// compiler can peek CSV headers or JSON/JSONL keys of referenced local files
+	// (read-only, zero network calls) to ground field names in RECORDS scope.
+	Dir string `json:"-"`
 }
 
 // Interpretation is one resolved noncanonical sentence (or criterion
@@ -178,7 +186,9 @@ func Analyze(ctx context.Context, source string, opts AnalyzeOptions) (*Analysis
 		a.scan.applyVocabulary(opts.Modules.vocab)
 	}
 	if policy.interpretation != "canonical" {
+		a.scan.mergeEnglishParagraphs()
 		a.graph = buildIntentGraphFromScan(a.scan)
+		a.graph.Plan(a.scan, opts.Dir)
 		var savedLines map[int]bool
 		if opts.Saved != nil && len(opts.Saved.Decisions) > 0 {
 			savedLines = make(map[int]bool, len(opts.Saved.Decisions))
@@ -571,11 +581,49 @@ func (a *semanticAnalysis) doSemantic(n *semNode, scope *semScope) {
 				cand = c
 			}
 		}
+		if cand.id == "" && dec.Method == "neural" {
+			pad := strings.Repeat(" ", n.line.indent)
+			rawLines := strings.Split(dec.Canonical, "\n")
+			unindented := make([]string, len(rawLines))
+			for i, l := range rawLines {
+				unindented[i] = strings.TrimPrefix(l, pad)
+			}
+			cand = semCandidate{id: dec.Candidate, lines: unindented, preserveIndent: true}
+		}
 		conf = dec.Confidence
 		method = dec.Method
 		explanation = dec.Explanation
 	} else if len(cands) == 1 && !cands[0].requiresJev {
 		cand = cands[0]
+	} else if n.form == "lexical" && a.opts.Neural != nil {
+		if matched, mConf, ok := a.tryNeuralOverCandidates(n, cands, scope); ok {
+			cand = matched
+			conf = mConf
+			method = "neural"
+			usageKnown = true
+			explanation = fmt.Sprintf("resolved locally by neural translator %s matching lexical candidate %s (confidence %g); no provider request was made", a.opts.Neural.Name(), matched.id, mConf)
+			if nd := a.graph.NodeAtLine(n.line.num); nd != nil {
+				nd.Status = IntentSettled
+				nd.Lowering = matched.lines
+				nd.Trace = IntentTrace{Stage: "neural", Engine: a.opts.Neural.Name(), Confidence: mConf, Reason: explanation}
+			}
+		} else {
+			before := a.budget.Snapshot().Buckets[a.bucket]
+			var ok bool
+			cand, conf, ok = a.chooseInterpretation(n, cands, scope)
+			if !ok {
+				return
+			}
+			after := a.budget.Snapshot().Buckets[a.bucket]
+			inputTokens = after.ReportedInputTokens - before.ReportedInputTokens
+			usageKnown = after.Unresolved == before.Unresolved && after.Requests == before.Requests+1
+			method = "jev"
+			if a.lastMemoized {
+				method = "memoized"
+				inputTokens = 0
+				usageKnown = true
+			}
+		}
 	} else {
 		before := a.budget.Snapshot().Buckets[a.bucket]
 		var ok bool
@@ -607,6 +655,9 @@ func (a *semanticAnalysis) finishSemantic(n *semNode, cand semCandidate, conf fl
 			repl[0] += " " + tail
 		}
 		a.edits[n.line.num] = semanticEdit{repl: repl, mapTo: n.line.num}
+		for _, ln := range n.extraLines {
+			a.edits[ln] = semanticEdit{repl: nil, mapTo: n.line.num}
+		}
 	}
 	if explanation == "" {
 		explanation = a.explain(n, cand, conf, method, scope)

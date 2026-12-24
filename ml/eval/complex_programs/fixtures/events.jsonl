@@ -1,0 +1,4 @@
+{"id": 1, "level": "info", "msg": "boot"}
+{"id": 2, "level": "error", "msg": "disk full"}
+{"id": 3, "level": "warn", "msg": "high cpu"}
+{"id": 4, "level": "error", "msg": "timeout"}

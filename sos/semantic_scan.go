@@ -33,10 +33,10 @@ var semanticForms = []struct {
 	{"collect-ref", `^collect (them|it|those|these|ones) by (.+?) called ([A-Za-z_]\w*)$`},
 	{"collect", `^collect (\w+) by (.+?) called ([A-Za-z_]\w*)$`},
 	{"group-ref", `^group (them|it|those|these|ones) by (.+?) called ([A-Za-z_]\w*)$`},
-	{"read-load", `^load ("(?:[^"\\]|\\.)*") as (json|text|lines of json) (?:called|into) ([A-Za-z_]\w*)$`},
-	{"read-into", `^read ("(?:[^"\\]|\\.)*") as (json|text|lines of json) into ([A-Za-z_]\w*)$`},
-	{"save-write", `^write (.+) as (json|text) to ("(?:[^"\\]|\\.)*")$`},
-	{"save-store", `^store (.+) as (json|text) (?:in|to) ("(?:[^"\\]|\\.)*")$`},
+	{"read-load", `^load ("(?:[^"\\]|\\.)*") as (json|text|lines of json|csv) (?:called|into) ([A-Za-z_]\w*)$`},
+	{"read-into", `^read ("(?:[^"\\]|\\.)*") as (json|text|lines of json|csv) into ([A-Za-z_]\w*)$`},
+	{"save-write", `^write (.+) as (json|text|csv) to ("(?:[^"\\]|\\.)*")$`},
+	{"save-store", `^store (.+) as (json|text|csv) (?:in|to) ("(?:[^"\\]|\\.)*")$`},
 	{"output-table", `^(?:display|emit|print) (.+ as table(?: with .+)?)$`},
 }
 
@@ -78,12 +78,13 @@ type semLine struct {
 }
 
 type semNode struct {
-	line     *semLine
-	text     string
-	role     string // canonical | semantic | criterion | unknown
-	form     string // canonical kind or registry form id
-	m        []string
-	children []*semNode
+	line       *semLine
+	extraLines []int
+	text       string
+	role       string // canonical | semantic | criterion | unknown
+	form       string // canonical kind or registry form id
+	m          []string
+	children   []*semNode
 }
 
 type semanticScan struct {
@@ -247,6 +248,118 @@ func (s *semanticScan) applyVocabulary(v *fileVocab) {
 	s.diagnostics = dropReclassifiedDiagnostics(s.diagnostics, fixed)
 }
 
+// mergeEnglishParagraphs joins consecutive unknown English lines at the same
+// indentation (with no blank line between them and no indented children) when
+// they form a single wrapped prose paragraph. Blank lines always break
+// paragraphs, and standalone straight-English single-line statements remain
+// individual lines.
+func (s *semanticScan) mergeEnglishParagraphs() {
+	if s == nil {
+		return
+	}
+	dropped := map[int]string{}
+	mergedHeads := map[int]string{}
+	var walk func([]*semNode) []*semNode
+	walk = func(nodes []*semNode) []*semNode {
+		if len(nodes) == 0 {
+			return nodes
+		}
+		out := make([]*semNode, 0, len(nodes))
+		for i := 0; i < len(nodes); i++ {
+			cur := nodes[i]
+			cur.children = walk(cur.children)
+			if cur.role == "unknown" && len(cur.children) == 0 && !strings.HasSuffix(cur.text, ":") {
+				lastLine := cur.line.num
+				lastText := cur.text
+				for i+1 < len(nodes) {
+					next := nodes[i+1]
+					if next.role != "unknown" || len(next.children) != 0 || next.line.indent != cur.line.indent {
+						break
+					}
+					if next.line.num != lastLine+1 || strings.HasSuffix(next.text, ":") {
+						break
+					}
+					if !shouldJoinEnglishParagraph(lastText, next.text) {
+						break
+					}
+					cur.text = cur.text + " " + next.text
+					cur.extraLines = append(cur.extraLines, next.line.num)
+					dropped[next.line.num] = next.text
+					lastLine = next.line.num
+					lastText = next.text
+					i++
+				}
+				if len(cur.extraLines) > 0 {
+					mergedHeads[cur.line.num] = cur.text
+				}
+			}
+			out = append(out, cur)
+		}
+		return out
+	}
+	s.nodes = walk(s.nodes)
+	if len(dropped) > 0 {
+		s.diagnostics = dropReclassifiedDiagnostics(s.diagnostics, dropped)
+	}
+	if len(mergedHeads) > 0 {
+		for i := range s.diagnostics {
+			if fullText, ok := mergedHeads[s.diagnostics[i].Line]; ok && strings.HasPrefix(s.diagnostics[i].Message, "unknown construction: ") {
+				s.diagnostics[i].Message = "unknown construction: " + fullText
+			}
+		}
+	}
+}
+
+func shouldJoinEnglishParagraph(prevText, nextText string) bool {
+	p := strings.TrimSpace(prevText)
+	if p == "" || strings.TrimSpace(nextText) == "" {
+		return false
+	}
+	// Explicit continuation punctuation (wrapped clause).
+	if strings.HasSuffix(p, ",") || strings.HasSuffix(p, ";") {
+		return true
+	}
+	lowerPrev := strings.ToLower(p)
+	for _, suf := range []string{" and", " or", " then", " while", " where", " into", " to", " as", " by", " from", " with", " for"} {
+		if strings.HasSuffix(lowerPrev, suf) {
+			return true
+		}
+	}
+	// Keep independent "."-ending lines separate so multi-step scripts lower
+	// incrementally with live scope propagation rather than collapsing into
+	// one oversized paragraph prompt.
+	return false
+}
+
+func isPass1StraightOrDirective(text string) bool {
+	mask := MaskEnglishLiterals(text)
+	norm := normalizeEnglishClause(mask.Masked)
+	return intentContinuousModRe.MatchString(norm) ||
+		intentUISurfaceModRe.MatchString(norm) ||
+		intentConsoleModRe.MatchString(norm) ||
+		intentDeleteFolderRe.MatchString(norm) ||
+		intentBareSaveRe.MatchString(norm) ||
+		intentAmbigSortRe.MatchString(norm) ||
+		intentSayStrRe.MatchString(norm) ||
+		intentSayVarRe.MatchString(norm) ||
+		intentStartVarRe.MatchString(norm) ||
+		intentStoreVarRe.MatchString(norm) ||
+		intentIncRe.MatchString(norm) ||
+		intentAddToRe.MatchString(norm) ||
+		intentDecRe.MatchString(norm) ||
+		intentSubFromRe.MatchString(norm) ||
+		intentResetVarRe.MatchString(norm) ||
+		intentMulDestLastRe.MatchString(norm) ||
+		intentAddDestLastRe.MatchString(norm) ||
+		intentSubDestLastRe.MatchString(norm) ||
+		intentDivDestLastRe.MatchString(norm) ||
+		intentMathFirstRe.MatchString(norm) ||
+		intentWaitDurRe.MatchString(norm) ||
+		intentWaitUnitRe.MatchString(norm) ||
+		intentRemoveFileRe.MatchString(norm) ||
+		intentStopRe.MatchString(norm)
+}
+
 // applyNeural promotes remaining unknown nodes to neural translation targets
 // when a local NeuralTranslator is configured, dropping their initial
 // unknown-construction diagnostics so Analyze can lower or diagnose them.
@@ -278,8 +391,8 @@ func (s *semanticScan) applyIntentGraph(g *IntentGraph, promoteNeural bool, save
 	var walk func([]*semNode)
 	walk = func(nodes []*semNode) {
 		for _, n := range nodes {
+			nd := g.NodeAtLine(n.line.num)
 			if n.role == "unknown" {
-				nd := g.NodeAtLine(n.line.num)
 				if nd != nil && (nd.Kind == IntentKindModifier || nd.Status == IntentSettled || nd.Status == IntentNeedsInfo || nd.Status == IntentAmbiguous) {
 					n.role, n.form = "intent", "intent"
 					fixed[n.line.num] = n.text
@@ -287,6 +400,9 @@ func (s *semanticScan) applyIntentGraph(g *IntentGraph, promoteNeural bool, save
 					n.role, n.form = "neural", "neural"
 					fixed[n.line.num] = n.text
 				}
+			} else if n.role == "semantic" && n.form == "lexical" && nd != nil && nd.Trace.Stage == "graph_planner" && (nd.Status == IntentSettled || nd.Status == IntentNeedsInfo) {
+				n.role, n.form = "intent", "intent"
+				fixed[n.line.num] = n.text
 			}
 			walk(n.children)
 		}
@@ -314,6 +430,12 @@ func (s *semanticScan) onlyCanonical() bool {
 }
 
 func classifySemantic(text string) (role, form string, m []string) {
+	// Lines ending with continuation punctuation (outside quotes) are wrapped
+	// English prose clauses, never canonical SOS statements.
+	maskedText := strings.TrimSpace(string(maskQuoted(text)))
+	if strings.HasSuffix(maskedText, ",") || strings.HasSuffix(maskedText, ";") {
+		return "unknown", "", nil
+	}
 	if m = matchRe(semanticCriterionDeclRe, text); m != nil {
 		return "criterion", "criterion-decl", m
 	}
@@ -329,7 +451,38 @@ func classifySemantic(text string) (role, form string, m []string) {
 		}
 		return "unknown", "", nil
 	}
-	return "canonical", kind, match(kind, text)
+	m = match(kind, text)
+	if kind == "show" && len(m) > 1 && isEnglishShowClause(m[1]) {
+		return "unknown", "", nil
+	}
+	if kind == "make" && len(m) > 1 && isEnglishMakeClause(m[1]) {
+		return "unknown", "", nil
+	}
+	return "canonical", kind, m
+}
+
+func isEnglishMakeClause(target string) bool {
+	switch strings.ToLower(strings.TrimSpace(target)) {
+	case "a", "an", "the", "my", "new", "this", "that", "folder", "directory":
+		return true
+	}
+	return false
+}
+
+func isEnglishShowClause(expr string) bool {
+	masked := strings.TrimSpace(string(maskQuoted(expr)))
+	lower := strings.ToLower(masked)
+	for _, pref := range []string{"the ", "out ", "all ", "every ", "each ", "how many ", "how much "} {
+		if strings.HasPrefix(lower, pref) {
+			return true
+		}
+	}
+	for _, sep := range []string{", and ", ", then ", " and then ", " and also "} {
+		if strings.Contains(lower, sep) {
+			return true
+		}
+	}
+	return false
 }
 
 func isSemanticPronoun(word string) bool { return semanticPronouns[word] }
@@ -581,15 +734,26 @@ func applyCanonicalEffects(scope *semScope, n *semNode) {
 
 // isCollectionExpr recognizes value shapes that are statically lists.
 func isCollectionExpr(expr string, scope *semScope) bool {
-	if strings.HasPrefix(expr, "[") {
+	expr = strings.TrimSpace(expr)
+	if strings.HasPrefix(expr, "[") || strings.HasPrefix(expr, "unique ") {
 		return true
+	}
+	if strings.HasPrefix(expr, "copy of ") {
+		tail := strings.TrimSpace(strings.TrimPrefix(expr, "copy of "))
+		if _, ok := scope.collections[tail]; ok {
+			return true
+		}
 	}
 	if _, ok := scope.collections[expr]; ok {
 		return true
 	}
 	for _, form := range []string{"first ", "last "} {
-		if strings.HasPrefix(expr, form) && strings.Contains(expr, " items from ") {
-			tail := strings.SplitN(expr, " items from ", 2)[1]
+		if strings.HasPrefix(expr, form) && (strings.Contains(expr, " items from ") || strings.Contains(expr, " items of ")) {
+			sep := " items from "
+			if strings.Contains(expr, " items of ") {
+				sep = " items of "
+			}
+			tail := strings.SplitN(expr, sep, 2)[1]
 			if _, ok := scope.collections[strings.TrimSpace(tail)]; ok {
 				return true
 			}

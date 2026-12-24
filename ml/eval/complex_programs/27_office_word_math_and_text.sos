@@ -1,0 +1,9 @@
+Calculate twelve times fifteen plus fifty and store it in total_sum.
+Show total_sum
+make raw_label "  Q4 Finance Report  "
+Convert raw_label to trimmed
+Convert raw_label to lowercase
+Show raw_label
+make rec {"owner": "Ada"}
+If rec has owner:
+  say "owner ok"
