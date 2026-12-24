@@ -210,7 +210,7 @@ func cmdExplain(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	analysis, analyzeErr := sos.Analyze(ctx, string(source), sos.AnalyzeOptions{Config: policy, Budget: budget, Model: *model, Bucket: sos.BudgetInterpretation, Saved: saved, Locked: saved != nil, Modules: program.Modules, Neural: neuralTr, IntentAnswers: intentAnswers})
+	analysis, analyzeErr := sos.Analyze(ctx, string(source), sos.AnalyzeOptions{Config: policy, Budget: budget, Model: *model, Bucket: sos.BudgetInterpretation, Saved: saved, Locked: saved != nil, Modules: program.Modules, Neural: neuralTr, IntentAnswers: intentAnswers, Dir: dir})
 	if *showGraph {
 		g := sos.BuildIntentGraph(string(source), program.Modules)
 		if analysis != nil && analysis.IntentGraph != nil {
@@ -326,7 +326,7 @@ func cmdCanonicalize(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	a, err := sos.Analyze(context.Background(), string(source), sos.AnalyzeOptions{Config: policy, Model: *model, Bucket: sos.BudgetInterpretation, Modules: program.Modules, Neural: neuralTr, IntentAnswers: intentAnswers})
+	a, err := sos.Analyze(context.Background(), string(source), sos.AnalyzeOptions{Config: policy, Model: *model, Bucket: sos.BudgetInterpretation, Modules: program.Modules, Neural: neuralTr, IntentAnswers: intentAnswers, Dir: dir})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

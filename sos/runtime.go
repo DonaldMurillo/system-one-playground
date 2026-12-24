@@ -173,13 +173,13 @@ func Run(ctx context.Context, p *Program, opts Options) (result *Result, err err
 	if opts.Resolution != nil {
 		interpretationModel = opts.Resolution.Model
 	}
-	analysis, err = Analyze(ctx, analysisSource, AnalyzeOptions{Config: *opts.Config, Budget: opts.Budget, Model: interpretationModel, Bucket: BudgetInterpretation, Saved: opts.Resolution, Locked: opts.Locked || wholeSaved, Modules: modules, Neural: opts.Neural, NeuralMinConfidence: opts.NeuralMinConfidence, IntentAnswers: opts.IntentAnswers})
+	analysis, err = Analyze(ctx, analysisSource, AnalyzeOptions{Config: *opts.Config, Budget: opts.Budget, Model: interpretationModel, Bucket: BudgetInterpretation, Saved: opts.Resolution, Locked: opts.Locked || wholeSaved, Modules: modules, Neural: opts.Neural, NeuralMinConfidence: opts.NeuralMinConfidence, IntentAnswers: opts.IntentAnswers, Dir: opts.Dir})
 	if err != nil && wholeSaved && !opts.Locked {
 		selectedSource, e := SelectedSource(p, opts.CommandPath)
 		if e != nil {
 			return nil, e
 		}
-		analysis, err = Analyze(ctx, selectedSource, AnalyzeOptions{Config: *opts.Config, Budget: opts.Budget, Model: interpretationModel, Bucket: BudgetInterpretation, Modules: modules, Neural: opts.Neural, NeuralMinConfidence: opts.NeuralMinConfidence, IntentAnswers: opts.IntentAnswers})
+		analysis, err = Analyze(ctx, selectedSource, AnalyzeOptions{Config: *opts.Config, Budget: opts.Budget, Model: interpretationModel, Bucket: BudgetInterpretation, Modules: modules, Neural: opts.Neural, NeuralMinConfidence: opts.NeuralMinConfidence, IntentAnswers: opts.IntentAnswers, Dir: opts.Dir})
 	}
 	if err != nil {
 		return nil, err

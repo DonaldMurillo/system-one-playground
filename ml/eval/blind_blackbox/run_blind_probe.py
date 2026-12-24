@@ -19,7 +19,7 @@ from pathlib import Path
 DIR = Path(__file__).resolve().parent
 REPO_ROOT = DIR.parents[2]
 FIXTURES = REPO_ROOT / "ml/eval/complex_programs/fixtures"
-DEFAULT_MODEL = REPO_ROOT / "ml/artifacts/smollm2-360m-sos-v5/sos-english-q4_0.gguf"
+DEFAULT_MODEL = REPO_ROOT / "ml/artifacts/smollm2-360m-sos-v6/sos-english-q4_0.gguf"
 
 
 def classify_outcome(rc: int, stderr: str, data: dict | None) -> str:

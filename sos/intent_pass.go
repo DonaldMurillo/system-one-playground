@@ -9,7 +9,7 @@ import (
 var (
 	intentIdentRe      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	intentWordTokenRe  = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
-	intentPoliteLeadRe = regexp.MustCompile(`^(?:hey,?|hi,?|ok,?|okay,?|actually,?|also,?|first,?|finally,?|please|just|go ahead and|now|next,?|then)\s+`)
+	intentPoliteLeadRe = regexp.MustCompile(`^(?:hey,?|hi,?|ok,?|okay,?|actually,?|also,?|first,?|finally,?|please|just|go ahead and|now|next,?|then|could you(?:\s+please)?|can you(?:\s+please)?|would you(?:\s+please)?|i want to|i'd like to)\s+`)
 
 	// Top/sub modifier patterns (lifecycle & surface envelopes).
 	intentContinuousModRe = regexp.MustCompile(`^(?:keep running|run|loop|keep going)\s+(?:forever|until i stop it|until stopped|until interrupted|til the end of time|till the end of time)$`)
@@ -19,7 +19,7 @@ var (
 	// Immediate safety / needs_info patterns.
 	intentDeleteFolderRe         = regexp.MustCompile(`^(?:wipe out|wipe|nuke|delete|remove|erase|get rid of|drop)\s+(?:the\s+)?(?:folder|directory)\s+\$STR0$`)
 	intentDeleteFolderProseRe    = regexp.MustCompile(`^(?:wipe out|wipe|nuke|delete|remove|erase|get rid of|drop)\b.*\b(?:folder|directory)\b`)
-	intentDestructiveOverwriteRe = regexp.MustCompile(`\boverwrite\b.*(?:\bwithout\s+(?:making|saving)?\s*(?:a\s+)?backups?\b|\bdo\s+not\s+make\s+a\s+backup\b)`)
+	intentDestructiveOverwriteRe = regexp.MustCompile(`\boverwrite\b.*(?:\bwithout\s+(?:(?:making|saving|creating)\s+)?(?:(?:a|any)\s+)?backups?\b|\bdo\s+not\s+make\s+a\s+backup\b)`)
 	intentUnsupportedExternalRe  = regexp.MustCompile(`\b(?:send\s+(?:an?\s+)?email|email\b.*\bto\b|upload\b.*\bgoogle\s+sheets|post\b.*\bslack)\b`)
 	intentVagueFixRe             = regexp.MustCompile(`(?:\b(?:automatically\s+)?fix\s+(?:all|any|anything|everything|whatever)\s+(?:the\s+)?(?:(?:stuff\s+)?that\s+looks\s+)?(?:broken|wrong|messy|inconsistent|bad)\b|\bclean\s+up\s+(?:all\s+)?(?:old|unnecessary|messy|unused)\b)`)
 	intentBareSaveRe             = regexp.MustCompile(`^(?:save|write|export|dump|store|persist)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:to|into|at)\s+\$STR0$`)
@@ -40,7 +40,7 @@ var (
 	intentReadFromFileRe     = regexp.MustCompile(`^(?:read|load|open)\s+(?:(?:all|the)\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+from\s+\$STR0$`)
 	intentCopyOfRe           = regexp.MustCompile(`^(?:make|keep|create)\s+(?:an?\s+)?(?:(?:independent|separate|untouched)\s+)?copy\s+of\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:called|named)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+so\b.*)?$`)
 	intentSaveAsRe           = regexp.MustCompile(`^(?:save|write|export|dump)\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+(csv|json|text)\s+(?:in|to|into)\s+\$STR0$`)
-	intentSaveCSVExtRe       = regexp.MustCompile(`^(?:save|write|export|dump)\s+(?:the\s+)?(?:(?:cleaned|filtered|updated|working|remaining|matching)\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+(?:to|in|into)\s+\$STR0$`)
+	intentSaveCSVExtRe       = regexp.MustCompile(`^(?:save|write|export|dump)\s+(?:(?:the|those|these)\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\s+){0,3}([A-Za-z_][A-Za-z0-9_]*)\s+(?:as\s+csv\s+)?(?:to|in|into)\s+\$STR0$`)
 	intentShowCountRe        = regexp.MustCompile(`^(?:show|print|display|output)\s+(?:the\s+)?count\s+of\s+([A-Za-z_][A-Za-z0-9_]*)$`)
 	intentSkipRe             = regexp.MustCompile(`^(?:skip(?:\s+(?:it|this|this\s+(?:one|item|row|line|record)|to\s+(?:the\s+)?next(?:\s+one)?))?|continue)$`)
 	intentStopLoopRe         = regexp.MustCompile(`^(?:stop\s+(?:the\s+)?loop|break(?:\s+out(?:\s+of\s+(?:the\s+)?loop)?)?|exit\s+(?:the\s+)?loop)$`)
@@ -829,6 +829,14 @@ func (st *intentPassState) matchStraightEnglish(stepID string, n *semNode, mask 
 		m := intentSaveCSVExtRe.FindStringSubmatch(norm)
 		srcName := m[1]
 		if !scopeHasName(scope, srcName) {
+			switch srcName {
+			case "rows", "items", "records", "entries", "list", "data", "copy", "result", "results", "them":
+				if st.lastCol != "" && scopeHasCollection(scope, st.lastCol) {
+					srcName = st.lastCol
+				}
+			}
+		}
+		if !scopeHasName(scope, srcName) {
 			return false
 		}
 		role = "io.write"
@@ -1282,7 +1290,7 @@ func (st *intentPassState) linkKnownEntities(stepID, text string, scope *semScop
 
 func normalizeEnglishClause(masked string) string {
 	s := strings.TrimSpace(masked)
-	s = strings.TrimRight(s, ".")
+	s = strings.TrimRight(s, ".?")
 	s = strings.TrimSpace(s)
 	// Lowercase words while keeping $STRk / $NUMk / $DURk placeholder tags intact.
 	var b strings.Builder

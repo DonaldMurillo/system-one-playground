@@ -77,11 +77,11 @@ var (
 
 	// Unquoted natural-English enum/value patterns (applied only to unquoted
 	// segments of English prose before literal masking).
-	unquotedFieldCmpRe = regexp.MustCompile(`(?i)\b(status|priority|region|level|tier|state|stage|category)\s+(is(?:\s+not)?|equals?|equal\s+to|==|!=)\s+([A-Za-z][A-Za-z0-9_-]*)(?:\s+(or|nor)\s+([A-Za-z][A-Za-z0-9_-]*))?\b`)
-	unquotedAssignedRe = regexp.MustCompile(`\b(assigned\s+to|owned\s+by)\s+([A-Z][A-Za-z0-9_-]*)\b`)
-	unquotedHasFieldRe = regexp.MustCompile(`(?i)\b(have|has|with)\s+(status|priority|region|level|tier|state)\s+([A-Za-z][A-Za-z0-9_-]*)\b`)
+	unquotedFieldCmpRe = regexp.MustCompile(`(?i)\b(status|priority|region|level|tier|state|stage|category)\s+(is(?:\s+not)?|equal\s+to|equals?|==|!=)\s+([A-Za-z][A-Za-z0-9_-]*)(?:\s+(or|nor)\s+([A-Za-z][A-Za-z0-9_-]*))?\b`)
+	unquotedAssignedRe = regexp.MustCompile(`(?i)\b(assigned\s+to|owned\s+by)\s+([A-Za-z][A-Za-z0-9_-]*)\b`)
+	unquotedHasFieldRe = regexp.MustCompile(`(?i)\b(have|has|with)\s+(the\s+)?(status|priority|region|level|tier|state)\s+([A-Za-z][A-Za-z0-9_-]*)\b`)
 	unquotedSetFieldRe = regexp.MustCompile(`(?i)\b(set|change|update|mark)\s+(the\s+)?(status|priority|region|level|tier|owner|state)(\s+field)?\s+(of\s+[A-Za-z_][A-Za-z0-9_]*\s+)?(to|as)\s+([A-Za-z][A-Za-z0-9_-]*)\b`)
-	unquotedContainsRe = regexp.MustCompile(`(?i)\b(containing|contains)\s+([A-Za-z][A-Za-z0-9_-]*(?:\s+[A-Za-z][A-Za-z0-9_-]*){0,3}?)(\s+(?:and|or|then|in|from|to|so|while|for|as|,|\.)|[,.?!]?$)`)
+	unquotedContainsRe = regexp.MustCompile(`(?i)\b(containing|contains|mentioning|mentions)\s+([A-Za-z][A-Za-z0-9_-]*(?:\s+[A-Za-z][A-Za-z0-9_-]*){0,3}?)(\s+(?:and|or|then|in|from|to|so|while|for|as)\b|[,.?!]|$)`)
 )
 
 func isReservedNonLiteralWord(w string) bool {
@@ -140,10 +140,10 @@ func preQuoteUnquotedEnglishValues(text string) string {
 		})
 		seg = unquotedHasFieldRe.ReplaceAllStringFunc(seg, func(m string) string {
 			sub := unquotedHasFieldRe.FindStringSubmatch(m)
-			if len(sub) < 4 || isReservedNonLiteralWord(sub[3]) {
+			if len(sub) < 5 || isReservedNonLiteralWord(sub[4]) {
 				return m
 			}
-			return sub[1] + " " + sub[2] + ` "` + sub[3] + `"`
+			return sub[1] + " " + sub[2] + sub[3] + ` "` + sub[4] + `"`
 		})
 		seg = unquotedSetFieldRe.ReplaceAllStringFunc(seg, func(m string) string {
 			sub := unquotedSetFieldRe.FindStringSubmatch(m)
@@ -848,6 +848,7 @@ func (a *semanticAnalysis) doNeural(n *semNode, scope *semScope, parentBlock str
 	}
 	mask := MaskEnglishLiterals(n.text)
 	ns := scope.toNeuralScope(parentBlock)
+	populateSchemaFromScopeAndMask(a.opts.Dir, scope, mask, &ns)
 	req := NeuralRequest{
 		Line:   n.line.num,
 		Indent: n.line.indent,
@@ -898,7 +899,7 @@ func (a *semanticAnalysis) doNeural(n *semNode, scope *semScope, parentBlock str
 				rejectReason = uerr.Error()
 				continue
 			}
-			unmasked, serr := sanitizeNeuralLines(unmasked, scope)
+			unmasked, serr := sanitizeNeuralLines(unmasked, scope, a.opts.Dir, mask.Strings...)
 			if serr != nil {
 				rejectReason = serr.Error()
 				continue
@@ -1039,45 +1040,4 @@ func scopeForNeuralChildren(loweredLines []string, lastForm string, parent *semS
 	return child
 }
 
-// sanitizeNeuralLines cleans up known redundant model artifacts before
-// validation. In particular, if a multi-line lowering starts with a redundant
-// `read <col> as <fmt> called <col>` where <col> is already a bound collection
-// in scope (not a file path), that bogus self-read is stripped.
-func sanitizeNeuralLines(lines []string, scope *semScope) ([]string, error) {
-	if len(lines) == 0 {
-		return lines, nil
-	}
-	out := make([]string, 0, len(lines))
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if m := match("read", trimmed); len(m) >= 4 {
-			src := strings.TrimSpace(m[1])
-			format := strings.TrimSpace(m[2])
-			dst := strings.TrimSpace(m[3])
-			if scope != nil && !strings.HasPrefix(src, `"`) && scopeHasCollection(scope, src) {
-				if i == 0 && src == dst && len(lines) > 1 {
-					continue
-				}
-				return nil, fmt.Errorf("cannot read from collection %q as a file path", src)
-			}
-			// If a quoted file literal ends in .csv or .jsonl/.ndjson, ensure
-			// the read format matches the file extension instead of failing at
-			// runtime with a JSON syntax error.
-			lowerSrc := strings.ToLower(src)
-			if strings.HasPrefix(lowerSrc, `"`) && strings.HasSuffix(lowerSrc, `"`) {
-				indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
-				if strings.HasSuffix(lowerSrc, `.csv"`) && format != "csv" && format != "text" {
-					line = fmt.Sprintf("%sread %s as csv called %s", indent, src, dst)
-				} else if (strings.HasSuffix(lowerSrc, `.jsonl"`) || strings.HasSuffix(lowerSrc, `.ndjson"`)) && format == "json" {
-					line = fmt.Sprintf("%sread %s as lines of json called %s", indent, src, dst)
-				}
-			}
-		}
-		out = append(out, line)
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("empty lowering after sanitization")
-	}
-	return out, nil
-}
 

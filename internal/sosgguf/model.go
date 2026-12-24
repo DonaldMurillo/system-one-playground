@@ -621,43 +621,80 @@ func matVecRange(dst []float32, mat q8Matrix, x []float32, startRow, endRow int)
 	matVecQ8Range(dst, mat, x, startRow, endRow)
 }
 
+var q4NibbleLUT = [16]float32{
+	-8, -7, -6, -5, -4, -3, -2, -1,
+	0, 1, 2, 3, 4, 5, 6, 7,
+}
+
 func matVecQ4Range(dst []float32, mat q8Matrix, x []float32, startRow, endRow int) {
 	nBlocks := mat.cols / q4BlockSize
 	rowBytes := mat.rowBytes
 	data := mat.data
 	r := startRow
-	for ; r+1 < endRow; r += 2 {
+	for ; r+3 < endRow; r += 4 {
 		rowOff0 := r * rowBytes
 		rowOff1 := rowOff0 + rowBytes
-		var acc0, acc1 float32
+		rowOff2 := rowOff1 + rowBytes
+		rowOff3 := rowOff2 + rowBytes
+		var acc0, acc1, acc2, acc3 float32
 		for b := 0; b < nBlocks; b++ {
 			blkOff := b * q4BlockBytes
 			off0 := rowOff0 + blkOff
 			off1 := rowOff1 + blkOff
+			off2 := rowOff2 + blkOff
+			off3 := rowOff3 + blkOff
 			scale0 := f16ToF32Table[uint16(data[off0])|uint16(data[off0+1])<<8]
 			scale1 := f16ToF32Table[uint16(data[off1])|uint16(data[off1+1])<<8]
+			scale2 := f16ToF32Table[uint16(data[off2])|uint16(data[off2+1])<<8]
+			scale3 := f16ToF32Table[uint16(data[off3])|uint16(data[off3+1])<<8]
 			q0 := data[off0+2 : off0+18]
 			q1 := data[off1+2 : off1+18]
+			q2 := data[off2+2 : off2+18]
+			q3 := data[off3+2 : off3+18]
 			xs := x[b*q4BlockSize : b*q4BlockSize+32]
 			_ = q0[15]
 			_ = q1[15]
+			_ = q2[15]
+			_ = q3[15]
 			_ = xs[31]
-			var lo0, hi0, lo1, hi1 float32
-			for j := 0; j < 16; j++ {
-				xlo := xs[j]
-				xhi := xs[j+16]
-				v0 := q0[j]
-				v1 := q1[j]
-				lo0 += float32(int(v0&0x0F)-8) * xlo
-				hi0 += float32(int(v0>>4)-8) * xhi
-				lo1 += float32(int(v1&0x0F)-8) * xlo
-				hi1 += float32(int(v1>>4)-8) * xhi
+			var s0, s1, s2, s3 float32
+			for j := 0; j < 16; j += 4 {
+				xl0, xl1, xl2, xl3 := xs[j], xs[j+1], xs[j+2], xs[j+3]
+				xh0, xh1, xh2, xh3 := xs[j+16], xs[j+17], xs[j+18], xs[j+19]
+
+				a0, a1, a2, a3 := q0[j], q0[j+1], q0[j+2], q0[j+3]
+				s0 += q4NibbleLUT[a0&0x0F]*xl0 + q4NibbleLUT[a0>>4]*xh0 +
+					q4NibbleLUT[a1&0x0F]*xl1 + q4NibbleLUT[a1>>4]*xh1 +
+					q4NibbleLUT[a2&0x0F]*xl2 + q4NibbleLUT[a2>>4]*xh2 +
+					q4NibbleLUT[a3&0x0F]*xl3 + q4NibbleLUT[a3>>4]*xh3
+
+				b0, b1, b2, b3 := q1[j], q1[j+1], q1[j+2], q1[j+3]
+				s1 += q4NibbleLUT[b0&0x0F]*xl0 + q4NibbleLUT[b0>>4]*xh0 +
+					q4NibbleLUT[b1&0x0F]*xl1 + q4NibbleLUT[b1>>4]*xh1 +
+					q4NibbleLUT[b2&0x0F]*xl2 + q4NibbleLUT[b2>>4]*xh2 +
+					q4NibbleLUT[b3&0x0F]*xl3 + q4NibbleLUT[b3>>4]*xh3
+
+				c0, c1, c2, c3 := q2[j], q2[j+1], q2[j+2], q2[j+3]
+				s2 += q4NibbleLUT[c0&0x0F]*xl0 + q4NibbleLUT[c0>>4]*xh0 +
+					q4NibbleLUT[c1&0x0F]*xl1 + q4NibbleLUT[c1>>4]*xh1 +
+					q4NibbleLUT[c2&0x0F]*xl2 + q4NibbleLUT[c2>>4]*xh2 +
+					q4NibbleLUT[c3&0x0F]*xl3 + q4NibbleLUT[c3>>4]*xh3
+
+				d0, d1, d2, d3 := q3[j], q3[j+1], q3[j+2], q3[j+3]
+				s3 += q4NibbleLUT[d0&0x0F]*xl0 + q4NibbleLUT[d0>>4]*xh0 +
+					q4NibbleLUT[d1&0x0F]*xl1 + q4NibbleLUT[d1>>4]*xh1 +
+					q4NibbleLUT[d2&0x0F]*xl2 + q4NibbleLUT[d2>>4]*xh2 +
+					q4NibbleLUT[d3&0x0F]*xl3 + q4NibbleLUT[d3>>4]*xh3
 			}
-			acc0 += scale0 * (lo0 + hi0)
-			acc1 += scale1 * (lo1 + hi1)
+			acc0 += scale0 * s0
+			acc1 += scale1 * s1
+			acc2 += scale2 * s2
+			acc3 += scale3 * s3
 		}
 		dst[r] = acc0
 		dst[r+1] = acc1
+		dst[r+2] = acc2
+		dst[r+3] = acc3
 	}
 	for ; r < endRow; r++ {
 		rowOff := r * rowBytes
@@ -672,8 +709,8 @@ func matVecQ4Range(dst []float32, mat q8Matrix, x []float32, startRow, endRow in
 			var lo, hi float32
 			for j := 0; j < 16; j++ {
 				v := qs[j]
-				lo += float32(int(v&0x0F)-8) * xs[j]
-				hi += float32(int(v>>4)-8) * xs[j+16]
+				lo += q4NibbleLUT[v&0x0F] * xs[j]
+				hi += q4NibbleLUT[v>>4] * xs[j+16]
 			}
 			acc += scale * (lo + hi)
 		}

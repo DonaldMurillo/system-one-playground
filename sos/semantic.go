@@ -57,6 +57,10 @@ type AnalyzeOptions struct {
 	// for open IntentGraph nodes (needs_info or ambiguous) collected via
 	// interactive clarification (e.g. `sos run --interactive`).
 	IntentAnswers map[int]string `json:"-"`
+	// Dir optionally supplies the workspace root directory so the local neural
+	// compiler can peek CSV headers or JSON/JSONL keys of referenced local files
+	// (read-only, zero network calls) to ground field names in RECORDS scope.
+	Dir string `json:"-"`
 }
 
 // Interpretation is one resolved noncanonical sentence (or criterion

@@ -44,6 +44,7 @@ type rawExample struct {
 	altMasked   [][]string
 	reason      string
 	checkSuffix string
+	records     map[string][]string
 }
 
 func main() {
@@ -96,15 +97,16 @@ func generateDataset(outDir, benchPath string, trainCount, valCount int, seed in
 		fn     func(*rand.Rand) rawExample
 	}
 	generators := []weightedGen{
-		{30, genV1Single},
-		{13, genV1Chained},
-		{10, genV1Block},
-		{8, genV1Pronoun},
+		{28, genV1Single},
+		{12, genV1Chained},
+		{9, genV1Block},
+		{7, genV1Pronoun},
 		{6, genV1Ambiguous},
 		{9, genV1NeedsInfo},
 		{5, genV1RuntimeJudgment},
-		{10, genV2MiniParagraph},
-		{24, genV5Office},
+		{9, genV2MiniParagraph},
+		{18, genV5Office},
+		{25, genV6BlindOffice},
 	}
 	totalWeight := 0
 	for _, g := range generators {
@@ -138,6 +140,14 @@ func generateDataset(outDir, benchPath string, trainCount, valCount int, seed in
 
 		mask := sos.MaskEnglishLiterals(ex.english)
 		scope := sos.ExtractNeuralScope(ex.setupSOS, ex.parentBlock)
+		if len(ex.records) > 0 {
+			if scope.Records == nil {
+				scope.Records = map[string][]string{}
+			}
+			for k, v := range ex.records {
+				scope.Records[k] = append([]string(nil), v...)
+			}
+		}
 		prompt := sos.FormatNeuralPrompt(scope, mask.Masked)
 
 		if blockedPrompts[prompt] {
@@ -2413,4 +2423,408 @@ func genV5Office(rng *rand.Rand) rawExample {
 		}
 	}
 }
+
+func genV6BlindOffice(rng *rand.Rand) rawExample {
+	switch rng.Intn(12) {
+	case 0: // Polite question-form CSV filter & export (or NEEDS_INFO when output file unnamed)
+		inFile, outFile := pickTwo(rng, csvFiles)
+		col := pick(rng, []string{"sales", "orders", "invoices", "expenses", "rows"})
+		reg := pick(rng, []string{"north", "south", "east", "west", "North", "West"})
+		st := pick(rng, []string{"paid", "completed", "open", "pending"})
+		recs := map[string][]string{col: {"customer", "id", "region", "status", "total"}}
+		if rng.Intn(4) == 0 {
+			tmpl := pick(rng, []string{
+				"Could you filter %s to show only rows where region is %s and status is %s, then save that list to a new file?",
+				"Can you filter %s where status is %s and save the result to a new file?",
+			})
+			var eng string
+			if strings.Count(tmpl, "%s") == 3 {
+				eng = fmt.Sprintf(tmpl, quoteOrBareFile(rng, inFile), reg, st)
+			} else {
+				eng = fmt.Sprintf(tmpl, quoteOrBareFile(rng, inFile), st)
+			}
+			return rawExample{
+				tier: "v6_blind_office", category: "needs_info_outfile", records: recs,
+				english: eng, kind: "needs_info",
+				reason: "specify destination filename and output format (csv, json, or text)",
+			}
+		}
+		tmpl := pick(rng, []string{
+			"Could you filter %s to keep rows where region is %s and status is %s, then export them to %s?",
+			"Please read %s, keep rows where region is %s and status is %s, and save as csv in %s.",
+			"Can you open %s, filter to region is %s and status is %s, and save them to %s?",
+		})
+		return rawExample{
+			tier: "v6_blind_office", category: "question_csv", records: recs,
+			english: fmt.Sprintf(tmpl, quoteOrBareFile(rng, inFile), reg, st, quoteOrBareFile(rng, outFile)),
+			kind:    "lower",
+			maskedSOS: []string{
+				"read $STR0 as csv called " + col,
+				fmt.Sprintf("keep %s where region is $STR1 and status is $STR2", col),
+				"save " + col + " as csv in $STR3",
+			},
+		}
+
+	case 1: // Single-sentence CSV/JSON aggregate + round (with digit or word decimals)
+		inFile := pick(rng, csvFiles)
+		col := pick(rng, []string{"sales", "orders", "invoices", "expenses"})
+		nf := pick(rng, []string{"total", "amount", "price", "revenue"})
+		op := pick(rng, []struct{ sosOp, word string }{
+			{"average", "average"}, {"sum", "total"}, {"max", "maximum"}, {"min", "minimum"},
+		})
+		d := pick(rng, []int{1, 2})
+		recs := map[string][]string{col: {"customer", "id", "status", nf}}
+		tmpl := pick(rng, []string{
+			"Please calculate the %s %s from %s and round it to %d decimal places.",
+			"Could you compute the %s %s in %s rounded to %d decimals and print it?",
+			"Find the %s %s from %s rounded to %d decimals.",
+		})
+		return rawExample{
+			tier: "v6_blind_office", category: "single_agg_round", records: recs,
+			english: fmt.Sprintf(tmpl, op.word, nf, quoteOrBareFile(rng, inFile), d),
+			kind:    "lower",
+			maskedSOS: []string{
+				"read $STR0 as csv called " + col,
+				fmt.Sprintf("show round (%s of %s in %s) to $NUM0 decimals", op.sosOp, nf, col),
+			},
+		}
+
+	case 2: // Multi-KPI summary (sum, average, min, max) on an already-loaded collection
+		col := pick(rng, []string{"sales", "orders", "invoices", "rows", "expenses"})
+		nf := pick(rng, []string{"total", "amount", "price", "score"})
+		setup := fmt.Sprintf(`read "%s.csv" as csv called %s`, col, col)
+		recs := map[string][]string{col: {"customer", "id", "region", "status", nf}}
+		tmpl := pick(rng, []string{
+			"Compute the sum, average, minimum, and maximum of the %s column for those rows.",
+			"Calculate the sum, average, min, and max of %s in %s.",
+			"Find the sum, average, minimum, and maximum of %s for %s.",
+		})
+		var eng string
+		if strings.Count(tmpl, "%s") == 1 {
+			eng = fmt.Sprintf(tmpl, nf)
+		} else {
+			eng = fmt.Sprintf(tmpl, nf, col)
+		}
+		return rawExample{
+			tier: "v6_blind_office", category: "multi_kpi", setupSOS: setup, records: recs,
+			english: eng,
+			kind:    "lower",
+			maskedSOS: []string{
+				fmt.Sprintf("make total_sum sum of %s in %s", nf, col),
+				fmt.Sprintf("make avg_val average of %s in %s", nf, col),
+				fmt.Sprintf("make min_val min of %s in %s", nf, col),
+				fmt.Sprintf("make max_val max of %s in %s", nf, col),
+			},
+		}
+
+	case 3: // Loop over file/collection with skip + stop loop
+		inFile := pick(rng, jsonFiles)
+		col := pick(rng, []string{"orders", "tickets", "records", "invoices"})
+		skipVal := pick(rng, []string{"cancelled", "closed", "refunded", "archived"})
+		stopVal := pick(rng, []string{"vip", "critical", "urgent", "escalated"})
+		recs := map[string][]string{col: {"customer", "id", "priority", "status", "total"}}
+		if rng.Intn(2) == 0 {
+			tmpl := pick(rng, []string{
+				"Go through %s one by one, skip any rows where status is %s, and stop as soon as priority is %s.",
+				"Loop through %s, skipping items where status is %s, and stop looping when priority is %s.",
+			})
+			return rawExample{
+				tier: "v6_blind_office", category: "loop_skip_stop_file", records: recs,
+				english: fmt.Sprintf(tmpl, quoteOrBareFile(rng, inFile), skipVal, stopVal),
+				kind:    "lower",
+				maskedSOS: []string{
+					"read $STR0 as json called " + col,
+					"for each item in " + col + ":",
+					"  when status of item is $STR1:",
+					"    skip",
+					"  when priority of item is $STR2:",
+					"    stop loop",
+				},
+			}
+		}
+		setup := fmt.Sprintf(`read "%s.json" as json called %s`, col, col)
+		tmpl := pick(rng, []string{
+			"Loop through %s one by one, skipping any item where status is %s, and stop if priority is %s.",
+			"Iterate over %s, skip rows whose status is %s, and stop loop when priority is %s.",
+		})
+		return rawExample{
+			tier: "v6_blind_office", category: "loop_skip_stop_col", setupSOS: setup, records: recs,
+			english: fmt.Sprintf(tmpl, col, skipVal, stopVal),
+			kind:    "lower",
+			maskedSOS: []string{
+				"for each item in " + col + ":",
+				"  when status of item is $STR0:",
+				"    skip",
+				"  when priority of item is $STR1:",
+				"    stop loop",
+			},
+		}
+
+	case 4: // Conditional field mutation across a collection
+		col := pick(rng, []string{"orders", "sales", "tickets", "invoices"})
+		setup := fmt.Sprintf(`read "%s.json" as json called %s`, col, col)
+		recs := map[string][]string{col: {"customer", "id", "priority", "status", "total"}}
+		if rng.Intn(2) == 0 {
+			condVal := pick(rng, []string{"refunded", "cancelled", "void"})
+			tmpl := pick(rng, []string{
+				"In %s, change total to 0 on every row where status is %s.",
+				"For every item in %s where status is %s, set total to 0.",
+			})
+			var eng string
+			if strings.HasPrefix(tmpl, "In") {
+				eng = fmt.Sprintf(tmpl, col, condVal)
+			} else {
+				eng = fmt.Sprintf(tmpl, col, condVal)
+			}
+			return rawExample{
+				tier: "v6_blind_office", category: "cond_mutate_num", setupSOS: setup, records: recs,
+				english: eng,
+				kind:    "lower",
+				maskedSOS: []string{
+					"for each row in " + col + ":",
+					"  when status of row is $STR0:",
+					"    set total of row to $NUM0",
+				},
+			}
+		}
+		newVal := pick(rng, []string{"urgent", "high", "escalated", "reviewed"})
+		tmpl := pick(rng, []string{
+			"Set the priority field to %s for each matching item in %s.",
+			"Update priority to %s on every row in %s.",
+		})
+		return rawExample{
+			tier: "v6_blind_office", category: "cond_mutate_str", setupSOS: setup, records: recs,
+			english: fmt.Sprintf(tmpl, newVal, col),
+			kind:    "lower",
+			maskedSOS: []string{
+				"for each item in " + col + ":",
+				"  set priority of item to $STR0",
+			},
+		}
+
+	case 5: // Percentage / margin calculation over CSV column
+		inFile := pick(rng, csvFiles)
+		col := pick(rng, []string{"sales", "orders", "invoices"})
+		nf := pick(rng, []string{"total", "amount", "price"})
+		pct := pick(rng, []int{10, 12, 15, 20, 25})
+		recs := map[string][]string{col: {"customer", "id", "status", nf}}
+		tmpl := pick(rng, []string{
+			"Take the %s field from %s, apply a %d percent margin calculation, and show the resulting numbers.",
+			"Read %s and print %d percent of %s for each row.",
+		})
+		var eng string
+		if strings.HasPrefix(tmpl, "Take") {
+			eng = fmt.Sprintf(tmpl, nf, quoteOrBareFile(rng, inFile), pct)
+		} else {
+			eng = fmt.Sprintf(tmpl, quoteOrBareFile(rng, inFile), pct, nf)
+		}
+		return rawExample{
+			tier: "v6_blind_office", category: "percent_margin", records: recs,
+			english: eng,
+			kind:    "lower",
+			maskedSOS: []string{
+				"read $STR0 as csv called " + col,
+				"for each row in " + col + ":",
+				fmt.Sprintf("  show round (row.%s * ($NUM0 / 100)) to 2 decimals", nf),
+			},
+		}
+
+	case 6: // Unique customer extraction + count or clean dedup
+		inFile := pick(rng, jsonFiles)
+		col := pick(rng, []string{"orders", "sales", "tickets", "customers"})
+		f := pick(rng, []string{"customer", "owner", "region", "category"})
+		outVar := pick(rng, []string{"unique_customers", "unique_owners", "unique_values"})
+		recs := map[string][]string{col: {"customer", "id", "owner", "region", "status", "total"}}
+		tmpl := pick(rng, []string{
+			"Read %s, collect unique %s values called %s, and print the count.",
+			"Remove duplicate %s entries from %s into %s and show how many are unique.",
+		})
+		var eng string
+		if strings.HasPrefix(tmpl, "Read") {
+			eng = fmt.Sprintf(tmpl, quoteOrBareFile(rng, inFile), f, outVar)
+		} else {
+			eng = fmt.Sprintf(tmpl, f, quoteOrBareFile(rng, inFile), outVar)
+		}
+		return rawExample{
+			tier: "v6_blind_office", category: "unique_extract", records: recs,
+			english: eng,
+			kind:    "lower",
+			maskedSOS: []string{
+				"read $STR0 as json called " + col,
+				fmt.Sprintf("make %s unique %s in %s", outVar, f, col),
+				"show count of " + outVar,
+			},
+		}
+
+	case 7: // Missing-file fallback to secondary CSV/JSON file
+		f1, f2 := pickTwo(rng, csvFiles)
+		col := pick(rng, []string{"sales", "rows", "records", "adjustments"})
+		msg := pick(rng, []string{"fallback used", "using backup file", "primary file missing"})
+		tmpl := pick(rng, []string{
+			"Try to read %s as csv called %s. If it does not exist, fall back to reading %s and print %s.",
+			"Attempt to load %s into %s as csv, and on failure show %s and read %s as csv instead.",
+		})
+		var eng string
+		var lines []string
+		if strings.HasPrefix(tmpl, "Try") {
+			eng = fmt.Sprintf(tmpl, quoteOrBareFile(rng, f1), col, quoteOrBareFile(rng, f2), quoteLit(rng, msg))
+			lines = []string{
+				"read $STR0 as csv called " + col,
+				"  on failure:",
+				"    show $STR2",
+				"    read $STR1 as csv called " + col,
+				"    recover",
+			}
+		} else {
+			eng = fmt.Sprintf(tmpl, quoteOrBareFile(rng, f1), col, quoteLit(rng, msg), quoteOrBareFile(rng, f2))
+			lines = []string{
+				"read $STR0 as csv called " + col,
+				"  on failure:",
+				"    show $STR1",
+				"    read $STR2 as csv called " + col,
+				"    recover",
+			}
+		}
+		return rawExample{
+			tier: "v6_blind_office", category: "fallback_file",
+			english:   eng,
+			kind:      "lower",
+			maskedSOS: lines,
+		}
+
+	case 8: // Pronoun noun-phrase follow-up ("those paid rows", "the matching rows")
+		col := pick(rng, []string{"sales", "orders", "invoices", "tickets"})
+		nf := pick(rng, []string{"total", "amount", "price"})
+		st := pick(rng, []string{"paid", "open", "pending", "approved"})
+		setup := fmt.Sprintf(`read "%s.csv" as csv called %s`, col, col)
+		recs := map[string][]string{col: {"customer", "id", "region", "status", nf}}
+		if rng.Intn(2) == 0 {
+			tmpl := pick(rng, []string{
+				"Keep only the rows where status is %s and sort them from highest %s to lowest.",
+				"Filter to rows where status is %s and sort by %s descending.",
+			})
+			return rawExample{
+				tier: "v6_blind_office", category: "pronoun_filter_sort", setupSOS: setup, records: recs,
+				english: fmt.Sprintf(tmpl, st, nf),
+				kind:    "lower",
+				maskedSOS: []string{
+					fmt.Sprintf("keep %s where status is $STR0", col),
+					fmt.Sprintf("sort %s by %s descending", col, nf),
+				},
+			}
+		}
+		tmpl := pick(rng, []string{
+			"Add up the %s column of those rows and print the sum.",
+			"Sum the %s of those matching rows and show it.",
+		})
+		return rawExample{
+			tier: "v6_blind_office", category: "pronoun_sum", setupSOS: setup, records: recs,
+			english:   fmt.Sprintf(tmpl, nf),
+			kind:      "lower",
+			maskedSOS: []string{fmt.Sprintf("show sum of %s in %s", nf, col)},
+		}
+
+	case 9: // Create folder + group + save summary
+		dir := pick(rng, []string{"reports", "weekly_reports", "exports", "out"})
+		inFile := pick(rng, jsonFiles)
+		col := pick(rng, []string{"orders", "tickets", "invoices"})
+		f := pick(rng, []string{"customer", "status", "priority", "region"})
+		outFile := dir + "/summary.json"
+		recs := map[string][]string{col: {"customer", "id", "priority", "region", "status", "total"}}
+		tmpl := pick(rng, []string{
+			"Create a new folder called %s, read %s into %s, group by %s, and save as json in %s.",
+			"Make folder %s, load %s as %s, group %s by %s, and write the groups as json to %s.",
+		})
+		var eng string
+		if strings.HasPrefix(tmpl, "Create") {
+			eng = fmt.Sprintf(tmpl, quoteLit(rng, dir), quoteOrBareFile(rng, inFile), col, f, quoteOrBareFile(rng, outFile))
+		} else {
+			eng = fmt.Sprintf(tmpl, quoteLit(rng, dir), quoteOrBareFile(rng, inFile), col, col, f, quoteOrBareFile(rng, outFile))
+		}
+		return rawExample{
+			tier: "v6_blind_office", category: "folder_group_save", records: recs,
+			english: eng,
+			kind:    "lower",
+			maskedSOS: []string{
+				"create folder $STR0 if missing",
+				"read $STR1 as json called " + col,
+				fmt.Sprintf("group %s by %s called grouped", col, f),
+				"save grouped as json in $STR2",
+			},
+		}
+
+	case 10: // Event log dual-counter loop
+		col := pick(rng, []string{"events", "logs", "entries"})
+		setup := fmt.Sprintf(`read "%s.jsonl" as lines of json called %s`, col, col)
+		recs := map[string][]string{col: {"level", "msg", "timestamp"}}
+		v1, v2 := "ERROR", "WARN"
+		if rng.Intn(2) == 0 {
+			v1, v2 = "error", "warning"
+		}
+		tmpl := pick(rng, []string{
+			"Count how many entries have level equal to %s and how many have level equal to %s.",
+			"Keep counters for %s and %s levels across %s.",
+		})
+		var eng string
+		if strings.HasPrefix(tmpl, "Count") {
+			eng = fmt.Sprintf(tmpl, v1, v2)
+		} else {
+			eng = fmt.Sprintf(tmpl, quoteLit(rng, v1), quoteLit(rng, v2), col)
+		}
+		return rawExample{
+			tier: "v6_blind_office", category: "dual_counter", setupSOS: setup, records: recs,
+			english: eng,
+			kind:    "lower",
+			maskedSOS: []string{
+				"make count_a 0",
+				"make count_b 0",
+				"for each entry in " + col + ":",
+				"  when level of entry is $STR0:",
+				"    assign count_a count_a + 1",
+				"  when level of entry is $STR1:",
+				"    assign count_b count_b + 1",
+			},
+		}
+
+	default: // Schema-grounded field alias resolution (RECORDS header tells exact field name!)
+		if rng.Intn(2) == 0 {
+			inFile := pick(rng, jsonlFiles)
+			phrase := pick(rng, []string{"database timeout", "connection refused", "disk full", "auth failed"})
+			recs := map[string][]string{"events": {"level", "msg", "timestamp"}}
+			tmpl := pick(rng, []string{
+				"Search through %s for any messages containing %s and count the occurrences.",
+				"Read %s and find all entries whose message contains %s, then show the count.",
+			})
+			return rawExample{
+				tier: "v6_blind_office", category: "schema_grounded_jsonl", records: recs,
+				english: fmt.Sprintf(tmpl, quoteOrBareFile(rng, inFile), phrase),
+				kind:    "lower",
+				maskedSOS: []string{
+					"read $STR0 as lines of json called events",
+					"keep events where msg contains $STR1",
+					"show count of events",
+				},
+			}
+		}
+		inFile := pick(rng, jsonFiles)
+		n := pick(rng, []int{200, 500, 1000})
+		recs := map[string][]string{"orders": {"customer", "id", "priority", "status", "total"}}
+		tmpl := pick(rng, []string{
+			"Loop through all orders in %s. If the total is greater than %d, print the customer name and order id.",
+			"Read %s and for each order with total above %d, show its customer name and order id.",
+		})
+		return rawExample{
+			tier: "v6_blind_office", category: "schema_grounded_loop", records: recs,
+			english: fmt.Sprintf(tmpl, quoteOrBareFile(rng, inFile), n),
+			kind:    "lower",
+			maskedSOS: []string{
+				"read $STR0 as json called orders",
+				"for each item in orders:",
+				"  when total of item > $NUM0:",
+				`    show "{item.customer} {item.id}"`,
+			},
+		}
+	}
+}
+
 

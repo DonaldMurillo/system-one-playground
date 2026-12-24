@@ -2,6 +2,8 @@ package sos
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -353,14 +355,98 @@ func TestPreQuoteUnquotedValuesAndSanitizeNeuralLines(t *testing.T) {
 	cleaned, err := sanitizeNeuralLines([]string{
 		"read orders as json called orders",
 		"keep orders where total > 100",
-	}, sc)
+	}, sc, "")
 	if err != nil || len(cleaned) != 1 || cleaned[0] != "keep orders where total > 100" {
 		t.Fatalf("expected redundant self-read stripped, got %v err=%v", cleaned, err)
 	}
 
-	csvFixed, err := sanitizeNeuralLines([]string{`read "sales.csv" as json called sales`}, nil)
+	csvFixed, err := sanitizeNeuralLines([]string{`read "sales.csv" as json called sales`}, nil, "")
 	if err != nil || len(csvFixed) != 1 || csvFixed[0] != `read "sales.csv" as csv called sales` {
 		t.Fatalf("expected .csv read format fixed to csv, got %v err=%v", csvFixed, err)
 	}
-}
 
+	// 3. Grammar-slip repairs: find->keep, create <dir> folder, bare aggregate in activeCol.
+	findFixed, err := sanitizeNeuralLines([]string{`find orders where status is "pending"`}, sc, "")
+	if err != nil || findFixed[0] != `keep orders where status is "pending"` {
+		t.Fatalf("expected find->keep repair, got %v err=%v", findFixed, err)
+	}
+	folderFixed, err := sanitizeNeuralLines([]string{`create reports folder if missing`}, nil, "")
+	if err != nil || folderFixed[0] != `create folder "reports" if missing` {
+		t.Fatalf("expected create folder repair, got %v err=%v", folderFixed, err)
+	}
+	aggFixed, err := sanitizeNeuralLines([]string{`show average of total`}, sc, "")
+	if err != nil || aggFixed[0] != `show average of total in orders` {
+		t.Fatalf("expected bare aggregate repair, got %v err=%v", aggFixed, err)
+	}
+
+	// 4. Local disk schema peeking and field alias grounding (FL05 & FL09).
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(`{"level":"ERROR","msg":"database timeout","timestamp":"2026-01-01T00:00:00Z"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "orders.json"), []byte(`[{"id":"o1","customer":"Ada","total":600}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fields := peekLocalFileSchema(dir, `"events.jsonl"`)
+	if strings.Join(fields, ",") != "level,msg,timestamp" {
+		t.Fatalf("unexpected peeked jsonl schema: %v", fields)
+	}
+	groundedEvents, err := sanitizeNeuralLines([]string{
+		`read "events.jsonl" as lines of json called events`,
+		`keep events where message contains "database timeout"`,
+	}, nil, dir)
+	if err != nil || groundedEvents[1] != `keep events where msg contains "database timeout"` {
+		t.Fatalf("expected message->msg grounding, got %v err=%v", groundedEvents, err)
+	}
+	groundedOrders, err := sanitizeNeuralLines([]string{
+		`read "orders.json" as json called orders`,
+		`for each item in orders:`,
+		`  show "{item.customer} {item.order}"`,
+	}, nil, dir)
+	if err != nil || groundedOrders[2] != `  show "{item.customer} {item.id}"` {
+		t.Fatalf("expected item.order->item.id grounding, got %v err=%v", groundedOrders, err)
+	}
+
+	// 5. Round 3 blind regressions: lowercase assignee, "have the status", "mentioning",
+	// .json read/save format, bare folder creation, multi-show splitting, bare RHS quoting,
+	// missing file read prepend, double-in aggregate, stop processing, remove duplicates, make unique.
+	m4 := MaskEnglishLiterals("Count tickets in tickets.json that have the status open and are assigned to alice, mentioning timeout.")
+	if len(m4.Strings) != 4 || m4.Strings[1] != `"open"` || m4.Strings[2] != `"alice"` || m4.Strings[3] != `"timeout"` {
+		t.Fatalf("unexpected Round 3 mask strings: %v (masked=%q)", m4.Strings, m4.Masked)
+	}
+
+	r3, err := sanitizeNeuralLines([]string{
+		`create reports if missing`,
+		`create folder q4_exports if missing`,
+		`read "orders.json" as csv called orders`,
+		`keep orders where status is not closed and owner is alice`,
+		`remove duplicates from orders`,
+		`make unique customer in orders`,
+		`show unique customer, show round (average of total in order in orders) to 2 decimals`,
+		`save orders as csv in "out.json"`,
+	}, nil, dir)
+	if err != nil {
+		t.Fatalf("unexpected Round 3 sanitize error: %v", err)
+	}
+	wantR3 := []string{
+		`create folder "reports" if missing`,
+		`create folder "q4_exports" if missing`,
+		`read "orders.json" as json called orders`,
+		`keep orders where status is not "closed" and owner is "alice"`,
+		`make orders unique items of orders`,
+		`make unique_customer unique customer in orders`,
+		`show unique_customer`,
+		`show round (average of total in orders) to 2 decimals`,
+		`save orders as json in "out.json"`,
+	}
+	if strings.Join(r3, "\n") != strings.Join(wantR3, "\n") {
+		t.Fatalf("Round 3 sanitize mismatch:\ngot:\n%s\nwant:\n%s", strings.Join(r3, "\n"), strings.Join(wantR3, "\n"))
+	}
+
+	prepended, err := sanitizeNeuralLines([]string{
+		`keep sales where region is West`,
+	}, nil, dir, `"sales.csv"`, `"west_sales.csv"`)
+	if err != nil || len(prepended) != 2 || prepended[0] != `read "sales.csv" as csv called sales` || prepended[1] != `keep sales where region is "West"` {
+		t.Fatalf("expected missing read prepended + bare RHS quoted, got %v err=%v", prepended, err)
+	}
+}
