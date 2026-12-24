@@ -362,6 +362,101 @@ func (r *runtime) resolvePathString(v string) (string, error) {
 	}
 	return filepath.Join(r.opts.Dir, v), nil
 }
+func (r *runtime) recordDryRun(line int, kind, target, format string, size int, summary string) {
+	if r.result == nil {
+		return
+	}
+	rel := target
+	if r.opts.Dir != "" && filepath.IsAbs(target) {
+		if rp, err := filepath.Rel(r.opts.Dir, target); err == nil && !strings.HasPrefix(rp, "..") {
+			rel = filepath.ToSlash(rp)
+		}
+	}
+	eff := PlannedEffect{
+		Line:    line,
+		Kind:    kind,
+		Target:  rel,
+		Format:  format,
+		Bytes:   size,
+		Summary: summary,
+	}
+	r.result.PlannedEffects = append(r.result.PlannedEffects, eff)
+	r.trace(Trace{Line: line, Decision: "dry-run", Reason: summary, Answer: rel})
+}
+
+func (r *runtime) executeRetry(s *Statement, hasOtherwise bool) error {
+	m := match("retry", s.Text)
+	if m == nil {
+		return fmt.Errorf("invalid retry statement")
+	}
+	v, e := r.eval(m[1], nil)
+	if e != nil {
+		return e
+	}
+	nFloat, ok := v.(float64)
+	if !ok {
+		return fmt.Errorf("retry count must be a number")
+	}
+	maxAttempts := int(nFloat)
+	if maxAttempts < 1 {
+		maxAttempts = 1
+	}
+	if maxAttempts > 100 {
+		maxAttempts = 100
+	}
+	var waitDur time.Duration
+	if m[2] != "" {
+		wv, we := r.eval(m[2], nil)
+		if we != nil {
+			return we
+		}
+		d, de := durationArgument(wv)
+		if de != nil {
+			return de
+		}
+		waitDur = d
+	}
+	oldAttempt, hadAttempt := r.env["attempt"]
+	defer func() {
+		if hadAttempt {
+			r.env["attempt"] = oldAttempt
+		} else {
+			delete(r.env, "attempt")
+		}
+	}()
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if err := r.tick(); err != nil {
+			return err
+		}
+		r.env["attempt"] = float64(attempt)
+		err := r.block(s.Body)
+		if err == nil {
+			r.condition = true
+			return nil
+		}
+		var ret returnValue
+		var exit interface{ ExitCode() int }
+		if errors.As(err, &ret) || errors.As(err, &exit) || r.ctx.Err() != nil {
+			return err
+		}
+		lastErr = err
+		if attempt < maxAttempts && waitDur > 0 && !r.opts.DryRun {
+			if err := r.clock.Sleep(r.ctx, waitDur); err != nil {
+				return err
+			}
+		}
+	}
+	r.condition = false
+	if lastErr != nil {
+		r.env["last_error"] = lastErr.Error()
+	}
+	if hasOtherwise {
+		return nil
+	}
+	return lastErr
+}
+
 func (r *runtime) list(name string) ([]any, error) {
 	v, ok := r.env[name]
 	if !ok {
@@ -386,7 +481,13 @@ func (r *runtime) block(sts []*Statement) error {
 				return err
 			}
 		}
-		err := r.execute(s)
+		var err error
+		if s.Kind == "retry" {
+			hasOtherwise := i+1 < len(sts) && sts[i+1].Kind == "otherwise"
+			err = r.executeRetry(s, hasOtherwise)
+		} else {
+			err = r.execute(s)
+		}
 		if err != nil {
 			var ret returnValue
 			var stopReading stopReadingValue
@@ -458,7 +559,7 @@ func (r *runtime) block(sts []*Statement) error {
 				}
 			}
 		}
-		if s.Kind == "when" && i+1 < len(sts) && sts[i+1].Kind == "otherwise" { // condition is captured by execute, not evaluated twice
+		if (s.Kind == "when" || s.Kind == "retry") && i+1 < len(sts) && sts[i+1].Kind == "otherwise" { // condition is captured by execute, not evaluated twice
 			if !r.condition {
 				if e := r.block(sts[i+1].Body); e != nil {
 					return e
@@ -2126,6 +2227,15 @@ func (r *runtime) execute(s *Statement) error {
 		if e != nil {
 			return e
 		}
+		if r.opts.DryRun {
+			r.recordDryRun(s.Line, "save_sheets", path, "xlsx", len(data), fmt.Sprintf("would save multi-sheet xlsx %s (%d bytes)", filepath.Base(path), len(data)))
+			return nil
+		}
+		if dir := filepath.Dir(path); dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				return err
+			}
+		}
 		flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 		for _, h := range s.Body {
 			if h.Kind == "handler" && h.Text == "on existing replace" {
@@ -2187,6 +2297,15 @@ func (r *runtime) execute(s *Statement) error {
 		}
 		if e != nil {
 			return e
+		}
+		if r.opts.DryRun {
+			r.recordDryRun(s.Line, "save", path, m[2], len(data), fmt.Sprintf("would save %s (%s, %d bytes)", filepath.Base(path), m[2], len(data)))
+			return nil
+		}
+		if dir := filepath.Dir(path); dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				return err
+			}
 		}
 		flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 		for _, h := range s.Body {
@@ -2257,6 +2376,13 @@ func (r *runtime) execute(s *Statement) error {
 		default:
 			return fmt.Errorf("zip requires a file path, folder path, or list of paths")
 		}
+		if r.opts.DryRun {
+			r.recordDryRun(s.Line, "zip", dstPath, "zip", 0, fmt.Sprintf("would create zip archive %s from %d input(s)", filepath.Base(dstPath), len(resolved)))
+			if m[3] != "" {
+				r.env[m[3]] = float64(len(resolved))
+			}
+			return nil
+		}
 		count, e := createZipArchive(r.opts.Dir, resolved, dstPath)
 		if e != nil {
 			return e
@@ -2273,6 +2399,13 @@ func (r *runtime) execute(s *Statement) error {
 		destDir, e := r.path(m[2])
 		if e != nil {
 			return e
+		}
+		if r.opts.DryRun {
+			r.recordDryRun(s.Line, "unzip", destDir, "zip", 0, fmt.Sprintf("would extract %s into %s", filepath.Base(srcPath), destDir))
+			if m[3] != "" {
+				r.env[m[3]] = []any{}
+			}
+			return nil
 		}
 		files, e := extractZipArchive(srcPath, destDir)
 		if e != nil {
@@ -2294,6 +2427,10 @@ func (r *runtime) execute(s *Statement) error {
 		storePath, e := r.path(m[3])
 		if e != nil {
 			return e
+		}
+		if r.opts.DryRun {
+			r.recordDryRun(s.Line, "kv_store", storePath, "json", 0, fmt.Sprintf("would store key %q in %s", key, filepath.Base(storePath)))
+			return nil
 		}
 		return kvStoreSet(storePath, key, val)
 	case "kvLoad":
@@ -2380,6 +2517,9 @@ func (r *runtime) execute(s *Statement) error {
 		childRes, childErr := Run(r.ctx, childProg, childOpts)
 		if childErr != nil {
 			return fmt.Errorf("run script %s: %w", filepath.Base(scriptPath), childErr)
+		}
+		if r.result != nil && childRes != nil && len(childRes.PlannedEffects) > 0 {
+			r.result.PlannedEffects = append(r.result.PlannedEffects, childRes.PlannedEffects...)
 		}
 		if m[2] != "" {
 			r.env[m[2]] = map[string]any{
@@ -2540,12 +2680,22 @@ func (r *runtime) executeFileForm(s *Statement, m []string) error {
 	case "readFile":
 		return call("read_text", []string{m[1]}, m[2])
 	case "writeFile":
+		if r.opts.DryRun {
+			p, _ := r.path(m[3])
+			r.recordDryRun(s.Line, "write_file", p, "text", 0, fmt.Sprintf("would write file %s", filepath.Base(p)))
+			return nil
+		}
 		action := "write_text"
 		if m[2] != "" {
 			action = "write_text_atomically"
 		}
 		return call(action, []string{m[3], m[1], quotedText(policy)}, "")
 	case "appendFile":
+		if r.opts.DryRun {
+			p, _ := r.path(m[2])
+			r.recordDryRun(s.Line, "append_file", p, "text", 0, fmt.Sprintf("would append to %s", filepath.Base(p)))
+			return nil
+		}
 		return call("append_text", []string{m[2], m[1]}, "")
 	case "checkExists":
 		return call("exists", []string{m[2]}, m[3])
@@ -2573,6 +2723,11 @@ func (r *runtime) executeFileForm(s *Statement, m []string) error {
 		}
 		return open("watch", []string{m[1], include, exclude, "[]", strconv.Itoa(watchDepth), boolExpr}, m[3])
 	case "copyEntry":
+		if r.opts.DryRun {
+			dst, _ := r.path(m[3])
+			r.recordDryRun(s.Line, "copy", dst, "", 0, fmt.Sprintf("would copy to %s", filepath.Base(dst)))
+			return nil
+		}
 		action := "copy_file"
 		args := []string{m[2], m[3], quotedText(policy)}
 		if m[1] == "folder" {
@@ -2581,8 +2736,18 @@ func (r *runtime) executeFileForm(s *Statement, m []string) error {
 		}
 		return call(action, args, "")
 	case "moveEntry":
+		if r.opts.DryRun {
+			dst, _ := r.path(m[3])
+			r.recordDryRun(s.Line, "move", dst, "", 0, fmt.Sprintf("would move to %s", filepath.Base(dst)))
+			return nil
+		}
 		return call("move", []string{m[2], m[3], quotedText(policy)}, "")
 	case "folder", "createFoldersThrough":
+		if r.opts.DryRun {
+			dst, _ := r.path(m[1])
+			r.recordDryRun(s.Line, "create_folder", dst, "", 0, fmt.Sprintf("would create folder %s", dst))
+			return nil
+		}
 		pathExpr := m[1]
 		action := "create_folders"
 		if s.Kind == "folder" {
@@ -2590,10 +2755,25 @@ func (r *runtime) executeFileForm(s *Statement, m []string) error {
 		}
 		return call(action, []string{pathExpr}, "")
 	case "removeFile":
+		if r.opts.DryRun {
+			dst, _ := r.path(m[1])
+			r.recordDryRun(s.Line, "remove", dst, "", 0, fmt.Sprintf("would remove file %s", filepath.Base(dst)))
+			return nil
+		}
 		return call("remove_file", []string{m[1]}, "")
 	case "removeEmptyFolder":
+		if r.opts.DryRun {
+			dst, _ := r.path(m[1])
+			r.recordDryRun(s.Line, "remove", dst, "", 0, fmt.Sprintf("would remove empty folder %s", dst))
+			return nil
+		}
 		return call("remove_folder", []string{m[1]}, "")
 	case "removeFolder":
+		if r.opts.DryRun {
+			dst, _ := r.path(m[1])
+			r.recordDryRun(s.Line, "remove", dst, "", 0, fmt.Sprintf("would remove folder %s", dst))
+			return nil
+		}
 		return call("remove_folder_recursively", []string{m[1]}, "")
 	}
 	return fmt.Errorf("unsupported filesystem construction %q", s.Kind)

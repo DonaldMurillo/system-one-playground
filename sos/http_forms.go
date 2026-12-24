@@ -530,6 +530,44 @@ func (r *runtime) runHTTPCall(s *Statement, m []string) error {
 	case "httpReadBody":
 		args = []string{m[2]}
 	}
+	if r.opts.DryRun && (s.Kind == "httpPost" || s.Kind == "httpRequest") {
+		method := "POST"
+		targetURL := ""
+		if s.Kind == "httpPost" {
+			if u, err := r.text(m[2]); err == nil {
+				targetURL = u
+			}
+		} else {
+			method = "GET"
+			if u, err := r.text(m[1]); err == nil {
+				targetURL = u
+			}
+			for _, field := range s.Body {
+				if field.Kind != "field" {
+					continue
+				}
+				if key, val, ok := httpRequestOptionParts(field.Text); ok && key == "method" {
+					if mv, err := r.text(val); err == nil && strings.TrimSpace(mv) != "" {
+						method = strings.ToUpper(strings.TrimSpace(mv))
+					}
+				}
+			}
+		}
+		if method != "GET" && method != "HEAD" && method != "OPTIONS" {
+			r.recordDryRun(s.Line, "http_mutation", targetURL, method, 0, fmt.Sprintf("would send %s %s", method, targetURL))
+			if called != "" {
+				r.env[called] = map[string]any{
+					"status":  float64(200),
+					"ok":      true,
+					"dry_run": true,
+					"method":  method,
+					"url":     targetURL,
+					"body":    "",
+				}
+			}
+			return nil
+		}
+	}
 	mod, _ := stdModule("std/http")
 	if e := r.callModule(s, mod, action, "http."+action, args, called); e != nil {
 		return e

@@ -206,6 +206,38 @@ func (g *IntentGraph) planComposableClauses(nodes *[]*semNode, dir string) {
 		return
 	}
 
+	if cfLines, cfReason, ok := compileControlFlowEnglish(joined, dir); ok {
+		if _, err := validateNeuralLoweringLines(cfLines); err == nil {
+			head := list[0]
+			if headNd := g.NodeAtLine(head.line.num); headNd != nil {
+				headNd.Role = "pipeline.control_flow"
+				headNd.Status = IntentSettled
+				headNd.Lowering = cfLines
+				headNd.Trace = IntentTrace{
+					Stage:      "control_flow",
+					Confidence: 1.0,
+					Reason:     cfReason,
+				}
+				for _, tail := range list[1:] {
+					head.extraLines = append(head.extraLines, tail.line.num)
+					if tnd := g.NodeAtLine(tail.line.num); tnd != nil {
+						tnd.Role = "workflow.step"
+						tnd.Status = IntentSettled
+						tnd.Lowering = nil
+						tnd.Trace = IntentTrace{
+							Stage:      "control_flow",
+							Confidence: 1.0,
+							Reason:     fmt.Sprintf("composed into control-flow workflow at line %d", head.line.num),
+						}
+						g.AddEdge(tnd.ID, headNd.ID, EdgeFlowsTo, "control_flow_step")
+					}
+				}
+				*nodes = []*semNode{head}
+				return
+			}
+		}
+	}
+
 	clauses := splitEnglishIntoClauses(joined)
 	if len(clauses) < 2 {
 		return
