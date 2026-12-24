@@ -74,7 +74,147 @@ var (
 	neuralNumberTokenRe   = regexp.MustCompile(`^-?\d+(?:\.\d+)?`)
 	neuralBareFilenameRe  = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-]+\.(?:json|jsonl|ndjson|csv|tsv|txt|log|md|yaml|yml|toml|xml|sos)\b`)
 	neuralPlaceholderRe   = regexp.MustCompile(`\$(STR|DUR|NUM)(\d+)`)
+
+	// Unquoted natural-English enum/value patterns (applied only to unquoted
+	// segments of English prose before literal masking).
+	unquotedFieldCmpRe = regexp.MustCompile(`(?i)\b(status|priority|region|level|tier|state|stage|category)\s+(is(?:\s+not)?|equals?|equal\s+to|==|!=)\s+([A-Za-z][A-Za-z0-9_-]*)(?:\s+(or|nor)\s+([A-Za-z][A-Za-z0-9_-]*))?\b`)
+	unquotedAssignedRe = regexp.MustCompile(`\b(assigned\s+to|owned\s+by)\s+([A-Z][A-Za-z0-9_-]*)\b`)
+	unquotedHasFieldRe = regexp.MustCompile(`(?i)\b(have|has|with)\s+(status|priority|region|level|tier|state)\s+([A-Za-z][A-Za-z0-9_-]*)\b`)
+	unquotedSetFieldRe = regexp.MustCompile(`(?i)\b(set|change|update|mark)\s+(the\s+)?(status|priority|region|level|tier|owner|state)(\s+field)?\s+(of\s+[A-Za-z_][A-Za-z0-9_]*\s+)?(to|as)\s+([A-Za-z][A-Za-z0-9_-]*)\b`)
+	unquotedContainsRe = regexp.MustCompile(`(?i)\b(containing|contains)\s+([A-Za-z][A-Za-z0-9_-]*(?:\s+[A-Za-z][A-Za-z0-9_-]*){0,3}?)(\s+(?:and|or|then|in|from|to|so|while|for|as|,|\.)|[,.?!]?$)`)
 )
+
+func isReservedNonLiteralWord(w string) bool {
+	switch strings.ToLower(strings.TrimSpace(w)) {
+	case "", "true", "false", "null", "nil", "none", "not", "empty", "missing", "blank",
+		"any", "all", "a", "an", "the", "this", "that", "these", "those", "it", "them",
+		"equal", "equals", "still", "over", "under", "above", "below", "at", "greater",
+		"less", "between", "neither", "either", "in", "of", "on", "off", "by", "to", "from",
+		"higher", "lower", "more", "same", "different", "changed", "unchanged", "present",
+		"absent", "set", "defined", "valid", "invalid", "numeric", "text", "string", "number",
+		"field", "value", "item", "items", "row", "rows", "record", "records", "key", "keys",
+		"anyone", "someone", "nobody", "everyone", "their", "its", "our", "my", "your",
+		"is", "are", "was", "were", "be", "being", "been", "and", "or", "nor", "if", "when":
+		return true
+	}
+	return false
+}
+
+// preQuoteUnquotedEnglishValues wraps unambiguous bare enum/string values in
+// unquoted segments of English prose (e.g. "status is pending" ->
+// `status is "pending"`, "assigned to Alice" -> `assigned to "Alice"`,
+// "containing database timeout" -> `containing "database timeout"`) so literal
+// masking produces clean $STRk placeholders without altering quoted literals.
+func preQuoteUnquotedEnglishValues(text string) string {
+	// Only transform outside double/single quoted spans.
+	var out strings.Builder
+	out.Grow(len(text) + 16)
+	n := len(text)
+	segStart := 0
+	flush := func(end int) {
+		if end <= segStart {
+			return
+		}
+		seg := text[segStart:end]
+		seg = unquotedFieldCmpRe.ReplaceAllStringFunc(seg, func(m string) string {
+			sub := unquotedFieldCmpRe.FindStringSubmatch(m)
+			if len(sub) < 4 || isReservedNonLiteralWord(sub[3]) {
+				return m
+			}
+			res := sub[1] + " " + sub[2] + ` "` + sub[3] + `"`
+			if sub[4] != "" && sub[5] != "" {
+				if isReservedNonLiteralWord(sub[5]) {
+					res += " " + sub[4] + " " + sub[5]
+				} else {
+					res += " " + sub[4] + ` "` + sub[5] + `"`
+				}
+			}
+			return res
+		})
+		seg = unquotedAssignedRe.ReplaceAllStringFunc(seg, func(m string) string {
+			sub := unquotedAssignedRe.FindStringSubmatch(m)
+			if len(sub) < 3 || isReservedNonLiteralWord(sub[2]) {
+				return m
+			}
+			return sub[1] + ` "` + sub[2] + `"`
+		})
+		seg = unquotedHasFieldRe.ReplaceAllStringFunc(seg, func(m string) string {
+			sub := unquotedHasFieldRe.FindStringSubmatch(m)
+			if len(sub) < 4 || isReservedNonLiteralWord(sub[3]) {
+				return m
+			}
+			return sub[1] + " " + sub[2] + ` "` + sub[3] + `"`
+		})
+		seg = unquotedSetFieldRe.ReplaceAllStringFunc(seg, func(m string) string {
+			sub := unquotedSetFieldRe.FindStringSubmatch(m)
+			if len(sub) < 8 || isReservedNonLiteralWord(sub[7]) {
+				return m
+			}
+			return sub[1] + " " + sub[2] + sub[3] + sub[4] + " " + sub[5] + sub[6] + ` "` + sub[7] + `"`
+		})
+		seg = unquotedContainsRe.ReplaceAllStringFunc(seg, func(m string) string {
+			sub := unquotedContainsRe.FindStringSubmatch(m)
+			if len(sub) < 4 {
+				return m
+			}
+			phrase := strings.TrimSpace(sub[2])
+			words := strings.Fields(phrase)
+			if len(words) == 0 || isReservedNonLiteralWord(words[0]) {
+				return m
+			}
+			return sub[1] + ` "` + phrase + `"` + sub[3]
+		})
+		out.WriteString(seg)
+	}
+	for i := 0; i < n; {
+		ch := text[i]
+		if ch == '"' {
+			flush(i)
+			start := i
+			i++
+			for i < n {
+				if text[i] == '\\' && i+1 < n {
+					i += 2
+					continue
+				}
+				if text[i] == '"' {
+					i++
+					break
+				}
+				i++
+			}
+			out.WriteString(text[start:i])
+			segStart = i
+			continue
+		}
+		if ch == '\'' && (i == 0 || !isMaskWordByte(text[i-1])) {
+			j := i + 1
+			closed := false
+			for j < n {
+				if text[j] == '\\' && j+1 < n {
+					j += 2
+					continue
+				}
+				if text[j] == '\'' && (j+1 == n || !isMaskWordByte(text[j+1])) {
+					j++
+					closed = true
+					break
+				}
+				j++
+			}
+			if closed {
+				flush(i)
+				out.WriteString(text[i:j])
+				i = j
+				segStart = i
+				continue
+			}
+		}
+		i++
+	}
+	flush(n)
+	return out.String()
+}
 
 func isMaskWordByte(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
@@ -82,9 +222,11 @@ func isMaskWordByte(b byte) bool {
 
 // MaskEnglishLiterals deterministically replaces double-quoted strings,
 // standalone single-quoted literals (excluding contractions like don't / it's),
-// bare filenames with common data/text extensions, duration literals, and
-// numeric literals with typed placeholders ($STRk, $DURk, $NUMk).
+// bare filenames with common data/text extensions, unambiguous unquoted enum
+// values, duration literals, and numeric literals with typed placeholders
+// ($STRk, $DURk, $NUMk).
 func MaskEnglishLiterals(text string) NeuralMask {
+	text = preQuoteUnquotedEnglishValues(text)
 	var m NeuralMask
 	var out strings.Builder
 	n := len(text)
@@ -756,6 +898,11 @@ func (a *semanticAnalysis) doNeural(n *semNode, scope *semScope, parentBlock str
 				rejectReason = uerr.Error()
 				continue
 			}
+			unmasked, serr := sanitizeNeuralLines(unmasked, scope)
+			if serr != nil {
+				rejectReason = serr.Error()
+				continue
+			}
 			lastForm, verr := validateNeuralLoweringLines(unmasked)
 			if verr != nil {
 				rejectReason = verr.Error()
@@ -891,3 +1038,46 @@ func scopeForNeuralChildren(loweredLines []string, lastForm string, parent *semS
 	}
 	return child
 }
+
+// sanitizeNeuralLines cleans up known redundant model artifacts before
+// validation. In particular, if a multi-line lowering starts with a redundant
+// `read <col> as <fmt> called <col>` where <col> is already a bound collection
+// in scope (not a file path), that bogus self-read is stripped.
+func sanitizeNeuralLines(lines []string, scope *semScope) ([]string, error) {
+	if len(lines) == 0 {
+		return lines, nil
+	}
+	out := make([]string, 0, len(lines))
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if m := match("read", trimmed); len(m) >= 4 {
+			src := strings.TrimSpace(m[1])
+			format := strings.TrimSpace(m[2])
+			dst := strings.TrimSpace(m[3])
+			if scope != nil && !strings.HasPrefix(src, `"`) && scopeHasCollection(scope, src) {
+				if i == 0 && src == dst && len(lines) > 1 {
+					continue
+				}
+				return nil, fmt.Errorf("cannot read from collection %q as a file path", src)
+			}
+			// If a quoted file literal ends in .csv or .jsonl/.ndjson, ensure
+			// the read format matches the file extension instead of failing at
+			// runtime with a JSON syntax error.
+			lowerSrc := strings.ToLower(src)
+			if strings.HasPrefix(lowerSrc, `"`) && strings.HasSuffix(lowerSrc, `"`) {
+				indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+				if strings.HasSuffix(lowerSrc, `.csv"`) && format != "csv" && format != "text" {
+					line = fmt.Sprintf("%sread %s as csv called %s", indent, src, dst)
+				} else if (strings.HasSuffix(lowerSrc, `.jsonl"`) || strings.HasSuffix(lowerSrc, `.ndjson"`)) && format == "json" {
+					line = fmt.Sprintf("%sread %s as lines of json called %s", indent, src, dst)
+				}
+			}
+		}
+		out = append(out, line)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("empty lowering after sanitization")
+	}
+	return out, nil
+}
+

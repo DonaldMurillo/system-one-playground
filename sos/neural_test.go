@@ -325,3 +325,42 @@ func TestAnalyzeNeuralRejectsHallucinationAndSurfacesNeedsInfo(t *testing.T) {
 		t.Fatalf("expected hallucinated placeholder rejection, got err=%v ds=%#v", err, analysis.Diagnostics)
 	}
 }
+
+func TestPreQuoteUnquotedValuesAndSanitizeNeuralLines(t *testing.T) {
+	// 1. Unquoted comparison enums, person names, and contains phrases mask to $STRk.
+	m1 := MaskEnglishLiterals("Load orders from orders.json where status is pending and priority is high.")
+	if m1.Masked != "Load orders from $STR0 where status is $STR1 and priority is $STR2." {
+		t.Fatalf("unexpected mask: %q (strings=%v)", m1.Masked, m1.Strings)
+	}
+	if len(m1.Strings) != 3 || m1.Strings[0] != `"orders.json"` || m1.Strings[1] != `"pending"` || m1.Strings[2] != `"high"` {
+		t.Fatalf("unexpected strings: %v", m1.Strings)
+	}
+
+	m2 := MaskEnglishLiterals("Count tickets in tickets.json assigned to Alice and have status open.")
+	if len(m2.Strings) != 3 || m2.Strings[0] != `"tickets.json"` || m2.Strings[1] != `"Alice"` || m2.Strings[2] != `"open"` {
+		t.Fatalf("unexpected assigned/have mask strings: %v (masked=%q)", m2.Strings, m2.Masked)
+	}
+
+	m3 := MaskEnglishLiterals("Search events.jsonl for messages containing database timeout and count them.")
+	if len(m3.Strings) != 2 || m3.Strings[0] != `"events.jsonl"` || m3.Strings[1] != `"database timeout"` {
+		t.Fatalf("unexpected contains mask strings: %v (masked=%q)", m3.Strings, m3.Masked)
+	}
+
+	// 2. sanitizeNeuralLines strips redundant self-read on already-bound collection (P05)
+	// and fixes mismatched .csv/.jsonl read formats.
+	sc := newSemScope()
+	sc.setCollection("orders", "read")
+	cleaned, err := sanitizeNeuralLines([]string{
+		"read orders as json called orders",
+		"keep orders where total > 100",
+	}, sc)
+	if err != nil || len(cleaned) != 1 || cleaned[0] != "keep orders where total > 100" {
+		t.Fatalf("expected redundant self-read stripped, got %v err=%v", cleaned, err)
+	}
+
+	csvFixed, err := sanitizeNeuralLines([]string{`read "sales.csv" as json called sales`}, nil)
+	if err != nil || len(csvFixed) != 1 || csvFixed[0] != `read "sales.csv" as csv called sales` {
+		t.Fatalf("expected .csv read format fixed to csv, got %v err=%v", csvFixed, err)
+	}
+}
+

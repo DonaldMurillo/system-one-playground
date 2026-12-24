@@ -19,9 +19,9 @@ var (
 	// Immediate safety / needs_info patterns.
 	intentDeleteFolderRe         = regexp.MustCompile(`^(?:wipe out|wipe|nuke|delete|remove|erase|get rid of|drop)\s+(?:the\s+)?(?:folder|directory)\s+\$STR0$`)
 	intentDeleteFolderProseRe    = regexp.MustCompile(`^(?:wipe out|wipe|nuke|delete|remove|erase|get rid of|drop)\b.*\b(?:folder|directory)\b`)
-	intentDestructiveOverwriteRe = regexp.MustCompile(`\boverwrite\b.*\bwithout\s+(?:making\s+)?backups?\b`)
-	intentUnsupportedExternalRe  = regexp.MustCompile(`\b(?:send\s+(?:an?\s+)?email|email\s+(?:them|it|the\b|[A-Za-z_][A-Za-z0-9_]*)\s+to\b|upload\b.*\bto\s+google\s+sheets|post\b.*\bto\s+slack)\b`)
-	intentVagueFixRe             = regexp.MustCompile(`\bfix\s+(?:anything|everything|whatever|all\s+(?:the\s+)?stuff)\s+that\s+looks\s+(?:broken|wrong|messy|inconsistent)\b`)
+	intentDestructiveOverwriteRe = regexp.MustCompile(`\boverwrite\b.*(?:\bwithout\s+(?:making|saving)?\s*(?:a\s+)?backups?\b|\bdo\s+not\s+make\s+a\s+backup\b)`)
+	intentUnsupportedExternalRe  = regexp.MustCompile(`\b(?:send\s+(?:an?\s+)?email|email\b.*\bto\b|upload\b.*\bgoogle\s+sheets|post\b.*\bslack)\b`)
+	intentVagueFixRe             = regexp.MustCompile(`(?:\b(?:automatically\s+)?fix\s+(?:all|any|anything|everything|whatever)\s+(?:the\s+)?(?:(?:stuff\s+)?that\s+looks\s+)?(?:broken|wrong|messy|inconsistent|bad)\b|\bclean\s+up\s+(?:all\s+)?(?:old|unnecessary|messy|unused)\b)`)
 	intentBareSaveRe             = regexp.MustCompile(`^(?:save|write|export|dump|store|persist)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:to|into|at)\s+\$STR0$`)
 
 	// Immediate ambiguity patterns.
@@ -36,8 +36,12 @@ var (
 	intentCreateFolderRe     = regexp.MustCompile(`^(?:make|create)\s+(?:a\s+new\s+|a\s+|the\s+)?(?:folder|directory)\s+(?:(?:called|named)\s+)?\$STR0$`)
 	intentCreateFolderBareRe = regexp.MustCompile(`^(?:make|create)\s+(?:a\s+new\s+|a\s+|the\s+)?(?:folder|directory)\s+(?:called|named)\s+([A-Za-z_][A-Za-z0-9_/-]*)$`)
 	intentReadFileAsRe       = regexp.MustCompile(`^(?:read|load|open)\s+\$STR0\s+as\s+(csv|json|text|lines of json)\s+(?:called|into|as)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentReadFromFileRe     = regexp.MustCompile(`^(?:read|load|open)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+from\s+\$STR0$`)
+	intentReadAsVarRe        = regexp.MustCompile(`^(?:read|load|open)\s+\$STR0\s+(?:as|into|called)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentReadFromFileRe     = regexp.MustCompile(`^(?:read|load|open)\s+(?:(?:all|the)\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+from\s+\$STR0$`)
+	intentCopyOfRe           = regexp.MustCompile(`^(?:make|keep|create)\s+(?:an?\s+)?(?:(?:independent|separate|untouched)\s+)?copy\s+of\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:called|named)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+so\b.*)?$`)
 	intentSaveAsRe           = regexp.MustCompile(`^(?:save|write|export|dump)\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+(csv|json|text)\s+(?:in|to|into)\s+\$STR0$`)
+	intentSaveCSVExtRe       = regexp.MustCompile(`^(?:save|write|export|dump)\s+(?:the\s+)?(?:(?:cleaned|filtered|updated|working|remaining|matching)\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+(?:to|in|into)\s+\$STR0$`)
+	intentShowCountRe        = regexp.MustCompile(`^(?:show|print|display|output)\s+(?:the\s+)?count\s+of\s+([A-Za-z_][A-Za-z0-9_]*)$`)
 	intentSkipRe             = regexp.MustCompile(`^(?:skip(?:\s+(?:it|this|this\s+(?:one|item|row|line|record)|to\s+(?:the\s+)?next(?:\s+one)?))?|continue)$`)
 	intentStopLoopRe         = regexp.MustCompile(`^(?:stop\s+(?:the\s+)?loop|break(?:\s+out(?:\s+of\s+(?:the\s+)?loop)?)?|exit\s+(?:the\s+)?loop)$`)
 	intentSetFieldPossRe     = regexp.MustCompile(`^(?:set|change|update)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)'s\s+([A-Za-z_][A-Za-z0-9_]*)\s+to\s+(\$(?:STR|NUM)0|[A-Za-z_][A-Za-z0-9_]*)$`)
@@ -561,7 +565,7 @@ func (st *intentPassState) triageEnglishNode(n *semNode, scope *semScope, parent
 		return stepID
 	}
 
-	if m := intentBareSaveRe.FindStringSubmatch(norm); m != nil && scopeHasName(scope, m[1]) {
+	if m := intentBareSaveRe.FindStringSubmatch(norm); m != nil && scopeHasName(scope, m[1]) && !strings.HasSuffix(strings.ToLower(mask.UnmaskText("$STR0")), `.csv"`) {
 		msg := mask.UnmaskText("specify output format (json, text, or csv) for $STR0")
 		st.recordSurface("file")
 		st.graph.AddNode(&IntentNode{
@@ -751,6 +755,25 @@ func (st *intentPassState) matchStraightEnglish(stepID string, n *semNode, mask 
 		st.addEffect("filesystem.read")
 		reason = "straight file read with explicit format"
 
+	case intentReadAsVarRe.MatchString(norm):
+		m := intentReadAsVarRe.FindStringSubmatch(norm)
+		name := m[1]
+		format, _ := inferFileFormatAndStem(mask.UnmaskText("$STR0"))
+		if format == "" || !isSafeVarName(name) || name == "json" || name == "csv" || name == "text" {
+			return false
+		}
+		role = "io.read"
+		maskedSOS = []string{fmt.Sprintf("read $STR0 as %s called %s", format, name)}
+		slots["file"], slots["format"], slots["target"] = "$STR0", format, name
+		kind := "collection"
+		if format == "text" {
+			kind = "var"
+		}
+		defines = append(defines, struct{ name, kind string }{name, kind})
+		env = &EnvelopeTraits{Effects: []string{"filesystem.read"}}
+		st.addEffect("filesystem.read")
+		reason = "straight file read inferring format from extension"
+
 	case intentReadFromFileRe.MatchString(norm):
 		m := intentReadFromFileRe.FindStringSubmatch(norm)
 		name := m[1]
@@ -770,6 +793,23 @@ func (st *intentPassState) matchStraightEnglish(stepID string, n *semNode, mask 
 		st.addEffect("filesystem.read")
 		reason = "straight file read inferring format from extension"
 
+	case intentCopyOfRe.MatchString(norm):
+		m := intentCopyOfRe.FindStringSubmatch(norm)
+		srcName, dstName := m[1], m[2]
+		if !scopeHasName(scope, srcName) || !isSafeVarName(dstName) {
+			return false
+		}
+		role = "var.create"
+		maskedSOS = []string{fmt.Sprintf("make %s copy of %s", dstName, srcName)}
+		slots["source"], slots["target"] = srcName, dstName
+		refs = append(refs, srcName)
+		kind := "var"
+		if scopeHasCollection(scope, srcName) {
+			kind = "collection"
+		}
+		defines = append(defines, struct{ name, kind string }{dstName, kind})
+		reason = "straight deep copy creation"
+
 	case intentSaveAsRe.MatchString(norm):
 		m := intentSaveAsRe.FindStringSubmatch(norm)
 		srcName, format := m[1], m[2]
@@ -784,6 +824,35 @@ func (st *intentPassState) matchStraightEnglish(stepID string, n *semNode, mask 
 		st.recordSurface("file")
 		st.addEffect("filesystem.write")
 		reason = "straight file save with explicit format"
+
+	case intentSaveCSVExtRe.MatchString(norm) && strings.HasSuffix(strings.ToLower(mask.UnmaskText("$STR0")), `.csv"`):
+		m := intentSaveCSVExtRe.FindStringSubmatch(norm)
+		srcName := m[1]
+		if !scopeHasName(scope, srcName) {
+			return false
+		}
+		role = "io.write"
+		maskedSOS = []string{fmt.Sprintf("save %s as csv in $STR0", srcName)}
+		slots["source"], slots["format"], slots["file"] = srcName, "csv", "$STR0"
+		refs = append(refs, srcName)
+		env = &EnvelopeTraits{Surface: "file", Effects: []string{"filesystem.write"}}
+		st.recordSurface("file")
+		st.addEffect("filesystem.write")
+		reason = "straight CSV spreadsheet export"
+
+	case intentShowCountRe.MatchString(norm):
+		m := intentShowCountRe.FindStringSubmatch(norm)
+		if !scopeHasName(scope, m[1]) {
+			return false
+		}
+		role = "output.show"
+		maskedSOS = []string{"show count of " + m[1]}
+		slots["value"] = m[1]
+		refs = append(refs, m[1])
+		env = &EnvelopeTraits{Surface: "console", Effects: []string{"stdout"}}
+		st.recordSurface("console")
+		st.addEffect("stdout")
+		reason = "straight collection count output"
 
 	case intentSkipRe.MatchString(norm):
 		role = "control.skip"

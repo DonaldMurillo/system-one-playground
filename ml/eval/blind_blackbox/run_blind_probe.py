@@ -43,13 +43,14 @@ def classify_outcome(rc: int, stderr: str, data: dict | None) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--corpus", type=Path, default=DIR / "corpus.json")
     ap.add_argument("--model", type=Path, default=DEFAULT_MODEL)
     ap.add_argument("--only", default="", help="comma-separated IDs or model tier (flash_lite,flash,pro)")
     ap.add_argument("--timeout", type=int, default=45, help="per-script timeout in seconds")
     ap.add_argument("--report", type=Path, default=None)
     args = ap.parse_args()
 
-    corpus = json.loads((DIR / "corpus.json").read_text())["scripts"]
+    corpus = json.loads(args.corpus.read_text())["scripts"]
     if args.only:
         want = {x.strip() for x in args.only.split(",") if x.strip()}
         corpus = [s for s in corpus if s["id"] in want or s["model"] in want]
