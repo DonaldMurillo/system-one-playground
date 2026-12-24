@@ -205,6 +205,66 @@ func TestDomainPlanner20CategoryWorkflows(t *testing.T) {
 		}
 	})
 
+	t.Run("cli_option_default_and_override", func(t *testing.T) {
+		cliDir := t.TempDir()
+		sales := "id,customer,region,status,total\n1,Ada,west,paid,240.5\n2,Bob,east,pending,95.0\n3,Cara,west,paid,410.25\n4,Dan,north,refunded,60.0\n"
+		if err := os.WriteFile(filepath.Join(cliDir, "sales.csv"), []byte(sales), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		src := "Accept a --region command-line option that defaults to \"west\" and filter sales.csv to rows matching that region. Print the count of matching rows and write them to region_sales.csv.\n"
+		a, err := Analyze(context.Background(), src, AnalyzeOptions{Config: cfg, Dir: cliDir})
+		if err != nil {
+			t.Fatalf("Analyze failed: %v", err)
+		}
+		if a.IntentGraph.Summary().NeedsNeural {
+			t.Fatalf("expected 0 neural calls for CLI option script")
+		}
+		var out bytes.Buffer
+		if _, err := Run(context.Background(), &Program{Source: src}, Options{Config: &cfg, Resolution: a, Dir: cliDir, Stdout: &out}); err != nil {
+			t.Fatalf("Run failed: %v\ncanonical:\n%s", err, a.Canonical)
+		}
+		if strings.TrimSpace(out.String()) != "2" {
+			t.Fatalf("expected 2 west rows, got %q\ncanonical:\n%s", out.String(), a.Canonical)
+		}
+	})
+
+	t.Run("local_jsonl_run_history", func(t *testing.T) {
+		histDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(histDir, "tickets.json"), []byte(`[{"id":"t1","status":"open"},{"id":"t2","status":"closed"},{"id":"t3","status":"open"}]`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		src := "Count how many items in tickets.json have status \"open\" and append a JSON line with the current timestamp, status \"ok\", and that count to run_history.jsonl. Then read run_history.jsonl and print the last 5 run records.\n"
+		a, err := Analyze(context.Background(), src, AnalyzeOptions{Config: cfg, Dir: histDir})
+		if err != nil {
+			t.Fatalf("Analyze failed: %v", err)
+		}
+		if a.IntentGraph.Summary().NeedsNeural {
+			t.Fatalf("expected 0 neural calls for JSONL history")
+		}
+		var out bytes.Buffer
+		if _, err := Run(context.Background(), &Program{Source: src}, Options{Config: &cfg, Resolution: a, Dir: histDir, Stdout: &out}); err != nil {
+			t.Fatalf("Run failed: %v\ncanonical:\n%s", err, a.Canonical)
+		}
+		if !strings.Contains(out.String(), `"count":2`) || !strings.Contains(out.String(), `"status":"ok"`) {
+			t.Fatalf("expected JSONL history record with count=2, got:\n%s", out.String())
+		}
+	})
+
+	t.Run("discount_batch", func(t *testing.T) {
+		src := "Take the totals in sales.csv, apply a 10 percent discount to each, and round the final numbers to two decimal places.\n"
+		a, err := Analyze(context.Background(), src, AnalyzeOptions{Config: cfg, Dir: dir})
+		if err != nil {
+			t.Fatalf("Analyze failed: %v", err)
+		}
+		var out bytes.Buffer
+		if _, err := Run(context.Background(), &Program{Source: src}, Options{Config: &cfg, Resolution: a, Dir: dir, Stdout: &out}); err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if !strings.Contains(out.String(), `"total":90`) {
+			t.Fatalf("expected 10%% discounted total 90, got:\n%s", out.String())
+		}
+	})
+
 	// 3. Honest 0.0s triage for SQLite, System One prose extraction, direct/save-back overwrite, and interactive CLI.
 	gapCases := []struct {
 		name       string

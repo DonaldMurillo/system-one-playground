@@ -5,7 +5,7 @@ import { normalizeCatalog, searchEntries, searchLibraries, enabledView, libraryV
 import { installLanguageServices, diagnosticColumn } from './lsp.js'
 import { actionFailureContracts, failureOutput } from './failures.js'
 import { streamCanStop, streamElapsed, streamSubtitle, streamSummary } from './streams.js'
-import { normalizeIntentPayload, intentGraphSteps, intentGraphEntities, intentNodeRelations, intentStatusBadge } from './intent_graph.js'
+import { normalizeIntentPayload, intentGraphSteps, intentGraphEntities, intentNodeRelations, intentNodeMatches, intentPlannerBadge, intentStatusBadge } from './intent_graph.js'
 import * as monaco from 'monaco-editor'
 import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
 import { registerSOSLanguage } from './sos.js'
@@ -1278,7 +1278,9 @@ function renderIntentGraph() {
   addPill('steps', `${summary.settled || 0}/${summary.total_steps || 0} settled`)
   if ((env.effects || []).length) addPill('effects', env.effects.join(', '))
   if ((env.safety || []).length) addPill('safety', env.safety.join(', '), true)
+  if (summary.lexicon_matches > 0) addPill('lexicon', `${summary.lexicon_matches} concept${summary.lexicon_matches === 1 ? '' : 's'}`, false)
   if (summary.needs_neural) addPill('pass 2', 'local neural', false)
+  else if (summary.total_steps > 0) addPill('latency', '0.0s · zero GGUF', false)
   if (summary.needs_system_one) addPill('pass 3', 'System One', true)
   host.appendChild(envBox)
 
@@ -1346,10 +1348,11 @@ function renderIntentGraph() {
     sb.className = `ig-badge ${st.cls}`
     sb.textContent = st.label
     head.append(role, sb)
-    if (n.trace?.stage) {
+    const pb = intentPlannerBadge(n.trace)
+    if (pb) {
       const stage = document.createElement('span')
-      stage.className = 'ig-stage'
-      stage.textContent = n.trace.engine ? `${n.trace.stage} (${n.trace.engine})` : n.trace.stage
+      stage.className = `ig-stage ${pb.cls}`
+      stage.textContent = pb.label
       head.appendChild(stage)
     }
     card.appendChild(head)
@@ -1358,6 +1361,19 @@ function renderIntentGraph() {
       src.className = 'ig-src'
       src.textContent = n.source
       card.appendChild(src)
+    }
+    const matches = intentNodeMatches(n)
+    if (matches.length) {
+      const mBox = document.createElement('div')
+      mBox.className = 'ig-matches'
+      for (const m of matches) {
+        const chip = document.createElement('span')
+        chip.className = 'ig-match'
+        chip.title = m.definition ? `${m.concept} → ${m.definition}` : m.concept
+        chip.textContent = m.phrase ? `${m.concept} "${m.phrase}"` : m.concept
+        mBox.appendChild(chip)
+      }
+      card.appendChild(mBox)
     }
     if ((n.lowering || []).length && n.lowering.join('\n') !== n.source) {
       const low = document.createElement('pre')

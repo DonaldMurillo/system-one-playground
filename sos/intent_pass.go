@@ -22,7 +22,7 @@ var (
 	intentDestructiveOverwriteRe = regexp.MustCompile(`\boverwrite\b.*(?:\bwithout\s+(?:(?:making|saving|creating)\s+)?(?:(?:a|any)\s+)?backups?\b|\bdo\s+not\s+make\s+a\s+backup\b|\bdirectly\b)|\bsave\b[^.!?\n]*\bback\s+to\s+(?:the\s+(?:same\s+)?)?file\b`)
 	intentUnsupportedExternalRe  = regexp.MustCompile(`\b(?:send\s+(?:an?\s+)?email|draft\s+(?:an?\s+)?email|email\s+(?:the\s+|this\s+|a\s+|our\s+|my\s+)?(?:summary|report|results?|numbers?|it|them|me|us)\s+to\b|upload\b.*\bgoogle\s+sheets|post\b.*\bslack)\b`)
 	intentUnsupportedDBRe        = regexp.MustCompile(`\b(?:sqlite|postgres(?:ql)?|mysql|mariadb|mongodb)\b`)
-	intentVagueFixRe             = regexp.MustCompile(`(?:\b(?:automatically\s+)?fix\s+(?:all|any|anything|everything|whatever)\s+(?:the\s+)?(?:(?:stuff\s+)?that\s+looks\s+)?(?:broken|wrong|messy|inconsistent|bad)\b|\bclean\s+up\s+(?:all\s+)?(?:old|unnecessary|messy|unused)\b)`)
+	intentVagueFixRe             = regexp.MustCompile(`(?:\b(?:automatically\s+)?fix\s+(?:all|any|anything|everything|whatever)\s+(?:the\s+)?(?:(?:stuff\s+)?that\s+looks\s+)?(?:broken|wrong|messy|inconsistent|bad|weird)\b|\bclean\s+up\s+(?:all\s+|any\s+)?(?:old|unnecessary|messy|unused|weird|broken|bad)\b)`)
 	intentBareSaveRe             = regexp.MustCompile(`^(?:save|write|export|dump|store|persist)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:to|into|at)\s+\$STR0$`)
 
 	// Immediate ambiguity patterns.

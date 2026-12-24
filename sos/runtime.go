@@ -191,6 +191,21 @@ func Run(ctx context.Context, p *Program, opts Options) (result *Result, err err
 	remapStatements(resolved.Statements, analysis.SourceMap)
 	p = resolved
 	p.Modules = modules
+	if selected == nil && p.RootCommand != nil {
+		rSel, rParams, rErr := commandAt(p.RootCommand, opts.CommandPath)
+		if rErr != nil {
+			return nil, rErr
+		}
+		if rSel != nil {
+			if len(rSel.Commands) > 0 {
+				return nil, fmt.Errorf("select a leaf command")
+			}
+			opts.Args, rErr = validateCommandValues(rParams, opts.Args)
+			if rErr != nil {
+				return nil, rErr
+			}
+		}
+	}
 	logicalPath := opts.SourcePath
 	if logicalPath != "" {
 		if absolute, e := filepath.Abs(logicalPath); e == nil {

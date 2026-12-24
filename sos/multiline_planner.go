@@ -14,13 +14,13 @@ import (
 var (
 	mlTopNRe          = regexp.MustCompile(`(?i)\b(?:top|first)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\b`)
 	mlMoreThanNRe     = regexp.MustCompile(`(?i)\b(?:more\s+than|over|above|exceeds?)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+(?:\.\d+)?)\b`)
-	mlFolderCreateRe  = regexp.MustCompile(`(?i)\b(?:create|make)\s+(?:an?\s+)?([A-Za-z_][A-Za-z0-9_/-]*)\s+folder\b[^.!?\n]*?\band\s+(?:an?\s+)?([A-Za-z_][A-Za-z0-9_/-]*)\s+folder\b`)
-	mlCopyExtIntoRe   = regexp.MustCompile(`(?i)\bcopy\b[^.!?\n]*\binto\s+([A-Za-z_][A-Za-z0-9_/-]*)\b`)
-	mlMoveExtIntoRe   = regexp.MustCompile(`(?i)\bmove\b[^.!?\n]*\binto\s+([A-Za-z_][A-Za-z0-9_/-]*)\b`)
-	mlCategorizeTwoRe = regexp.MustCompile(`(?i)\bcategorize\b[^.!?\n]*\bas\s+([A-Za-z_][A-Za-z0-9_-]*)\s+if\b[^.!?\n]*\b(?:exceeds?|over|above|>)\s+(\$NUM\d+|\d+(?:\.\d+)?)\s+or\s+([A-Za-z_][A-Za-z0-9_-]*)\s+otherwise\b`)
+	mlFolderCreateRe  = regexp.MustCompile(`(?i)\b(?:create|make)\s+(?:an?\s+)?([A-Za-z_][A-Za-z0-9_/-]*)(?:\s+folder)?\b[^.!?\n]*?\band\s+(?:an?\s+)?([A-Za-z_][A-Za-z0-9_/-]*)\s+folders?\b`)
+	mlCopyExtIntoRe   = regexp.MustCompile(`(?i)\bcopy\b[^.!?\n]*\b(?:into|to)\s+([A-Za-z_][A-Za-z0-9_/-]*)\b`)
+	mlMoveExtIntoRe   = regexp.MustCompile(`(?i)\bmove\b[^.!?\n]*\b(?:into|over\s+to|to)\s+([A-Za-z_][A-Za-z0-9_/-]*)\b`)
+	mlCategorizeTwoRe = regexp.MustCompile(`(?i)\b(?:categorize|tag|label)\b[^.!?\n]*\bas\s+([A-Za-z_][A-Za-z0-9_-]*)\s+(?:if|when)\b[^.!?\n]*\b(exceeds?|is\s+at\s+least|at\s+least|over|above|>=|>)\s+(\$NUM\d+|\d+(?:\.\d+)?)\s*(?:,\s*and|\s+or|\s+and)\s+([A-Za-z_][A-Za-z0-9_-]*)\s+otherwise\b`)
 	mlGroupBySimpleRe = regexp.MustCompile(`(?i)\bgroup\b[^.!?\n]*\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	mlMatchByFieldRe  = regexp.MustCompile(`(?i)\bmatch\s+(?:records\s+)?(?:by|on)\s+(?:their\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s+name|\s+field)?\b`)
-	mlDedupeByFieldRe = regexp.MustCompile(`(?i)\b(?:duplicate|deduplicate)\b[^.!?\n]*\b(?:same|by|on)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	mlDedupeByFieldRe = regexp.MustCompile(`(?i)\b(?:duplicate|deduplicate)\b[^.!?\n]*\b(?:same|by|on)\s+(?:their\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
 )
 
 // planMultilineWorkflows runs script-level IntentGraph planning over multi-line
@@ -56,56 +56,63 @@ func (g *IntentGraph) planMultilineWorkflows(nodes *[]*semNode, dir string) {
 	maskAll := MaskEnglishLiterals(joined)
 	normAll := normalizeEnglishClause(maskAll.Masked)
 
-	// 2. Multi-line HTTP fetch + raw save + summary + trailing error handler (Cat 11, e.g. C11_PR).
+	// 2. Multi-line HTTP fetch + raw save + summary + trailing error handler (Cat 11, e.g. C11_PR, R4_P07).
 	if lines, reason, ok := buildMultilineHTTPPipeline(list, maskAll, normAll); ok {
 		if g.settleMultilineBlock(nodes, "network.http_pipeline", lines, reason) {
 			return
 		}
 	}
 
-	// 3. Multi-line cross-file customer/entity reconciliation (Cat 15, e.g. C15_PR).
+	// 3. Multi-line local JSONL persistent run history (Cat 19, e.g. R4_P09).
+	if lines, _, reason, ok := planLocalJSONLHistoryWorkflow(joined, maskAll, normAll, dir); ok {
+		if g.settleMultilineBlock(nodes, "state.jsonl_history", lines, reason) {
+			return
+		}
+	}
+
+	// 4. Multi-line cross-file customer/entity reconciliation (Cat 15, e.g. C15_PR, R4_P08).
 	if lines, reason, ok := buildMultilineCrossFileReconcile(list, maskAll, normAll, dir); ok {
 		if g.settleMultilineBlock(nodes, "collection.reconcile_pipeline", lines, reason) {
 			return
 		}
 	}
 
-	// 4. Multi-line folder organization (create folders + copy/move by extension + manifest) (Cat 4, e.g. C04_PR).
+	// 5. Multi-line folder organization (create folders + copy/move by extension + manifest) (Cat 4, e.g. C04_PR, R4_P03).
 	if lines, reason, ok := buildMultilineFolderOrganize(list, maskAll, normAll); ok {
 		if g.settleMultilineBlock(nodes, "files.organize_manifest", lines, reason) {
 			return
 		}
 	}
 
-	// 5. Multi-line data deduplication + string hygiene + invalid-row cleanup (Cat 6, e.g. C06_PR).
+	// 6. Multi-line data deduplication + string hygiene + invalid-row cleanup (Cat 6, e.g. C06_PR, R4_P04).
 	if lines, reason, ok := buildMultilineDataHygiene(list, maskAll, normAll, dir); ok {
 		if g.settleMultilineBlock(nodes, "collection.hygiene_pipeline", lines, reason) {
 			return
 		}
 	}
 
-	// 6. Multi-line guarded loop triage + threshold escalation report (Cat 8, e.g. C08_PR).
+	// 7. Multi-line guarded loop triage + threshold escalation report (Cat 8, e.g. C08_PR, R4_P05).
 	if lines, reason, ok := buildMultilineTicketTriage(list, maskAll, normAll, dir); ok {
 		if g.settleMultilineBlock(nodes, "control.triage_escalation", lines, reason) {
 			return
 		}
 	}
 
-	// 7. Multi-line grouped pivot + status split + threshold categorization (Cat 10, e.g. C10_PR).
+	// 8. Multi-line grouped pivot + status split + threshold categorization (Cat 10, e.g. C10_PR, R4_P06).
 	if lines, reason, ok := buildMultilineGroupPivot(list, maskAll, normAll, dir); ok {
 		if g.settleMultilineBlock(nodes, "collection.group_pivot", lines, reason) {
 			return
 		}
 	}
 
-	// 8. Multi-line log / event triage (OR error/warning filter + breakdown + brief) (Cat 3, e.g. C03_PR).
+	// 9. Multi-line log / event triage (OR error/warning filter + breakdown + brief) (Cat 3, e.g. C03_PR, R4_P02).
 	if lines, reason, ok := buildMultilineLogTriage(list, maskAll, normAll, dir); ok {
 		if g.settleMultilineBlock(nodes, "logs.incident_triage", lines, reason) {
 			return
 		}
 	}
 
-	// 9. Multi-line KPI summary + sort/top-N + report file (Cat 1, e.g. C01_PR).
+	// 10. Multi-line KPI summary + sort/top-N + report file (Cat 1, e.g. C01_PR, R4_P01).
 	if lines, reason, ok := buildMultilineKPIReport(list, maskAll, normAll, dir); ok {
 		if g.settleMultilineBlock(nodes, "report.kpi_summary", lines, reason) {
 			return
@@ -230,7 +237,10 @@ func (g *IntentGraph) planMultilineFallbackReport(nodes *[]*semNode, dir string)
 }
 
 func buildMultilineKPIReport(list []*semNode, mask NeuralMask, norm, dir string) ([]string, string, bool) {
-	if !strings.Contains(norm, "average") || !strings.Contains(norm, "sort") || !mlTopNRe.MatchString(norm) {
+	if !strings.Contains(norm, "average") || !mlTopNRe.MatchString(norm) {
+		return nil, "", false
+	}
+	if !strings.Contains(norm, "sort") && !strings.Contains(norm, "largest") && !strings.Contains(norm, "highest") && !strings.Contains(norm, "top ") {
 		return nil, "", false
 	}
 	srcFile, srcFmt, srcStem, dstFile := findPrimarySourceAndTextReport(mask, dir)
@@ -252,18 +262,47 @@ func buildMultilineKPIReport(list []*semNode, mask NeuralMask, norm, dir string)
 		}
 	}
 
-	lines := []string{
+	lines := append(parentFolderLines(dstFile),
 		fmt.Sprintf("read %s as %s called %s", srcFile, srcFmt, srcStem),
-	}
-	if schemaHasField(schema, "status") {
-		if sub := domStatusFilterRe.FindStringSubmatch(norm); len(sub) == 2 {
-			lines = append(lines, fmt.Sprintf(`keep %s where status is %q`, srcStem, strings.ToLower(sub[1])))
+	)
+	var preds []string
+	seenPred := map[string]bool{}
+	addPred := func(p string) {
+		if !seenPred[p] {
+			seenPred[p] = true
+			preds = append(preds, p)
 		}
 	}
-	if schemaHasField(schema, "region") {
-		if sub := domRegionFilterRe.FindStringSubmatch(norm); len(sub) == 2 {
-			lines = append(lines, fmt.Sprintf(`keep %s where region is %q`, srcStem, strings.ToLower(sub[1])))
+	for _, sub := range lexFieldEqStrRe.FindAllStringSubmatch(norm, -1) {
+		idx, err := strconv.Atoi(sub[2])
+		if err != nil || idx < 0 || idx >= len(mask.Strings) {
+			continue
 		}
+		field := resolveFieldAlias(sub[1], schema)
+		if schemaHasField(schema, field) {
+			addPred(fmt.Sprintf("%s is %s", field, mask.Strings[idx]))
+		}
+	}
+	for _, sub := range lexFieldEqEnumRe.FindAllStringSubmatch(norm, -1) {
+		field := resolveFieldAlias(sub[1], schema)
+		if schemaHasField(schema, field) {
+			addPred(fmt.Sprintf("%s is %q", field, strings.ToLower(sub[2])))
+		}
+	}
+	if len(preds) == 0 {
+		if schemaHasField(schema, "status") {
+			if sub := domStatusFilterRe.FindStringSubmatch(norm); len(sub) == 2 {
+				addPred(fmt.Sprintf(`status is %q`, strings.ToLower(sub[1])))
+			}
+		}
+		if schemaHasField(schema, "region") {
+			if sub := domRegionFilterRe.FindStringSubmatch(norm); len(sub) == 2 {
+				addPred(fmt.Sprintf(`region is %q`, strings.ToLower(sub[1])))
+			}
+		}
+	}
+	if len(preds) > 0 {
+		lines = append(lines, fmt.Sprintf("keep %s where %s", srcStem, strings.Join(preds, " and ")))
 	}
 	lines = append(lines,
 		fmt.Sprintf("make total_revenue sum of %s in %s", metricField, srcStem),
@@ -295,7 +334,7 @@ func buildMultilineLogTriage(list []*semNode, mask NeuralMask, norm, dir string)
 			return nil, "", false
 		}
 	}
-	lines := []string{
+	lines := append(parentFolderLines(dstFile),
 		fmt.Sprintf("read %s as %s called %s", srcFile, srcFmt, srcStem),
 		fmt.Sprintf(`keep %s where %s is "error" or %s is "warning" or %s is "warn"`, srcStem, levelField, levelField, levelField),
 		fmt.Sprintf("group %s by %s called level_groups", srcStem, levelField),
@@ -305,29 +344,38 @@ func buildMultilineLogTriage(list []*semNode, mask NeuralMask, norm, dir string)
 		"make error_table markdown table of error_entries",
 		`make incident_brief "# Incident Brief\n\n## Breakdown\n" + breakdown + "\n\n## Error Entries\n" + error_table`,
 		fmt.Sprintf("save incident_brief as text in %s", dstFile),
-	}
+	)
 	return lines, fmt.Sprintf("planned multi-line log triage on %s to %s", srcFile, dstFile), true
 }
 
 func buildMultilineFolderOrganize(list []*semNode, mask NeuralMask, norm string) ([]string, string, bool) {
-	fSub := mlFolderCreateRe.FindStringSubmatch(norm)
-	if len(fSub) != 3 || !strings.Contains(norm, "manifest") {
+	rawJoined := joinNodeTexts(list)
+	fSub := mlFolderCreateRe.FindStringSubmatch(rawJoined)
+	if len(fSub) != 3 || !strings.Contains(strings.ToLower(rawJoined), "manifest") {
 		return nil, "", false
 	}
 	dir1, dir2 := fSub[1], fSub[2]
 	copyDst := dir1
-	if cs := mlCopyExtIntoRe.FindStringSubmatch(norm); len(cs) == 2 {
+	if cs := mlCopyExtIntoRe.FindStringSubmatch(rawJoined); len(cs) == 2 {
 		copyDst = cs[1]
 	}
 	moveDst := dir2
-	if ms := mlMoveExtIntoRe.FindStringSubmatch(norm); len(ms) == 2 {
+	if ms := mlMoveExtIntoRe.FindStringSubmatch(rawJoined); len(ms) == 2 {
 		moveDst = ms[1]
 	}
 	manifestFile := ""
 	for _, lit := range mask.Strings {
-		if f, _ := inferFileFormatAndStem(lit); f == "text" {
+		if f, _ := inferFileFormatAndStem(lit); f == "text" && strings.Contains(strings.ToLower(lit), "manifest") {
 			manifestFile = lit
 			break
+		}
+	}
+	if manifestFile == "" {
+		for _, lit := range mask.Strings {
+			if f, _ := inferFileFormatAndStem(lit); f == "text" {
+				manifestFile = lit
+				break
+			}
 		}
 	}
 	if manifestFile == "" {
@@ -335,8 +383,11 @@ func buildMultilineFolderOrganize(list []*semNode, mask NeuralMask, norm string)
 	}
 
 	lines := []string{
-		fmt.Sprintf("create folder %q if missing", dir1),
-		fmt.Sprintf("create folder %q if missing", dir2),
+		fmt.Sprintf("create folders through %q", dir1),
+		fmt.Sprintf("create folders through %q", dir2),
+	}
+	lines = append(lines, parentFolderLines(manifestFile)...)
+	lines = append(lines,
 		`list files in folder "." called root_files`,
 		"for each entry in root_files:",
 		`  when name of entry contains ".csv" or name of entry contains ".json":`,
@@ -349,7 +400,7 @@ func buildMultilineFolderOrganize(list []*semNode, mask NeuralMask, norm string)
 		fmt.Sprintf("list files in folder %q called dir2_files", dir2),
 		fmt.Sprintf(`make manifest "# Manifest\n\n## %s\n" + markdown table of dir1_files + "\n\n## %s\n" + markdown table of dir2_files`, dir1, dir2),
 		fmt.Sprintf("save manifest as text in %s", manifestFile),
-	}
+	)
 	return lines, fmt.Sprintf("planned folder organization (%s, %s) and manifest %s", dir1, dir2, manifestFile), true
 }
 
@@ -381,11 +432,11 @@ func buildMultilineDataHygiene(list []*semNode, mask NeuralMask, norm, dir strin
 		dedupeField = sub[1]
 	}
 
-	lines := []string{
+	lines := append(parentFolderLines(cleanDst, reportDst),
 		fmt.Sprintf("read %s as %s called %s", srcFile, srcFmt, srcStem),
 		fmt.Sprintf("make original_count count of %s", srcStem),
 		fmt.Sprintf("assign %s unique by %s in %s", srcStem, dedupeField, srcStem),
-	}
+	)
 	var rowMutations []string
 	if strings.Contains(norm, "trim") && (len(schema) == 0 || schemaHasField(schema, "customer")) && fieldTypes["customer"] != "number" {
 		rowMutations = append(rowMutations, "  set customer of row to trim of customer of row")
@@ -403,15 +454,19 @@ func buildMultilineDataHygiene(list []*semNode, mask NeuralMask, norm, dir strin
 	}
 
 	var keepPreds []string
-	if strings.Contains(norm, "missing customer") && (len(schema) == 0 || schemaHasField(schema, "customer")) {
+	if (strings.Contains(norm, "missing customer") || strings.Contains(norm, "missing an id or customer")) && (len(schema) == 0 || schemaHasField(schema, "customer")) {
 		keepPreds = append(keepPreds, `customer != ""`, "customer != null")
 	}
-	if strings.Contains(norm, "negative") {
+	if strings.Contains(norm, "negative") || strings.Contains(norm, "positive number") {
 		numField := findNumericOrNamedField(norm, schema)
 		if numField == "" {
 			numField = "total"
 		}
-		keepPreds = append(keepPreds, fmt.Sprintf("%s >= 0", numField))
+		if strings.Contains(norm, "positive number") {
+			keepPreds = append(keepPreds, fmt.Sprintf("%s > 0", numField))
+		} else {
+			keepPreds = append(keepPreds, fmt.Sprintf("%s >= 0", numField))
+		}
 	}
 	if len(keepPreds) > 0 {
 		lines = append(lines, fmt.Sprintf("keep %s where %s", srcStem, strings.Join(keepPreds, " and ")))
@@ -422,6 +477,8 @@ func buildMultilineDataHygiene(list []*semNode, mask NeuralMask, norm, dir strin
 	)
 	if reportDst != "" {
 		lines = append(lines, fmt.Sprintf(`save "Removed rows: {removed_count}" as text in %s`, reportDst))
+	} else {
+		lines = append(lines, `show "Original: {original_count}, Removed: {removed_count}, Kept: {count of ` + srcStem + `}"`)
 	}
 	return lines, fmt.Sprintf("planned data hygiene pipeline from %s to %s", srcFile, cleanDst), true
 }
@@ -430,7 +487,18 @@ func buildMultilineTicketTriage(list []*semNode, mask NeuralMask, norm, dir stri
 	if !strings.Contains(norm, "skip") || !strings.Contains(norm, "escalation") {
 		return nil, "", false
 	}
-	srcFile, srcFmt, srcStem, dstFile := findPrimarySourceAndTextReport(mask, dir)
+	var srcFile, srcFmt, srcStem, dstFile, dstFmt string
+	for _, lit := range mask.Strings {
+		f, st := inferFileFormatAndStem(lit)
+		if f == "" || !isSafeVarName(st) {
+			continue
+		}
+		if srcFile == "" && f != "text" && (dir == "" || len(peekLocalFileSchema(dir, lit)) > 0) {
+			srcFile, srcFmt, srcStem = lit, f, st
+		} else if dstFile == "" && lit != srcFile {
+			dstFile, dstFmt = lit, f
+		}
+	}
 	if srcFile == "" || dstFile == "" {
 		return nil, "", false
 	}
@@ -440,7 +508,7 @@ func buildMultilineTicketTriage(list []*semNode, mask NeuralMask, norm, dir stri
 			threshold = n
 		}
 	}
-	lines := []string{
+	lines := append(parentFolderLines(dstFile),
 		fmt.Sprintf("read %s as %s called %s", srcFile, srcFmt, srcStem),
 		"make flagged empty list",
 		fmt.Sprintf("for each item in %s:", srcStem),
@@ -457,15 +525,24 @@ func buildMultilineTicketTriage(list []*semNode, mask NeuralMask, norm, dir stri
 		`make triage_header "Queue status: NORMAL"`,
 		fmt.Sprintf("when count of flagged > %s:", threshold),
 		`  assign triage_header "ESCALATION ALERT: {count of flagged} unassigned high-priority open tickets"`,
-		`make triage_report triage_header + "\n\n" + markdown table of flagged`,
-		fmt.Sprintf("save triage_report as text in %s", dstFile),
+	)
+	if dstFmt == "json" {
+		lines = append(lines,
+			"show triage_header",
+			fmt.Sprintf("save flagged as json in %s", dstFile),
+		)
+	} else {
+		lines = append(lines,
+			`make triage_report triage_header + "\n\n" + markdown table of flagged`,
+			fmt.Sprintf("save triage_report as text in %s", dstFile),
+		)
 	}
 	return lines, fmt.Sprintf("planned guarded ticket triage with escalation threshold > %s to %s", threshold, dstFile), true
 }
 
 func buildMultilineGroupPivot(list []*semNode, mask NeuralMask, norm, dir string) ([]string, string, bool) {
 	catSub := mlCategorizeTwoRe.FindStringSubmatch(norm)
-	if len(catSub) != 4 || !strings.Contains(norm, "group") {
+	if len(catSub) != 5 || !strings.Contains(norm, "group") {
 		return nil, "", false
 	}
 	srcFile, srcFmt, srcStem, dstFile := findPrimarySourceAndTextReport(mask, dir)
@@ -481,13 +558,17 @@ func buildMultilineGroupPivot(list []*semNode, mask NeuralMask, norm, dir string
 	if metricField == "" {
 		metricField = "total"
 	}
-	highLabel, rawThresh, lowLabel := catSub[1], catSub[2], catSub[3]
+	highLabel, cmpPhrase, rawThresh, lowLabel := catSub[1], strings.ToLower(catSub[2]), catSub[3], catSub[4]
 	threshold := resolveMaskedNumberToken(rawThresh, mask)
 	if threshold == "" {
 		threshold = "500"
 	}
+	cmpOp := ">"
+	if strings.Contains(cmpPhrase, "at least") || cmpPhrase == ">=" {
+		cmpOp = ">="
+	}
 
-	lines := []string{
+	lines := append(parentFolderLines(dstFile),
 		fmt.Sprintf("read %s as %s called %s", srcFile, srcFmt, srcStem),
 		fmt.Sprintf("group %s by %s called grouped_rows", srcStem, groupField),
 		`make pivot_report "# Grouped Pivot Report\n\n" + markdown table of grouped_rows + "\n"`,
@@ -500,17 +581,17 @@ func buildMultilineGroupPivot(list []*semNode, mask NeuralMask, norm, dir string
 		"  make refunded_rows copy of grp.items",
 		`  keep refunded_rows where status is "refunded"`,
 		fmt.Sprintf("  make label %q", lowLabel),
-		fmt.Sprintf("  when grp_total > %s:", threshold),
+		fmt.Sprintf("  when grp_total %s %s:", cmpOp, threshold),
 		fmt.Sprintf("    assign label %q", highLabel),
 		fmt.Sprintf(`  assign pivot_report pivot_report + "\n{grp.key} ({label}): total={grp_total}, paid={sum of %s in paid_rows}, pending={sum of %s in pending_rows}, refunded={sum of %s in refunded_rows}"`, metricField, metricField, metricField),
 		fmt.Sprintf("save pivot_report as text in %s", dstFile),
-	}
-	return lines, fmt.Sprintf("planned grouped pivot by %s with %s/%s categorization (> %s) to %s", groupField, highLabel, lowLabel, threshold, dstFile), true
+	)
+	return lines, fmt.Sprintf("planned grouped pivot by %s with %s/%s categorization (%s %s) to %s", groupField, highLabel, lowLabel, cmpOp, threshold, dstFile), true
 }
 
 func buildMultilineHTTPPipeline(list []*semNode, mask NeuralMask, norm string) ([]string, string, bool) {
 	urlLit := ""
-	var rawFile, summaryFile string
+	var rawFile, summaryFile, errFile string
 	for _, lit := range mask.Strings {
 		raw := strings.Trim(lit, `"`)
 		low := strings.ToLower(raw)
@@ -522,23 +603,32 @@ func buildMultilineHTTPPipeline(list []*semNode, mask NeuralMask, norm string) (
 		}
 		if f, _ := inferFileFormatAndStem(lit); f == "json" && rawFile == "" {
 			rawFile = lit
-		} else if f == "text" && summaryFile == "" {
-			summaryFile = lit
+		} else if f == "text" {
+			if strings.Contains(low, "error") || strings.HasSuffix(low, ".log") {
+				if errFile == "" {
+					errFile = lit
+				}
+			} else if summaryFile == "" {
+				summaryFile = lit
+			}
 		}
 	}
-	if urlLit == "" || (rawFile == "" && summaryFile == "") {
+	if errFile == "" {
+		errFile = summaryFile
+	}
+	if urlLit == "" || (rawFile == "" && summaryFile == "" && errFile == "") {
 		return nil, "", false
 	}
 	rawURL := strings.Trim(urlLit, `"`)
-	lines := []string{
+	lines := append(parentFolderLines(rawFile, summaryFile, errFile),
 		"make api_data empty list",
 		"make fetch_failed false",
 		fmt.Sprintf("get JSON from %s called api_data", urlLit),
 		"  on failure:",
 		"    assign fetch_failed true",
-	}
-	if summaryFile != "" {
-		lines = append(lines, fmt.Sprintf(`    save "HTTP request failed for %s" as text in %s`, rawURL, summaryFile))
+	)
+	if errFile != "" {
+		lines = append(lines, fmt.Sprintf(`    save "HTTP request failed for %s" as text in %s`, rawURL, errFile))
 	}
 	lines = append(lines, "    recover with empty list")
 	if rawFile != "" {
@@ -552,6 +642,11 @@ func buildMultilineHTTPPipeline(list []*semNode, mask NeuralMask, norm string) (
 			"when not fetch_failed:",
 			"  make api_summary markdown table of api_data",
 			fmt.Sprintf("  save api_summary as text in %s", summaryFile),
+		)
+	} else {
+		lines = append(lines,
+			"when not fetch_failed:",
+			"  show count of api_data",
 		)
 	}
 	return lines, fmt.Sprintf("planned multi-line HTTP JSON fetch from %s with failure recovery", urlLit), true
@@ -622,7 +717,7 @@ func buildMultilineCrossFileReconcile(list []*semNode, mask NeuralMask, norm, di
 	}
 	rightVal := "right_" + valField
 
-	lines := []string{
+	lines := append(parentFolderLines(dstFile),
 		fmt.Sprintf("read %s as %s called %s", left.lit, left.format, left.stem),
 		fmt.Sprintf("read %s as %s called %s", right.lit, right.format, right.stem),
 		fmt.Sprintf("merge %s with %s on %s called left_join", left.stem, right.stem, keyField),
@@ -640,7 +735,7 @@ func buildMultilineCrossFileReconcile(list []*semNode, mask NeuralMask, norm, di
 		"  when not matched of row:",
 		fmt.Sprintf(`    assign rec_report rec_report + "\nMISSING from %s: {row.%s} (%s={row.%s})"`, left.stem, keyField, right.stem, valField),
 		fmt.Sprintf("save rec_report as text in %s", dstFile),
-	}
+	)
 	return lines, fmt.Sprintf("planned bidirectional reconciliation of %s and %s on %s to %s", left.lit, right.lit, keyField, dstFile), true
 }
 

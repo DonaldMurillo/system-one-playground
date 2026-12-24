@@ -13,7 +13,7 @@ Validate all 115 gold English-to-SOS cases against the real `sos.Check` compiler
 go run ./cmd/soseval -validate-gold
 ```
 
-Generate a verified synthetic dataset (with open everyday English variable names and automatic benchmark leakage exclusion):
+Generate a verified `v7` synthetic dataset (covering everyday office, `env`, `markdown table`, `merge`, `unique by`, duration math, HTTP recovery, folder watch, file polling, CLI `command`/`option`, JSONL run history, and honest capability/safety guards with automatic benchmark leakage exclusion):
 
 ```sh
 go run ./cmd/sosdatagen -out-dir ml/data -train 24000 -val 1500

@@ -24,10 +24,13 @@ export function summarizeGraph(graph) {
     entities: 0,
     needs_neural: false,
     needs_system_one: false,
+    lexicon_matches: 0,
+    zero_neural: false,
     open_questions: [],
   }
   for (const n of nodes) {
     if (n.kind === 'entity') { summary.entities++; continue }
+    if (Array.isArray(n.matches)) summary.lexicon_matches += n.matches.length
     if (n.kind === 'modifier') {
       summary.modifiers++
       if (n.status === 'needs_info') {
@@ -49,6 +52,7 @@ export function summarizeGraph(graph) {
       summary.needs_system_one = true
     }
   }
+  summary.zero_neural = !summary.needs_neural && summary.total_steps > 0
   return summary
 }
 
@@ -60,6 +64,34 @@ export function intentGraphSteps(graph) {
 export function intentGraphEntities(graph) {
   if (!graph || !Array.isArray(graph.nodes)) return []
   return graph.nodes.filter((n) => n.kind === 'entity')
+}
+
+export function intentNodeMatches(node) {
+  if (!node || !Array.isArray(node.matches)) return []
+  return node.matches
+    .filter((m) => m && typeof m === 'object' && (m.concept || m.phrase))
+    .map((m) => ({
+      concept: m.concept || '',
+      phrase: m.phrase || '',
+      definition: m.definition || '',
+    }))
+}
+
+export function intentPlannerBadge(trace) {
+  if (!trace || !trace.stage) return null
+  switch (trace.stage) {
+    case 'lexicon_planner': return { label: 'lexicon · 0s', cls: 'ig-stage-lexicon' }
+    case 'domain_planner': return { label: 'domain · 0s', cls: 'ig-stage-domain' }
+    case 'multiline_planner': return { label: 'multi-line · 0s', cls: 'ig-stage-multiline' }
+    case 'graph_planner': return { label: 'graph · 0s', cls: 'ig-stage-graph' }
+    case 'stage1_intent': return { label: 'pass 1 · 0s', cls: 'ig-stage-pass1' }
+    case 'canonical': return { label: 'canonical', cls: 'ig-stage-canonical' }
+    default:
+      return {
+        label: trace.engine ? `${trace.stage} (${trace.engine})` : trace.stage,
+        cls: 'ig-stage-default',
+      }
+  }
 }
 
 export function intentNodeRelations(graph, nodeId) {
