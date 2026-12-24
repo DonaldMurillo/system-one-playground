@@ -78,6 +78,7 @@ type IntentNode struct {
 	Status      IntentStatus      `json:"status"`
 	Lowering    []string          `json:"lowering,omitempty"`
 	Candidates  [][]string        `json:"candidates,omitempty"`
+	Matches     []SemanticMatch   `json:"matches,omitempty"`
 	Message     string            `json:"message,omitempty"`
 	Trace       IntentTrace       `json:"trace"`
 }

@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "license": "Project-authored mappings; source vocabulary may be reviewed against Open English WordNet under its attribution terms.",
   "concepts": [
     {
@@ -28,6 +28,21 @@
       "definitions": ["operator.less_or_equal"]
     },
     {
+      "id": "comparison.equal",
+      "phrases": ["is equal to", "equal to", "equals", "matches", "is"],
+      "definitions": ["operator.equal"]
+    },
+    {
+      "id": "comparison.not_equal",
+      "phrases": ["is not equal to", "does not equal", "not equal to", "is not", "isn't", "excluding", "except"],
+      "definitions": ["operator.not_equal"]
+    },
+    {
+      "id": "comparison.contains",
+      "phrases": ["with the word", "that mention", "containing", "mentioning", "including", "contains", "mentions", "includes"],
+      "definitions": ["operator.contains"]
+    },
+    {
       "id": "output.show",
       "phrases": ["show", "display", "print", "emit"],
       "definitions": ["language.show"]
@@ -36,6 +51,111 @@
       "id": "control.focus",
       "phrases": ["only"],
       "definitions": ["modifier.only"]
+    },
+    {
+      "id": "aggregate.max",
+      "phrases": ["highest", "largest", "biggest", "maximum", "peak", "max"],
+      "definitions": ["expr.max"]
+    },
+    {
+      "id": "aggregate.min",
+      "phrases": ["lowest", "smallest", "minimum", "min"],
+      "definitions": ["expr.min"]
+    },
+    {
+      "id": "aggregate.sum",
+      "phrases": ["combined total", "total sum", "add up", "summed", "sum"],
+      "definitions": ["expr.sum"]
+    },
+    {
+      "id": "aggregate.average",
+      "phrases": ["average", "mean", "avg"],
+      "definitions": ["expr.average"]
+    },
+    {
+      "id": "aggregate.count",
+      "phrases": ["total occurrences", "total count", "number of", "how many", "count", "tally"],
+      "definitions": ["expr.count"]
+    },
+    {
+      "id": "collection.unique",
+      "phrases": ["removing duplicates", "remove duplicates", "without duplicates", "deduplicate", "dedupe", "distinct", "unique"],
+      "definitions": ["expr.unique"]
+    },
+    {
+      "id": "collection.filter_keep",
+      "phrases": ["filter down to", "filter to", "extract", "filter", "search", "keep", "find"],
+      "definitions": ["language.keep"]
+    },
+    {
+      "id": "collection.filter_drop",
+      "phrases": ["exclude", "remove", "drop", "omit"],
+      "definitions": ["language.keep_not"]
+    },
+    {
+      "id": "collection.sort_desc",
+      "phrases": ["highest to lowest", "largest to smallest", "biggest to smallest", "newest to oldest", "high to low", "descending", "decreasing", "desc"],
+      "definitions": ["sort.descending"]
+    },
+    {
+      "id": "collection.sort_asc",
+      "phrases": ["lowest to highest", "smallest to largest", "oldest to newest", "low to high", "alphabetically", "alphabetical", "ascending", "increasing", "asc"],
+      "definitions": ["sort.ascending"]
+    },
+    {
+      "id": "collection.group",
+      "phrases": ["categorize by", "grouped by", "bucket by", "split by", "group"],
+      "definitions": ["language.group"]
+    },
+    {
+      "id": "collection.copy",
+      "phrases": ["independent copy", "separate copy", "untouched copy", "working copy", "backup copy", "copy of", "clone of"],
+      "definitions": ["expr.copy"]
+    },
+    {
+      "id": "io.read",
+      "phrases": ["import", "fetch", "read", "load", "open", "grab", "pull"],
+      "definitions": ["language.read"]
+    },
+    {
+      "id": "io.save",
+      "phrases": ["output to", "persist to", "store in", "export", "write", "save", "dump"],
+      "definitions": ["language.save"]
+    },
+    {
+      "id": "io.create_folder",
+      "phrases": ["create a new folder", "make a new folder", "create a folder", "make a folder", "create directory", "make directory", "create folder", "make folder"],
+      "definitions": ["language.create_folder"]
+    },
+    {
+      "id": "control.loop_skip",
+      "phrases": ["pass over", "skip this", "skip it", "ignore", "skip"],
+      "definitions": ["language.skip"]
+    },
+    {
+      "id": "control.loop_stop",
+      "phrases": ["stop processing", "stop the loop", "stop reading", "stop checking", "break out", "stop loop", "halt loop"],
+      "definitions": ["language.stop_loop"]
+    },
+    {
+      "id": "text.round",
+      "phrases": ["rounded to", "rounded", "round"],
+      "definitions": ["expr.round"]
+    },
+    {
+      "id": "text.trim",
+      "phrases": ["leading and trailing spaces", "strip whitespace", "strip spaces", "trimmed", "trim"],
+      "definitions": ["expr.trim"]
+    },
+    {
+      "id": "text.lowercase",
+      "phrases": ["to lowercase", "in lowercase", "lower case", "lowercase"],
+      "definitions": ["expr.lowercase"]
+    },
+    {
+      "id": "text.uppercase",
+      "phrases": ["to uppercase", "in uppercase", "upper case", "uppercase"],
+      "definitions": ["expr.uppercase"]
     }
   ]
 }

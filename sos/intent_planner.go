@@ -47,6 +47,7 @@ func (g *IntentGraph) Plan(scan *semanticScan, dir string) {
 	g.planOptionalReadFallbacks(&scan.nodes, dir)
 	g.planImplicitLoopBlocks(&scan.nodes, dir)
 	g.planCompoundDataPipelines(&scan.nodes, dir)
+	g.planWithLexicon(&scan.nodes, dir)
 	g.planGraphGaps(scan.nodes)
 }
 

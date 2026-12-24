@@ -1847,6 +1847,7 @@ func (a *semanticAnalysis) doIntent(n *semNode, scope *semScope, parentBlock str
 			id:             "intent:" + node.Role,
 			meaning:        "lower to canonical SysOneScript: " + strings.Join(node.Lowering, "; "),
 			lines:          node.Lowering,
+			matches:        node.Matches,
 			preserveIndent: true,
 		}
 		expl := fmt.Sprintf("resolved deterministically by Pass 1 IntentGraph (%s: %s); no neural or provider request was made", node.Role, node.Trace.Reason)

@@ -400,7 +400,7 @@ func (s *semanticScan) applyIntentGraph(g *IntentGraph, promoteNeural bool, save
 					n.role, n.form = "neural", "neural"
 					fixed[n.line.num] = n.text
 				}
-			} else if n.role == "semantic" && n.form == "lexical" && nd != nil && nd.Trace.Stage == "graph_planner" && (nd.Status == IntentSettled || nd.Status == IntentNeedsInfo) {
+			} else if n.role == "semantic" && n.form == "lexical" && nd != nil && (nd.Trace.Stage == "graph_planner" || nd.Trace.Stage == "lexicon_planner") && (nd.Status == IntentSettled || nd.Status == IntentNeedsInfo) {
 				n.role, n.form = "intent", "intent"
 				fixed[n.line.num] = n.text
 			}
