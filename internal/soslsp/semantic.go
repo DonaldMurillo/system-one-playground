@@ -363,7 +363,15 @@ func (s *server) sosAnalyze(id json.RawMessage, params json.RawMessage) {
 	if s.interpretationCache == nil {
 		s.interpretationCache = sos.NewInterpretationCache(1024, 24*time.Hour)
 	}
-	result, err := Analyze(ctx, AnalyzeRequest{Filename: filename, Dir: dir, Source: source, CommandPath: p.CommandPath, Args: p.Args, Cache: s.interpretationCache})
+	result, err := Analyze(ctx, AnalyzeRequest{
+		Filename:    filename,
+		Dir:         dir,
+		Source:      source,
+		CommandPath: p.CommandPath,
+		Args:        p.Args,
+		Cache:       s.interpretationCache,
+		Neural:      s.localNeural(),
+	})
 	if err != nil {
 		var ae *AnalyzeError
 		var data any
