@@ -216,3 +216,86 @@ func diffValuesEqual(a, b any) bool {
 func round2(v float64) float64 {
 	return math.Round(v*100) / 100
 }
+
+// joinRows joins leftRows with rightRows on keyField using explicit SQL-style
+// join semantics: "inner", "left", or "anti" (rows in left with no match in right).
+func joinRows(leftRows, rightRows []any, keyField, mode string) ([]any, error) {
+	m := strings.ToLower(strings.TrimSpace(mode))
+	if m != "inner" && m != "left" && m != "anti" {
+		return nil, fmt.Errorf("join: unsupported mode %q (expected inner, left, or anti)", mode)
+	}
+	rightIndex := map[string][]map[string]any{}
+	for _, raw := range rightRows {
+		rm, ok := raw.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("join requires lists of records")
+		}
+		if kv, exists := rm[keyField]; exists && kv != nil {
+			k := display(kv)
+			rightIndex[k] = append(rightIndex[k], rm)
+		}
+	}
+
+	out := []any{}
+	for _, raw := range leftRows {
+		lm, ok := raw.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("join requires lists of records")
+		}
+		var matches []map[string]any
+		if kv, exists := lm[keyField]; exists && kv != nil {
+			matches = rightIndex[display(kv)]
+		}
+
+		switch m {
+		case "anti":
+			if len(matches) == 0 {
+				cp := make(map[string]any, len(lm))
+				for k, v := range lm {
+					cp[k] = v
+				}
+				out = append(out, cp)
+			}
+		case "inner":
+			for _, rm := range matches {
+				out = append(out, combineJoinRecord(lm, rm, keyField, false))
+			}
+		case "left":
+			if len(matches) == 0 {
+				cp := make(map[string]any, len(lm)+1)
+				for k, v := range lm {
+					cp[k] = v
+				}
+				cp["matched"] = false
+				out = append(out, cp)
+			} else {
+				for _, rm := range matches {
+					out = append(out, combineJoinRecord(lm, rm, keyField, true))
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+func combineJoinRecord(left, right map[string]any, keyField string, markMatched bool) map[string]any {
+	res := make(map[string]any, len(left)+len(right)+1)
+	for k, v := range left {
+		res[k] = v
+	}
+	for k, v := range right {
+		if k == keyField {
+			continue
+		}
+		if _, exists := res[k]; exists {
+			res["right_"+k] = v
+		} else {
+			res[k] = v
+		}
+	}
+	if markMatched {
+		res["matched"] = true
+	}
+	return res
+}
+
