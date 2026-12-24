@@ -395,6 +395,18 @@ func (p *exprParser) atom() (any, error) {
 			}
 			return uniqueItems(v, "")
 		}
+		if p.eat("by") {
+			if p.i+1 < len(p.t) && !p.t[p.i].quoted && validName(p.t[p.i].text) && !p.t[p.i+1].quoted && p.t[p.i+1].text == "in" {
+				field := p.t[p.i].text
+				p.i += 2
+				v, e := p.atom()
+				if e != nil {
+					return nil, e
+				}
+				return uniqueRecordsBy(v, field)
+			}
+			return nil, fmt.Errorf("unique by requires '<field> in <list>'")
+		}
 		p.eat("of")
 		field := ""
 		if p.i+1 < len(p.t) && !p.t[p.i].quoted && validName(p.t[p.i].text) && !p.t[p.i+1].quoted && p.t[p.i+1].text == "in" {
@@ -806,6 +818,38 @@ func uniqueItems(v any, field string) (any, error) {
 		if !dup {
 			out = append(out, val)
 		}
+	}
+	return out, nil
+}
+
+func uniqueRecordsBy(v any, field string) (any, error) {
+	a, ok := v.([]any)
+	if !ok {
+		return nil, fmt.Errorf("unique by %s requires a list", field)
+	}
+	out := make([]any, 0, len(a))
+	seen := map[string]bool{}
+	for _, item := range a {
+		rec, ok := item.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("unique by %s requires a list of records", field)
+		}
+		fv, exists := rec[field]
+		if !exists || fv == nil {
+			out = append(out, item)
+			continue
+		}
+		keyBytes, err := json.Marshal(fv)
+		if err == nil {
+			key := string(keyBytes)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, item)
+			continue
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }

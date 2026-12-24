@@ -388,6 +388,13 @@ func (s *semanticScan) applyIntentGraph(g *IntentGraph, promoteNeural bool, save
 		return
 	}
 	fixed := map[int]string{}
+	markAbsorbed := func(n *semNode) {
+		for _, ln := range n.extraLines {
+			if ln >= 1 && ln <= len(s.lines) {
+				fixed[ln] = strings.TrimSpace(s.lines[ln-1])
+			}
+		}
+	}
 	var walk func([]*semNode)
 	walk = func(nodes []*semNode) {
 		for _, n := range nodes {
@@ -396,13 +403,16 @@ func (s *semanticScan) applyIntentGraph(g *IntentGraph, promoteNeural bool, save
 				if nd != nil && (nd.Kind == IntentKindModifier || nd.Status == IntentSettled || nd.Status == IntentNeedsInfo || nd.Status == IntentAmbiguous || nd.Status == IntentSubjective) {
 					n.role, n.form = "intent", "intent"
 					fixed[n.line.num] = n.text
+					markAbsorbed(n)
 				} else if promoteNeural || savedLines[n.line.num] {
 					n.role, n.form = "neural", "neural"
 					fixed[n.line.num] = n.text
+					markAbsorbed(n)
 				}
-			} else if n.role == "semantic" && n.form == "lexical" && nd != nil && (nd.Trace.Stage == "graph_planner" || nd.Trace.Stage == "lexicon_planner" || nd.Trace.Stage == "domain_planner") && (nd.Status == IntentSettled || nd.Status == IntentNeedsInfo || nd.Status == IntentSubjective) {
+			} else if n.role == "semantic" && n.form == "lexical" && nd != nil && (nd.Trace.Stage == "graph_planner" || nd.Trace.Stage == "lexicon_planner" || nd.Trace.Stage == "domain_planner" || nd.Trace.Stage == "multiline_planner") && (nd.Status == IntentSettled || nd.Status == IntentNeedsInfo || nd.Status == IntentSubjective) {
 				n.role, n.form = "intent", "intent"
 				fixed[n.line.num] = n.text
+				markAbsorbed(n)
 			}
 			walk(n.children)
 		}

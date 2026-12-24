@@ -45,6 +45,7 @@ func (g *IntentGraph) Plan(scan *semanticScan, dir string) {
 		return
 	}
 	g.planOptionalReadFallbacks(&scan.nodes, dir)
+	g.planMultilineWorkflows(&scan.nodes, dir)
 	g.planImplicitLoopBlocks(&scan.nodes, dir)
 	g.planCompoundDataPipelines(&scan.nodes, dir)
 	g.planWithLexicon(&scan.nodes, dir)
@@ -408,6 +409,11 @@ func (g *IntentGraph) planCompoundDataPipelines(nodes *[]*semNode, dir string) {
 		if planCompoundDisqualRe.MatchString(n.text) {
 			continue
 		}
+		lowerText := strings.ToLower(strings.TrimSpace(n.text))
+		if strings.HasPrefix(lowerText, "if ") || strings.HasPrefix(lowerText, "when ") ||
+			strings.Contains(lowerText, " otherwise") || strings.Contains(lowerText, " else ") {
+			continue
+		}
 
 		m := MaskEnglishLiterals(n.text)
 		if len(m.Strings) == 0 {
@@ -454,10 +460,15 @@ func (g *IntentGraph) planCompoundDataPipelines(nodes *[]*semNode, dir string) {
 			}
 		} else if len(fileLits) == 1 && dir != "" {
 			// Single destination file (e.g. q4_exports/paid.csv or reports/summary.txt):
-			// only plan if an unmentioned local source data file exists on disk matching a noun in the sentence.
-			dstFile, dstFmt = fileLits[0].lit, fileLits[0].format
-			if fLit, fFmt, fStem := findImplicitLocalSourceFile(dir, n.text, dstFile); fLit != "" {
-				srcFile, srcFmt, srcStem = fLit, fFmt, fStem
+			// only plan if the sentence explicitly asks to save/export/write AND does not
+			// explicitly open/read/load that same file as an input source.
+			hasWriteVerb := regexp.MustCompile(`(?i)\b(?:save|export|write|store|output)\b`).MatchString(n.text)
+			hasReadVerb := regexp.MustCompile(`(?i)\b(?:open|read|load)\s+` + regexp.QuoteMeta(strings.Trim(fileLits[0].lit, `"`)) + `\b`).MatchString(n.text)
+			if hasWriteVerb && !hasReadVerb {
+				dstFile, dstFmt = fileLits[0].lit, fileLits[0].format
+				if fLit, fFmt, fStem := findImplicitLocalSourceFile(dir, n.text, dstFile); fLit != "" {
+					srcFile, srcFmt, srcStem = fLit, fFmt, fStem
+				}
 			}
 		}
 		if srcFile == "" || dstFile == "" || srcFile == dstFile {
