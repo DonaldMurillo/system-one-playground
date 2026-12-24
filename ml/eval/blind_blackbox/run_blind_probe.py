@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the 30 blind black-box scripts against SysOneScript (v4 Q4_0, 0 cloud calls)
+"""Run blind black-box English corpora against SysOneScript (0 cloud calls)
 and classify every outcome: compiled+ran, safety/needs_info, system_one_judgment,
 neural_rejected, grammar_limit, or timeout.
 """
@@ -19,7 +19,9 @@ from pathlib import Path
 DIR = Path(__file__).resolve().parent
 REPO_ROOT = DIR.parents[2]
 FIXTURES = REPO_ROOT / "ml/eval/complex_programs/fixtures"
-DEFAULT_MODEL = REPO_ROOT / "ml/artifacts/smollm2-360m-sos-v6/sos-english-q4_0.gguf"
+_V7_MODEL = REPO_ROOT / "ml/artifacts/smollm2-360m-sos-v7/sos-english-q4_0.gguf"
+_V6_MODEL = REPO_ROOT / "ml/artifacts/smollm2-360m-sos-v6/sos-english-q4_0.gguf"
+DEFAULT_MODEL = _V7_MODEL if _V7_MODEL.exists() else _V6_MODEL
 
 
 def classify_outcome(rc: int, stderr: str, data: dict | None) -> str:

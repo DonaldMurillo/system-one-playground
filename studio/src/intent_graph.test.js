@@ -64,6 +64,7 @@ test('intentNodeMatches and intentPlannerBadge project Lexicon v3 provenance and
     { concept: 'collection.group', phrase: 'group', definition: 'stmt.group' },
   ])
   assert.deepEqual(intentPlannerBadge(step.trace), { label: 'domain · 0s', cls: 'ig-stage-domain' })
+  assert.deepEqual(intentPlannerBadge({ stage: 'clause_compiler' }), { label: 'clause · 0s', cls: 'ig-stage-clause' })
   assert.deepEqual(intentPlannerBadge({ stage: 'lexicon_planner' }), { label: 'lexicon · 0s', cls: 'ig-stage-lexicon' })
   assert.deepEqual(intentPlannerBadge({ stage: 'multiline_planner' }), { label: 'multi-line · 0s', cls: 'ig-stage-multiline' })
 })

@@ -108,6 +108,7 @@ func generateDataset(outDir, benchPath string, trainCount, valCount int, seed in
 		{18, genV5Office},
 		{25, genV6BlindOffice},
 		{28, genV7DomainWorkflows},
+		{32, genV7AtomicClauses},
 	}
 	totalWeight := 0
 	for _, g := range generators {
@@ -3175,6 +3176,313 @@ func genV7DomainWorkflows(rng *rand.Rand) rawExample {
 		}
 	}
 }
+
+// genV7AtomicClauses generates single-clause atomic English-to-SOS examples
+// with active collections/variables in scope so the v7 neural model excels at
+// surgical clause translation as well as whole-workflow lowering.
+func genV7AtomicClauses(rng *rand.Rand) rawExample {
+	switch rng.Intn(12) {
+	case 0: // Deduplicate active collection by key field (+ optional removed count)
+		col := pick(rng, []string{"orders", "sales", "records", "items"})
+		key := pick(rng, []string{"id", "email", "customer"})
+		setup := fmt.Sprintf("read \"%s.json\" as json called %s", col, col)
+		recs := map[string][]string{col: {"id", "customer", "email", "status", "total"}}
+		if rng.Intn(2) == 0 {
+			tmpl := pick(rng, []string{
+				"Deduplicate %s by %s and track how many duplicates were removed.",
+				"Remove duplicate records in %s with the same %s and count how many were removed.",
+				"Keep only unique %s by %s and compute removed_count.",
+			})
+			return rawExample{
+				tier: "v7_atomic", category: "atomic_dedupe_count", setupSOS: setup, records: recs,
+				english: fmt.Sprintf(tmpl, col, key),
+				kind:    "lower",
+				maskedSOS: []string{
+					fmt.Sprintf("make original_count count of %s", col),
+					fmt.Sprintf("assign %s unique by %s in %s", col, key, col),
+					fmt.Sprintf("make removed_count original_count - count of %s", col),
+				},
+			}
+		}
+		tmpl := pick(rng, []string{
+			"Deduplicate %s by %s.",
+			"Remove duplicate rows from %s matching on %s.",
+			"Drop duplicate %s with the same %s.",
+		})
+		return rawExample{
+			tier: "v7_atomic", category: "atomic_dedupe", setupSOS: setup, records: recs,
+			english:   fmt.Sprintf(tmpl, col, key),
+			kind:      "lower",
+			maskedSOS: []string{fmt.Sprintf("assign %s unique by %s in %s", col, key, col)},
+		}
+
+	case 1: // Merge active collection with another CSV/JSON file on key
+		col1 := pick(rng, []string{"orders", "tickets", "accounts"})
+		file2 := pick(rng, []string{"sales.csv", "customers.csv", "contacts.csv"})
+		col2 := strings.TrimSuffix(file2, ".csv")
+		key := pick(rng, []string{"customer", "id", "email"})
+		setup := fmt.Sprintf("read \"%s.json\" as json called %s", col1, col1)
+		recs := map[string][]string{col1: {"id", "customer", "email", "status", "total"}}
+		tmpl := pick(rng, []string{
+			"Merge %s with %s on %s.",
+			"Join %s with %s by matching on %s.",
+			"Combine %s and %s matching on %s.",
+		})
+		return rawExample{
+			tier: "v7_atomic", category: "atomic_merge", setupSOS: setup, records: recs,
+			english: fmt.Sprintf(tmpl, col1, quoteOrBareFile(rng, file2), key),
+			kind:    "lower",
+			maskedSOS: []string{
+				fmt.Sprintf("read $STR0 as csv called %s", col2),
+				fmt.Sprintf("merge %s with %s on %s called merged_records", col1, col2, key),
+			},
+		}
+
+	case 2: // Apply percentage discount or tax with rounding on active collection
+		col := pick(rng, []string{"sales", "orders", "invoices"})
+		field := pick(rng, []string{"total", "amount", "price"})
+		setup := fmt.Sprintf("read \"%s.csv\" as csv called %s", col, col)
+		recs := map[string][]string{col: {"id", "customer", "region", "status", field}}
+		if rng.Intn(2) == 0 {
+			pct := pick(rng, []int{5, 10, 15, 20})
+			factor := 1.0 - float64(pct)/100.0
+			tmpl := pick(rng, []string{
+				"Apply a %d%% discount to each row's %s in %s and round to 2 decimal places.",
+				"Discount each %s in %s by %d percent rounded to 2 decimals.",
+			})
+			var eng string
+			if strings.HasPrefix(tmpl, "Apply") {
+				eng = fmt.Sprintf(tmpl, pct, field, col)
+			} else {
+				eng = fmt.Sprintf(tmpl, field, col, pct)
+			}
+			return rawExample{
+				tier: "v7_atomic", category: "atomic_discount", setupSOS: setup, records: recs,
+				english: eng,
+				kind:    "lower",
+				maskedSOS: []string{
+					fmt.Sprintf("for each row in %s:", col),
+					fmt.Sprintf("  set %s of row to round (%s of row * %g) to $NUM1 decimals", field, field, factor),
+				},
+			}
+		}
+		pct := pick(rng, []int{5, 8, 10, 12})
+		factor := 1.0 + float64(pct)/100.0
+		tmpl := pick(rng, []string{
+			"Add %d%% tax to each row's %s in %s rounded to 2 decimals.",
+			"Apply a %d percent tax to each %s in %s and round to 2 decimal places.",
+		})
+		return rawExample{
+			tier: "v7_atomic", category: "atomic_tax", setupSOS: setup, records: recs,
+			english: fmt.Sprintf(tmpl, pct, field, col),
+			kind:    "lower",
+			maskedSOS: []string{
+				fmt.Sprintf("for each row in %s:", col),
+				fmt.Sprintf("  set %s of row to round (%s of row * %g) to $NUM1 decimals", field, field, factor),
+			},
+		}
+
+	case 3: // Compute duration in minutes from start & end timestamps on active collection
+		col := pick(rng, []string{"events", "sessions", "jobs"})
+		setup := fmt.Sprintf("read \"%s.csv\" as csv called %s", col, col)
+		recs := map[string][]string{col: {"id", "name", "start", "end"}}
+		tmpl := pick(rng, []string{
+			"Calculate each event's duration in minutes in %s using its start and end times.",
+			"Compute duration_minutes for each row in %s from start to end.",
+			"Add a duration_minutes field to %s measuring minutes between start and end.",
+		})
+		return rawExample{
+			tier: "v7_atomic", category: "atomic_duration_minutes", setupSOS: setup, records: recs,
+			english: fmt.Sprintf(tmpl, col),
+			kind:    "lower",
+			maskedSOS: []string{
+				fmt.Sprintf("for each row in %s:", col),
+				"  read timestamp from start of row as RFC3339 called start_ts",
+				"  read timestamp from end of row as RFC3339 called end_ts",
+				"  set duration_minutes of row to round (minutes of (end_ts minus start_ts)) to 2 decimals",
+			},
+		}
+
+	case 4: // Filter active collection to last N days
+		col := pick(rng, []string{"events", "logs", "deployments"})
+		days := pick(rng, []int{7, 14, 30, 60})
+		setup := fmt.Sprintf("read \"%s.csv\" as csv called %s", col, col)
+		recs := map[string][]string{col: {"id", "name", "start", "end"}}
+		tmpl := pick(rng, []string{
+			"Keep only %s from the last %d days.",
+			"Filter %s to rows occurring within the last %d days.",
+			"Keep rows in %s whose start timestamp is within the last %d days.",
+		})
+		return rawExample{
+			tier: "v7_atomic", category: "atomic_recent_days", setupSOS: setup, records: recs,
+			english:   fmt.Sprintf(tmpl, col, days),
+			kind:      "lower",
+			maskedSOS: []string{fmt.Sprintf("keep %s where start >= now minus $NUM0 days", col)},
+		}
+
+	case 5: // Disjunction filter (status is A or B)
+		col := pick(rng, []string{"orders", "sales", "merged_records", "tickets"})
+		v1 := pick(rng, []string{"paid", "open", "active"})
+		v2 := pick(rng, []string{"pending", "open", "escalated"})
+		if v1 == v2 {
+			v2 = "pending"
+		}
+		setup := fmt.Sprintf("read \"%s.json\" as json called %s", col, col)
+		recs := map[string][]string{col: {"id", "customer", "status", "total"}}
+		tmpl := pick(rng, []string{
+			"Filter %s to keep only records where status is %s or %s.",
+			"Keep only %s whose status is %s or %s.",
+		})
+		return rawExample{
+			tier: "v7_atomic", category: "atomic_or_filter", setupSOS: setup, records: recs,
+			english:   fmt.Sprintf(tmpl, col, quoteLit(rng, v1), quoteLit(rng, v2)),
+			kind:      "lower",
+			maskedSOS: []string{fmt.Sprintf("keep %s where (status is $STR0 or status is $STR1)", col)},
+		}
+
+	case 6: // Render active collection as Markdown table and save to .md
+		col := pick(rng, []string{"sales", "top_rows", "grouped_summary", "events"})
+		outFile := pick(rng, []string{"reports/summary.md", "reports/table.md", "summary.md", "out/report.md"})
+		setup := fmt.Sprintf("read \"%s.csv\" as csv called %s", col, col)
+		recs := map[string][]string{col: {"id", "customer", "region", "total"}}
+		tmpl := pick(rng, []string{
+			"Save %s as a Markdown table to %s.",
+			"Render a Markdown table of %s and write it to %s.",
+			"Format %s as Markdown and save it in %s.",
+		})
+		lines := []string{}
+		if strings.Contains(outFile, "/") {
+			dir := filepath.Dir(outFile)
+			lines = append(lines, fmt.Sprintf("create folders through %q", dir))
+		}
+		lines = append(lines,
+			fmt.Sprintf("make md_table markdown table of %s", col),
+			`make md_report "# Summary\n\n" + md_table`,
+			"save md_report as text in $STR0",
+		)
+		return rawExample{
+			tier: "v7_atomic", category: "atomic_markdown_save", setupSOS: setup, records: recs,
+			english:   fmt.Sprintf(tmpl, col, quoteOrBareFile(rng, outFile)),
+			kind:      "lower",
+			maskedSOS: lines,
+		}
+
+	case 7: // Group active collection by field and summarize count & total
+		col := pick(rng, []string{"sales", "orders", "invoices"})
+		grp := pick(rng, []string{"region", "status", "customer"})
+		setup := fmt.Sprintf("read \"%s.csv\" as csv called %s", col, col)
+		recs := map[string][]string{col: {"id", "customer", "region", "status", "total"}}
+		tmpl := pick(rng, []string{
+			"Group %s by %s and summarize the row count and total for each %s.",
+			"Group rows in %s by %s and compute counts and rounded totals.",
+		})
+		var eng string
+		if strings.Count(tmpl, "%s") == 3 {
+			eng = fmt.Sprintf(tmpl, col, grp, grp)
+		} else {
+			eng = fmt.Sprintf(tmpl, col, grp)
+		}
+		dst := col + "_by_" + grp
+		return rawExample{
+			tier: "v7_atomic", category: "atomic_group_summary", setupSOS: setup, records: recs,
+			english: eng,
+			kind:    "lower",
+			maskedSOS: []string{
+				fmt.Sprintf("group %s by %s called %s", col, grp, dst),
+				"make grouped_summary empty list",
+				fmt.Sprintf("for each grp in %s:", dst),
+				"  make grp_count count of grp.items",
+				"  make grp_total round (sum of total in grp.items) to 2 decimals",
+				fmt.Sprintf(`  append {%q: grp.key, "count": grp_count, "total": grp_total} to grouped_summary`, grp),
+			},
+		}
+
+	case 8: // Append JSONL run record from active scalar / env var
+		histFile := pick(rng, []string{"state/runs.jsonl", "run_history.jsonl", "logs/audit_runs.jsonl"})
+		valVar := pick(rng, []string{"item_count", "total_value", "error_count"})
+		setup := fmt.Sprintf("make app_env \"staging\"\nmake %s 42", valVar)
+		lines := []string{}
+		if strings.Contains(histFile, "/") {
+			lines = append(lines, fmt.Sprintf("create folders through %q", filepath.Dir(histFile)))
+		}
+		lines = append(lines,
+			"format now as RFC3339 called run_ts",
+			fmt.Sprintf(`make run_entry json of {"timestamp": run_ts, "env": app_env, "status": "ok", "value": %s}`, valVar),
+			`append run_entry + "\n" to file $STR0`,
+		)
+		tmpl := pick(rng, []string{
+			"Append a JSONL run record containing app_env and %s to %s.",
+			"Log a timestamped JSONL entry with app_env and %s to %s.",
+		})
+		return rawExample{
+			tier: "v7_atomic", category: "atomic_append_jsonl", setupSOS: setup,
+			english:   fmt.Sprintf(tmpl, valVar, quoteOrBareFile(rng, histFile)),
+			kind:      "lower",
+			maskedSOS: lines,
+		}
+
+	case 9: // Read last N JSONL runs and print them
+		histFile := pick(rng, []string{"state/runs.jsonl", "run_history.jsonl", "state/error_history.jsonl"})
+		lastN := pick(rng, []int{3, 5, 10})
+		tmpl := pick(rng, []string{
+			"Read back the last %d run records from %s and print them.",
+			"Load %s and display the latest %d runs.",
+			"Print the most recent %d entries from %s.",
+		})
+		var eng string
+		if strings.HasPrefix(tmpl, "Load") {
+			eng = fmt.Sprintf(tmpl, quoteOrBareFile(rng, histFile), lastN)
+		} else {
+			eng = fmt.Sprintf(tmpl, lastN, quoteOrBareFile(rng, histFile))
+		}
+		return rawExample{
+			tier: "v7_atomic", category: "atomic_read_recent_jsonl",
+			english: eng,
+			kind:    "lower",
+			maskedSOS: []string{
+				"read $STR0 as lines of json called run_history",
+				"take last $NUM0 items from run_history called recent_runs",
+				"show recent_runs",
+			},
+		}
+
+	case 10: // Check environment variable with default fallback
+		envName := pick(rng, []string{"APP_ENV", "BUILD_ENV", "DEPLOY_STAGE", "API_MODE"})
+		varName := strings.ToLower(envName)
+		defVal := pick(rng, []string{"staging", "dev", "local", "production"})
+		tmpl := pick(rng, []string{
+			"Check the %s environment variable, falling back to %s if it isn't set.",
+			"Read the %s env var defaulting to %s.",
+			"Get environment variable %s with default %s.",
+		})
+		return rawExample{
+			tier: "v7_atomic", category: "atomic_env_var",
+			english:   fmt.Sprintf(tmpl, envName, quoteLit(rng, defVal)),
+			kind:      "lower",
+			maskedSOS: []string{fmt.Sprintf("make %s env %q default $STR0", varName, envName)},
+		}
+
+	default: // Normalize text fields (trim + lowercase) on active collection
+		col := pick(rng, []string{"orders", "sales", "customers"})
+		setup := fmt.Sprintf("read \"%s.json\" as json called %s", col, col)
+		recs := map[string][]string{col: {"id", "customer", "status", "total"}}
+		tmpl := pick(rng, []string{
+			"Trim whitespace from customer and lowercase status in %s.",
+			"Normalize %s by trimming customer and lowercasing status.",
+		})
+		return rawExample{
+			tier: "v7_atomic", category: "atomic_text_hygiene", setupSOS: setup, records: recs,
+			english: fmt.Sprintf(tmpl, col),
+			kind:    "lower",
+			maskedSOS: []string{
+				fmt.Sprintf("for each row in %s:", col),
+				"  set customer of row to trim of customer of row",
+				"  set status of row to lowercase of status of row",
+			},
+		}
+	}
+}
+
 
 
 

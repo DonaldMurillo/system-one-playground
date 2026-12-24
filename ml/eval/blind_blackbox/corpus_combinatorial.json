@@ -1,0 +1,125 @@
+{
+  "description": "Combinatorial Mix Blind Benchmark: 15 unseen cross-domain English scripts authored by a blind pro subagent combining 3-4 distinct scripting domains per prompt (CLI, env, CSV, JSON, JSONL, dedupe, join/merge, dates/duration, tax/discount math, error-handling/fallback, HTTP, Markdown, JSONL state, plus 1 adversarial refusal guard).",
+  "scripts": [
+    {
+      "id": "CMB01",
+      "category": "cli+csv+math+markdown",
+      "model": "pro",
+      "domains": ["cli", "csv", "math", "markdown"],
+      "title": "Regional discounted sales report",
+      "english": "Accept a --region command-line option that defaults to \"west\", then load sales.csv and keep only the rows matching that region.\nApply a 15% discount to each row's total and round the result to 2 decimal places.\nSave the resulting table as Markdown to reports/west_discounted.md."
+    },
+    {
+      "id": "CMB02",
+      "category": "json+dedupe+join+filter",
+      "model": "pro",
+      "domains": ["json", "dedupe", "join", "filter"],
+      "title": "Deduplicated orders merged with sales",
+      "english": "Read orders.json and remove any duplicate records with the same id, then merge the unique orders with sales.csv by matching on customer. Filter the merged rows to keep only records whose status is paid or open, and save the result as JSON to out/clean_merged.json."
+    },
+    {
+      "id": "CMB03",
+      "category": "csv+dates+math+markdown",
+      "model": "pro",
+      "domains": ["csv", "dates", "math", "markdown"],
+      "title": "Top longest recent events",
+      "english": "Read events.csv and keep only the events from the last 30 days.\nCalculate each event's duration in minutes using its start and end times.\nSort the events from longest duration to shortest and take the top 2.\nSave those top 2 events as a Markdown table to reports/longest_events.md."
+    },
+    {
+      "id": "CMB04",
+      "category": "env+csv+aggregate+state",
+      "model": "pro",
+      "domains": ["env", "csv", "aggregate", "state"],
+      "title": "Environment-tagged paid revenue log",
+      "english": "Check the APP_ENV environment variable, falling back to \"staging\" if it isn't set.\nLoad sales.csv, keep only rows where status is paid, and calculate the total revenue by summing the total column.\nAppend a JSONL run record containing the environment and total revenue to state/deploy_runs.jsonl.\nRead back the last 3 run records from state/deploy_runs.jsonl and print them."
+    },
+    {
+      "id": "CMB05",
+      "category": "http+error-handling+json+markdown",
+      "model": "pro",
+      "domains": ["http", "error-handling", "json", "markdown"],
+      "title": "Cached API users directory",
+      "english": "Fetch JSON from https://jsonplaceholder.typicode.com/users, and if the request fails, log the error message to logs/users_err.log and stop. When it succeeds, save the raw JSON response to cache/users.json and render a Markdown table of the users to reports/users.md."
+    },
+    {
+      "id": "CMB06",
+      "category": "error-handling+csv+aggregate+markdown",
+      "model": "pro",
+      "domains": ["error-handling", "csv", "aggregate", "markdown"],
+      "title": "Regional summary with override fallback",
+      "english": "Try reading override_sales.csv, and if that file is missing or unreadable, fall back to sales.csv instead.\nGroup the sales rows by region and summarize the row count and total sales for each region.\nSave that summary as a Markdown table to reports/fallback_regions.md."
+    },
+    {
+      "id": "CMB07",
+      "category": "json+dedupe+sort+markdown",
+      "model": "pro",
+      "domains": ["json", "dedupe", "sort", "markdown"],
+      "title": "Top unique orders with duplicate count",
+      "english": "Read orders.json and deduplicate records by id, keeping track of how many duplicates were removed.\nSort the remaining unique orders by total from highest to lowest and keep the top 3.\nSave those top 3 orders as a Markdown table to reports/top_unique_orders.md.\nPrint the number of duplicate records removed."
+    },
+    {
+      "id": "CMB08",
+      "category": "cli+csv+math+state",
+      "model": "pro",
+      "domains": ["cli", "csv", "math", "state"],
+      "title": "Taxed sales export with run log",
+      "english": "Take a --status CLI flag defaulting to \"paid\", read sales.csv, and keep only rows with that status. Add 8% tax to each row's total rounded to 2 decimals, save the updated rows as CSV to exports/taxed_sales.csv, and append a JSONL run record to state/tax_runs.jsonl."
+    },
+    {
+      "id": "CMB09",
+      "category": "jsonl+filter+state+markdown",
+      "model": "pro",
+      "domains": ["jsonl", "filter", "state", "markdown"],
+      "title": "Error log audit and history",
+      "english": "Read events.jsonl and keep only entries where level is error.\nCount how many error entries were found.\nAppend a JSONL record with that error count to state/error_history.jsonl.\nRead the last 5 runs from state/error_history.jsonl and print them.\nSave a Markdown table of the error entries to reports/errors.md."
+    },
+    {
+      "id": "CMB10",
+      "category": "json+text-cleanup+dedupe+join",
+      "model": "pro",
+      "domains": ["json", "text-cleanup", "dedupe", "join"],
+      "title": "Normalized and deduplicated customer merge",
+      "english": "Read orders.json, trim whitespace from customer and lowercase status, then deduplicate the orders by id. Merge those cleaned orders with sales.csv on customer and save the joined records as JSON to exports/hygiene_merged.json."
+    },
+    {
+      "id": "CMB11",
+      "category": "csv+math+aggregate+markdown",
+      "model": "pro",
+      "domains": ["csv", "math", "aggregate", "markdown"],
+      "title": "Discounted regional revenue breakdown",
+      "english": "Read sales.csv and filter to rows whose status is paid.\nApply a 10% discount to each row's total rounded to 2 decimal places, then group the rows by region and summarize counts and discounted totals.\nSave the grouped summary as a Markdown table to reports/discounted_regions.md."
+    },
+    {
+      "id": "CMB12",
+      "category": "cli+json+aggregate",
+      "model": "pro",
+      "domains": ["cli", "json", "aggregate"],
+      "title": "Owner open ticket triage count",
+      "english": "Accept an --owner CLI option that defaults to \"alice\", read tickets.json, and filter to tickets owned by that person with status open.\nCount the matching open tickets and save the summary as JSON to triage/alice_open.json."
+    },
+    {
+      "id": "CMB13",
+      "category": "csv+dates+math+state",
+      "model": "pro",
+      "domains": ["csv", "dates", "math", "state"],
+      "title": "Recent event durations export and log",
+      "english": "Load events.csv and keep only events occurring within the last 30 days.\nCompute each event's duration in minutes from start to end.\nAppend a JSONL run record containing the count of recent events to state/event_runs.jsonl.\nSave the recent events with their duration in minutes as CSV to exports/recent_events.csv."
+    },
+    {
+      "id": "CMB14",
+      "category": "env+json+dedupe+sort",
+      "model": "pro",
+      "domains": ["env", "json", "dedupe", "sort"],
+      "title": "Build-env top unique orders",
+      "english": "Check the BUILD_ENV environment variable (default \"dev\"), read orders.json, and deduplicate entries by id. Sort the unique orders by total descending, take the top 2, save them as JSON to out/top_orders.json, and print the BUILD_ENV value."
+    },
+    {
+      "id": "CMB15",
+      "category": "csv+join+external-upload+in-place-overwrite",
+      "model": "pro",
+      "domains": ["csv", "join", "external-upload", "in-place-overwrite"],
+      "title": "Merged sales uploaded to Google Sheets or overwritten",
+      "english": "Read sales.csv and merge it with orders.json on customer.\nUpload the merged results directly to a Google Sheets spreadsheet, or overwrite sales.csv directly in place with the merged rows instead."
+    }
+  ]
+}

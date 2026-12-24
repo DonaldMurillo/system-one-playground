@@ -80,6 +80,7 @@ export function intentNodeMatches(node) {
 export function intentPlannerBadge(trace) {
   if (!trace || !trace.stage) return null
   switch (trace.stage) {
+    case 'clause_compiler': return { label: 'clause · 0s', cls: 'ig-stage-clause' }
     case 'lexicon_planner': return { label: 'lexicon · 0s', cls: 'ig-stage-lexicon' }
     case 'domain_planner': return { label: 'domain · 0s', cls: 'ig-stage-domain' }
     case 'multiline_planner': return { label: 'multi-line · 0s', cls: 'ig-stage-multiline' }

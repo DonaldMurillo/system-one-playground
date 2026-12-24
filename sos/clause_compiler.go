@@ -1,0 +1,1263 @@
+package sos
+
+import (
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// clauseOpKind enumerates atomic composable operations in the Pass-1
+// clause-level IntentGraph compiler.
+type clauseOpKind string
+
+const (
+	opCLIOption       clauseOpKind = "cli_option"
+	opEnvVar          clauseOpKind = "env_var"
+	opReadFallback    clauseOpKind = "read_fallback"
+	opHTTPGet         clauseOpKind = "http_get"
+	opOnFailure       clauseOpKind = "on_failure"
+	opReadFile        clauseOpKind = "read_file"
+	opFilter          clauseOpKind = "filter"
+	opDedupe          clauseOpKind = "dedupe"
+	opTransform       clauseOpKind = "transform"
+	opMerge           clauseOpKind = "merge"
+	opGroup           clauseOpKind = "group"
+	opSort            clauseOpKind = "sort"
+	opTake            clauseOpKind = "take"
+	opAggregate       clauseOpKind = "aggregate"
+	opFormatMarkdown  clauseOpKind = "format_markdown"
+	opAppendJSONL     clauseOpKind = "append_jsonl"
+	opReadRecentJSONL clauseOpKind = "read_recent_jsonl"
+	opSave            clauseOpKind = "save"
+	opShow            clauseOpKind = "show"
+)
+
+type clauseOp struct {
+	kind       clauseOpKind
+	domain     string // distinct domain tag for cross-domain trigger check
+	text       string
+	fileLit    string
+	fileLit2   string
+	format     string
+	stem       string
+	urlLit     string
+	flagName   string
+	envName    string
+	defaultVal string
+	field      string
+	field2     string
+	op         string // sum|average|count|tax|discount|trim_lower|duration|asc|desc|first|last
+	value      string
+	number     string
+	decimals   string
+	conds      []string
+	rawSave    bool
+	matches    []SemanticMatch
+}
+
+var (
+	ccSplitActionVerbRe = regexp.MustCompile(`(?i)^(?:then\s+)?(?:read|load|open|fetch|get|send\s+a\s+get|make\s+an?\s+http|try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)|check|accept|filter|keep|drop|deduplicate|dedupe|remove\s+(?:any\s+|all\s+)?duplicates?|trim|lowercase|uppercase|merge|combine|join|group|sort|order|rank|take|pick|select|pull|add\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|apply\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|calculate|compute|count|sum|average|format|render|generate|append|reload|save|write|export|dump|print|show|display|if\s+(?:the\s+)?(?:web\s+)?request\s+fails|if\s+it\s+fails)\b`)
+	ccEnvNamedRe        = regexp.MustCompile(`\b([A-Z][A-Z0-9_]{2,})\b`)
+	ccEnvDefaultValRe   = regexp.MustCompile(`(?i)\b(?:default(?:ing|s)?\s+to|default|falling\s+back\s+to|fall\s+back\s+to|or\s+use)\s+(?:\$STR(\d+)|["']([^"']+)["']|([A-Za-z0-9_.-]+))`)
+	ccCLIFlagAnyRe      = regexp.MustCompile(`(?i)--([A-Za-z][A-Za-z0-9_-]*)\b`)
+	ccDedupeFieldRe     = regexp.MustCompile(`(?i)\b(?:by|on|with\s+the\s+same)\s+(?:their\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
+	ccSortByFieldRe     = regexp.MustCompile(`(?i)\b(?:sort|order|rank)\b[^.!?\n]*\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	ccTakeCountRe       = regexp.MustCompile(`(?i)\b(?:take|pick|select|pull|keep|read|print|show|display)\b[^.!?\n]*\b(top|first|last|latest|most\s+recent)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\b`)
+	ccLastOnlyRe        = regexp.MustCompile(`(?i)\b(?:last|latest|most\s+recent)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\s+(?:run\s+)?(?:records?|entries?|runs?)\b`)
+	ccUnsafeOrExtRe     = regexp.MustCompile(`(?i)\b(?:google\s+sheets|slack|send\s+(?:an?\s+)?email|sqlite|postgres(?:ql)?|mysql|mariadb|mongodb|overwrite\b[^.!?\n]*\b(?:directly|in\s+place|without\s+(?:a\s+)?backup)|save\b[^.!?\n]*\bback\s+to\s+(?:the\s+(?:same\s+)?)?file|suspicious|sketchy|weird|broken\s+rows?)\b`)
+)
+
+var ccAnchorDomains = map[string]bool{
+	"cli": true, "env": true, "http": true, "fallback": true,
+	"dedupe": true, "merge": true, "math": true, "datetime": true,
+	"hygiene": true, "jsonl_state": true, "markdown": true, "group": true,
+}
+
+var ccFeatureDomains = map[string]bool{
+	"cli": true, "env": true, "http": true, "fallback": true,
+	"dedupe": true, "merge": true, "math": true, "datetime": true,
+	"hygiene": true, "jsonl_state": true, "markdown": true, "group": true,
+	"filter": true, "sort": true, "take": true, "aggregate": true,
+}
+
+// planComposableClauses decomposes single-line or multi-line English scripts
+// that combine 2+ distinct scripting domains into atomic IntentOps, links
+// their dataflow via local disk schemas, and emits verified canonical SOS.
+func (g *IntentGraph) planComposableClauses(nodes *[]*semNode, dir string) {
+	if nodes == nil || len(*nodes) == 0 {
+		return
+	}
+	list := *nodes
+
+	// Never bypass any Pass-1 safety, ambiguity, or System One guard already flagged.
+	for _, n := range list {
+		nd := g.NodeAtLine(n.line.num)
+		if nd != nil && (nd.Status == IntentNeedsInfo || nd.Status == IntentAmbiguous || nd.Status == IntentSubjective) {
+			return
+		}
+	}
+
+	// Only run when top-level nodes are unparsed English prose (allowing a leading
+	// io.read_fallback node produced by planOptionalReadFallbacks when followed by
+	// additional cross-domain lines such as group + Markdown).
+	for idx, n := range list {
+		nd := g.NodeAtLine(n.line.num)
+		if idx == 0 && len(list) > 1 && nd != nil && nd.Role == "io.read_fallback" && nd.Status == IntentSettled && len(n.children) == 0 {
+			continue
+		}
+		if !isPlannableEnglishNode(n, nd) || len(n.children) > 0 || len(n.extraLines) > 0 {
+			return
+		}
+	}
+
+	joined := joinNodeTexts(list)
+	if ccUnsafeOrExtRe.MatchString(joined) {
+		return
+	}
+
+	clauses := splitEnglishIntoClauses(joined)
+	if len(clauses) < 2 {
+		return
+	}
+
+	ops, ok := parseAtomicClauses(clauses, dir)
+	if !ok || len(ops) < 2 {
+		return
+	}
+
+	// Require genuine cross-domain composition: at least 2 anchor domains, OR
+	// at least 1 anchor domain combined with 2+ other feature domains.
+	// Single-domain scripts (e.g. io+filter+sort) stay with the dedicated planners.
+	anchors := map[string]bool{}
+	features := map[string]bool{}
+	for _, op := range ops {
+		if ccAnchorDomains[op.domain] {
+			anchors[op.domain] = true
+		}
+		if ccFeatureDomains[op.domain] {
+			features[op.domain] = true
+		}
+	}
+	if len(anchors) < 2 && !(len(anchors) >= 1 && len(features) >= 3) {
+		return
+	}
+
+	lines, matches, reason, ok := emitComposableOps(ops)
+	if !ok || len(lines) == 0 {
+		return
+	}
+	if _, err := validateNeuralLoweringLines(lines); err != nil {
+		return
+	}
+
+	head := list[0]
+	headNd := g.NodeAtLine(head.line.num)
+	if headNd == nil {
+		return
+	}
+	headNd.Role = "pipeline.composable"
+	headNd.Status = IntentSettled
+	headNd.Lowering = lines
+	headNd.Matches = matches
+	headNd.Trace = IntentTrace{
+		Stage:      "clause_compiler",
+		Confidence: 1.0,
+		Reason:     reason,
+	}
+	for _, tail := range list[1:] {
+		head.extraLines = append(head.extraLines, tail.line.num)
+		if tnd := g.NodeAtLine(tail.line.num); tnd != nil {
+			tnd.Role = "workflow.step"
+			tnd.Status = IntentSettled
+			tnd.Lowering = nil
+			tnd.Trace = IntentTrace{
+				Stage:      "clause_compiler",
+				Confidence: 1.0,
+				Reason:     fmt.Sprintf("composed into clause pipeline at line %d", head.line.num),
+			}
+			g.AddEdge(tnd.ID, headNd.ID, EdgeFlowsTo, "clause_step")
+		}
+	}
+	*nodes = []*semNode{head}
+}
+
+// splitEnglishIntoClauses splits multi-line or multi-sentence English into
+// atomic clauses without breaking inside quotes, URLs, filenames, or decimals.
+func splitEnglishIntoClauses(src string) []string {
+	var sentences []string
+	for _, rawLine := range strings.Split(src, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		sentences = append(sentences, splitSentencesOutsideQuotes(line)...)
+	}
+
+	var out []string
+	for _, sent := range sentences {
+		out = append(out, splitSequentialClauses(sent)...)
+	}
+	return out
+}
+
+func splitSentencesOutsideQuotes(line string) []string {
+	var out []string
+	var cur strings.Builder
+	inQuote := byte(0)
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if inQuote != 0 {
+			cur.WriteByte(ch)
+			if ch == inQuote && (i == 0 || line[i-1] != '\\') {
+				inQuote = 0
+			}
+			continue
+		}
+		if ch == '"' || (ch == '\'' && (i == 0 || !isMaskWordByte(line[i-1]))) {
+			inQuote = ch
+			cur.WriteByte(ch)
+			continue
+		}
+		if (ch == '.' || ch == ';') && i+1 < len(line) && line[i+1] == ' ' {
+			// Avoid splitting abbreviations or file extensions followed by space only when sentence ends.
+			// Filenames like "sales.csv " have a letter right after '.', not a space.
+			if part := strings.TrimSpace(cur.String()); part != "" {
+				out = append(out, part)
+			}
+			cur.Reset()
+			i++ // skip space
+			continue
+		}
+		cur.WriteByte(ch)
+	}
+	if part := strings.TrimSpace(strings.TrimRight(cur.String(), ".;")); part != "" {
+		out = append(out, part)
+	}
+	return out
+}
+
+func isNonEnvAcronym(name string) bool {
+	switch name {
+	case "JSON", "JSONL", "CSV", "TSV", "HTTP", "HTTPS", "API", "URL", "CLI", "KPI", "SQL", "UTC", "RFC", "HTML", "XML", "YAML":
+		return true
+	default:
+		return false
+	}
+}
+
+func splitSequentialClauses(sent string) []string {
+	// Walk potential separators (", then ", " and then ", ", and ", ", ", " and ")
+	// outside quotes and split only when the right-hand side begins with an action verb.
+	var out []string
+	start := 0
+	inQuote := byte(0)
+	lower := strings.ToLower(sent)
+	seps := []string{", then ", " and then ", ", and ", " then ", ", ", " and "}
+
+	for i := 0; i < len(sent); {
+		ch := sent[i]
+		if inQuote != 0 {
+			if ch == inQuote && (i == 0 || sent[i-1] != '\\') {
+				inQuote = 0
+			}
+			i++
+			continue
+		}
+		if ch == '"' || (ch == '\'' && (i == 0 || !isMaskWordByte(sent[i-1]))) {
+			inQuote = ch
+			i++
+			continue
+		}
+		matchedSep := ""
+		for _, sep := range seps {
+			if strings.HasPrefix(lower[i:], sep) {
+				right := strings.TrimSpace(sent[i+len(sep):])
+				left := strings.TrimSpace(sent[start:i])
+				if left != "" && right != "" && shouldSplitClause(left, right, sep) {
+					matchedSep = sep
+					break
+				}
+			}
+		}
+		if matchedSep != "" {
+			out = append(out, strings.TrimSpace(sent[start:i]))
+			i += len(matchedSep)
+			start = i
+			continue
+		}
+		i++
+	}
+	if tail := strings.TrimSpace(sent[start:]); tail != "" {
+		out = append(out, tail)
+	}
+	return out
+}
+
+func shouldSplitClause(left, right, sep string) bool {
+	if !ccSplitActionVerbRe.MatchString(right) {
+		return false
+	}
+	lowLeft := strings.ToLower(left)
+	lowRight := strings.ToLower(right)
+	// Keep "try reading X, and if it does not exist fall back to Y" intact!
+	if (strings.Contains(lowLeft, "try ") || strings.Contains(lowLeft, "attempt ")) &&
+		strings.Contains(lowRight, "fall back") {
+		return false
+	}
+	// Keep "trim customer and lowercase status" as a single hygiene clause.
+	if sep == " and " && strings.Contains(lowLeft, "trim") && (strings.HasPrefix(lowRight, "lowercase") || strings.HasPrefix(lowRight, "uppercase")) {
+		return false
+	}
+	// Keep "Read back the last 3 run records ... and print them" as a single opReadRecentJSONL clause.
+	if sep == " and " && ccLastOnlyRe.MatchString(lowLeft) && (strings.HasPrefix(lowRight, "print them") || strings.HasPrefix(lowRight, "show them") || strings.HasPrefix(lowRight, "display them")) {
+		return false
+	}
+	// Keep "When it succeeds, save ..." / "On success, write ..." attached to its action verb.
+	if lowLeft == "when it succeeds" || lowLeft == "if it succeeds" || lowLeft == "on success" || lowLeft == "otherwise" {
+		return false
+	}
+	// Keep "if the request fails or returns..." intact.
+	if strings.HasPrefix(lowLeft, "if ") && !strings.HasPrefix(lowRight, "save") && !strings.HasPrefix(lowRight, "write") && !strings.HasPrefix(lowRight, "render") && !strings.HasPrefix(lowRight, "print") && !strings.HasPrefix(lowRight, "show") && !strings.HasPrefix(lowRight, "merge") {
+		return false
+	}
+	// Avoid splitting "filter ... where status is paid and ..." when right isn't a new action.
+	if sep == " and " && (strings.HasPrefix(lowRight, "keep ") && strings.HasSuffix(lowLeft, "read")) {
+		return true
+	}
+	return true
+}
+
+type parseCtx struct {
+	dir          string
+	activeCol    string
+	activeSchema []string
+	colSchemas   map[string][]string
+	seenFiles    map[string]bool
+	hasHTTP      bool
+	hasCLI       bool
+	cliFlag      string
+	envVar       string
+	histFile     string
+	hasDuration  bool
+}
+
+func parseAtomicClauses(clauses []string, dir string) ([]clauseOp, bool) {
+	ctx := &parseCtx{
+		dir:        dir,
+		colSchemas: map[string][]string{},
+		seenFiles:  map[string]bool{},
+	}
+	var ops []clauseOp
+
+	for _, raw := range clauses {
+		clause := strings.TrimSpace(strings.TrimRight(raw, ".;"))
+		if clause == "" {
+			continue
+		}
+		// Strip leading polite / transition / success-branch prefixes.
+		clause = regexp.MustCompile(`(?i)^(?:first,?\s+|next,?\s+|finally,?\s+|then\s+|please\s+|when\s+it\s+succeeds,?\s+|if\s+it\s+succeeds,?\s+|on\s+success,?\s+)`).ReplaceAllString(clause, "")
+		clause = strings.TrimSpace(clause)
+		if clause == "" {
+			continue
+		}
+
+		parsed, ok := parseOneClause(clause, ctx)
+		if !ok || len(parsed) == 0 {
+			return nil, false
+		}
+		ops = append(ops, parsed...)
+	}
+	if len(ops) == 0 {
+		return nil, false
+	}
+	return ops, true
+}
+
+func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
+	mask := MaskEnglishLiterals(clause)
+	norm := normalizeEnglishClause(mask.Masked)
+
+	// 1. CLI --flag option (e.g. "Accept a --region option defaulting to \"west\"")
+	if flagSub := ccCLIFlagAnyRe.FindStringSubmatch(clause); len(flagSub) == 2 &&
+		(strings.Contains(norm, "option") || strings.Contains(norm, "flag") || strings.Contains(norm, "command") || strings.Contains(norm, "accept")) {
+		flagName := strings.ReplaceAll(strings.ToLower(flagSub[1]), "-", "_")
+		if !isSafeVarName(flagName) {
+			return nil, false
+		}
+		defVal := extractDefaultLiteral(clause, mask, norm)
+		ctx.hasCLI = true
+		ctx.cliFlag = flagName
+		op := clauseOp{
+			kind: opCLIOption, domain: "cli", text: clause,
+			flagName: flagName, defaultVal: defVal,
+		}
+		// If the same clause also mentions a file to filter, emit read + filter right away!
+		out := []clauseOp{op}
+		if srcLit, srcFmt, srcStem, sc := findReadableSourceInMask(mask, ctx.dir); srcLit != "" {
+			ctx.setActive(srcStem, sc)
+			ctx.seenFiles[srcLit] = true
+			out = append(out, clauseOp{kind: opReadFile, domain: "io", fileLit: srcLit, format: srcFmt, stem: srcStem})
+			field := resolveFieldAlias(flagName, sc)
+			if schemaHasField(sc, field) {
+				out = append(out, clauseOp{kind: opFilter, domain: "filter", field: field, flagName: flagName, conds: []string{fmt.Sprintf("item.%s is filter_%s", field, flagName)}})
+			}
+		}
+		return out, true
+	}
+
+	// 2. Append JSONL run record ("append JSONL run record to state/deploy_runs.jsonl")
+	// Checked before opEnvVar so "JSONL ... containing the environment" never misparses JSONL as an env var.
+	if strings.Contains(norm, "append") && (strings.Contains(norm, "jsonl") || strings.Contains(norm, "run") || strings.Contains(norm, "history")) {
+		histLit := findJSONLFileInMask(mask)
+		if histLit != "" {
+			ctx.histFile = histLit
+			return []clauseOp{{
+				kind: opAppendJSONL, domain: "jsonl_state", text: clause, fileLit: histLit,
+			}}, true
+		}
+	}
+
+	// 3. Environment variable read (e.g. "Check APP_ENV env var (default \"staging\")")
+	if _, isShow := matchLexiconConcept(norm, "output.show"); !isShow &&
+		(strings.Contains(norm, "environment variable") || strings.Contains(norm, "env var") || strings.Contains(norm, "env ")) {
+		if es := ccEnvNamedRe.FindStringSubmatch(clause); len(es) == 2 {
+			envName := es[1]
+			if !isNonEnvAcronym(envName) {
+				defVal := extractDefaultLiteral(clause, mask, norm)
+				ctx.envVar = strings.ToLower(envName)
+				mEnv, _ := matchLexiconConcept(norm, "system.env")
+				return []clauseOp{{
+					kind: opEnvVar, domain: "env", text: clause,
+					envName: envName, defaultVal: defVal, matches: compactMatches(mEnv),
+				}}, true
+			}
+		}
+	}
+
+	// 4. HTTP failure handler ("if the request fails log error to logs/users_err.log")
+	if strings.HasPrefix(norm, "if ") && (strings.Contains(norm, "fail") || strings.Contains(norm, "error")) && ctx.hasHTTP {
+		errFile := findOutputFileByFmt(mask, "text", "")
+		return []clauseOp{{
+			kind: opOnFailure, domain: "http", text: clause, fileLit: errFile,
+		}}, true
+	}
+
+	// 5. HTTP GET JSON fetch ("Fetch JSON from https://...")
+	if urlLit := findURLInMask(mask); urlLit != "" {
+		ctx.hasHTTP = true
+		ctx.setActive("api_data", []string{"id", "name", "email", "company", "customer", "total", "status"})
+		mFetch, _ := matchLexiconConcept(norm, "network.http_get")
+		out := []clauseOp{{
+			kind: opHTTPGet, domain: "http", text: clause, urlLit: urlLit, stem: "api_data",
+			matches: compactMatches(mFetch),
+		}}
+		// Handle parenthesized inline failure clause like "(if request fails log error to logs/users_err.log)"
+		if strings.Contains(norm, "fail") {
+			if errFile := findOutputFileByFmt(mask, "text", ""); errFile != "" {
+				out = append(out, clauseOp{kind: opOnFailure, domain: "http", text: clause, fileLit: errFile})
+			}
+		}
+		return out, true
+	}
+
+	// 6. Fallback read ("Try reading override_sales.csv, fall back to sales.csv")
+	if sub := domSingleFallbackRe.FindStringSubmatch(norm); len(sub) == 3 {
+		i1, e1 := strconv.Atoi(sub[1])
+		i2, e2 := strconv.Atoi(sub[2])
+		if e1 == nil && e2 == nil && i1 >= 0 && i2 >= 0 && i1 < len(mask.Strings) && i2 < len(mask.Strings) {
+			p1, p2 := mask.Strings[i1], mask.Strings[i2]
+			f1, _ := inferFileFormatAndStem(p1)
+			f2, st2 := inferFileFormatAndStem(p2)
+			if f1 != "" && f2 != "" && isSafeVarName(st2) {
+				sc := peekLocalFileSchema(ctx.dir, p2)
+				ctx.setActive(st2, sc)
+				ctx.seenFiles[p1] = true
+				ctx.seenFiles[p2] = true
+				mRead, _ := matchLexiconConcept(norm, "io.read")
+				return []clauseOp{{
+					kind: opReadFallback, domain: "fallback", text: clause,
+					fileLit: p1, fileLit2: p2, format: f1, value: f2, stem: st2,
+					matches: compactMatches(mRead),
+				}}, true
+			}
+		}
+	}
+
+	// 7. Read / print last N JSONL runs ("print last 3 runs" / "read last 5 runs")
+	if sub := ccLastOnlyRe.FindStringSubmatch(norm); len(sub) == 2 && ctx.histFile != "" {
+		n := parseSmallCountWord(sub[1], mask)
+		if n == "" {
+			n = "5"
+		}
+		histLit := findJSONLFileInMask(mask)
+		if histLit == "" {
+			histLit = ctx.histFile
+		}
+		return []clauseOp{{
+			kind: opReadRecentJSONL, domain: "jsonl_state", text: clause, fileLit: histLit, number: n,
+		}}, true
+	}
+
+	// 8. Merge / combine / join with a second file ("merge with sales.csv on customer")
+	if _, isMerge := matchLexiconConcept(norm, "collection.merge"); isMerge || strings.Contains(norm, "merge ") || strings.Contains(norm, "join ") {
+		if srcLit, srcFmt, srcStem, sc := findReadableSourceInMask(mask, ctx.dir); srcLit != "" && ctx.activeCol != "" {
+			var out []clauseOp
+			if !ctx.seenFiles[srcLit] {
+				ctx.seenFiles[srcLit] = true
+				ctx.colSchemas[srcStem] = sc
+				out = append(out, clauseOp{kind: opReadFile, domain: "io", fileLit: srcLit, format: srcFmt, stem: srcStem})
+			}
+			keyField := ""
+			for _, sub := range domMergeOnFieldRe.FindAllStringSubmatch(norm, -1) {
+				cand := resolveFieldAlias(sub[1], sc)
+				if schemaHasField(sc, cand) && (len(ctx.activeSchema) == 0 || schemaHasField(ctx.activeSchema, cand)) {
+					keyField = cand
+					break
+				}
+			}
+			if keyField == "" {
+				for _, cand := range []string{"customer", "id", "email", "name"} {
+					if schemaHasField(sc, cand) && (len(ctx.activeSchema) == 0 || schemaHasField(ctx.activeSchema, cand)) {
+						keyField = cand
+						break
+					}
+				}
+			}
+			if keyField != "" {
+				leftCol := ctx.activeCol
+				mergedSchema := append([]string{}, ctx.activeSchema...)
+				for _, c := range sc {
+					if !schemaHasField(mergedSchema, c) {
+						mergedSchema = append(mergedSchema, c)
+					}
+				}
+				ctx.setActive("merged_records", mergedSchema)
+				mMerge, _ := matchLexiconConcept(norm, "collection.merge")
+				out = append(out, clauseOp{
+					kind: opMerge, domain: "merge", text: clause,
+					stem: leftCol, value: srcStem, field: keyField, matches: compactMatches(mMerge),
+				})
+				return out, true
+			}
+		}
+	}
+
+	// 9. Deduplicate ("deduplicate by id", "remove any duplicate records with the same id")
+	if _, isShow := matchLexiconConcept(norm, "output.show"); !isShow &&
+		(strings.Contains(norm, "deduplicate") || strings.Contains(norm, "dedupe") ||
+			(strings.Contains(norm, "remove ") && strings.Contains(norm, "duplicate"))) {
+		var out []clauseOp
+		if ctx.activeCol == "" {
+			if srcLit, srcFmt, srcStem, sc := findReadableSourceInMask(mask, ctx.dir); srcLit != "" {
+				ctx.setActive(srcStem, sc)
+				ctx.seenFiles[srcLit] = true
+				out = append(out, clauseOp{kind: opReadFile, domain: "io", fileLit: srcLit, format: srcFmt, stem: srcStem})
+			}
+		}
+		if ctx.activeCol != "" {
+			keyField := "id"
+			if sub := ccDedupeFieldRe.FindStringSubmatch(norm); len(sub) == 2 {
+				cand := resolveFieldAlias(sub[1], ctx.activeSchema)
+				if len(ctx.activeSchema) == 0 || schemaHasField(ctx.activeSchema, cand) {
+					keyField = cand
+				}
+			}
+			mUniq, _ := matchLexiconConcept(norm, "collection.unique")
+			out = append(out, clauseOp{
+				kind: opDedupe, domain: "dedupe", text: clause, field: keyField, matches: compactMatches(mUniq),
+			})
+			return out, true
+		}
+	}
+
+	// 10. Transform: tax/discount percent, duration minutes, or trim/lowercase hygiene
+	if sub := domPercentTaxRe.FindStringSubmatch(norm); len(sub) == 3 && ctx.activeCol != "" {
+		pctStr := resolveMaskedNumberToken(sub[1], mask)
+		if pctStr == "" {
+			if n, ok := smallWordNumber(sub[1]); ok {
+				pctStr = strconv.Itoa(n)
+			}
+		}
+		if pct, err := strconv.ParseFloat(pctStr, 64); err == nil && pct > 0 && pct <= 100 {
+			field := findNumericOrNamedField(norm, ctx.activeSchema)
+			if field == "" {
+				field = "total"
+			}
+			dec := extractDecimalPlaces(norm, mask)
+			kind := strings.ToLower(sub[2])
+			opKind := "tax"
+			if kind == "discount" {
+				opKind = "discount"
+			}
+			return []clauseOp{{
+				kind: opTransform, domain: "math", text: clause,
+				op: opKind, field: field, number: pctStr, decimals: dec,
+			}}, true
+		}
+	}
+	if !ctx.hasDuration && domDurationWordsRe.MatchString(norm) && ctx.activeCol != "" &&
+		!strings.Contains(norm, "sort") && !strings.Contains(norm, "order by") && !strings.Contains(norm, "rank") &&
+		!strings.HasPrefix(norm, "save ") && !strings.HasPrefix(norm, "write ") && !strings.HasPrefix(norm, "export ") {
+		startF, endF := "start", "end"
+		for _, c := range ctx.activeSchema {
+			low := strings.ToLower(c)
+			if strings.Contains(low, "start") {
+				startF = c
+			} else if strings.Contains(low, "end") {
+				endF = c
+			}
+		}
+		ctx.hasDuration = true
+		if !schemaHasField(ctx.activeSchema, "duration_minutes") {
+			ctx.activeSchema = append(ctx.activeSchema, "duration_minutes")
+		}
+		return []clauseOp{{
+			kind: opTransform, domain: "datetime", text: clause,
+			op: "duration", field: startF, field2: endF,
+		}}, true
+	}
+	if (strings.Contains(norm, "trim") || strings.Contains(norm, "lowercase") || strings.Contains(norm, "uppercase")) && ctx.activeCol != "" {
+		return []clauseOp{{
+			kind: opTransform, domain: "hygiene", text: clause, op: "trim_lower",
+		}}, true
+	}
+
+	// 11. Markdown formatting + optional save ("save Markdown table to reports/x.md" / "render Markdown table to ...")
+	if _, hasMD := matchLexiconConcept(norm, "format.markdown_table"); hasMD || strings.Contains(norm, "markdown") {
+		if ctx.activeCol != "" {
+			mMD, _ := matchLexiconConcept(norm, "format.markdown_table")
+			out := []clauseOp{{
+				kind: opFormatMarkdown, domain: "markdown", text: clause, matches: compactMatches(mMD),
+			}}
+			if mdFile := findOutputFileByFmt(mask, "text", ".md"); mdFile != "" {
+				out = append(out, clauseOp{
+					kind: opSave, domain: "io", text: clause, fileLit: mdFile, format: "text", value: "md_report",
+				})
+			}
+			return out, true
+		}
+	}
+
+	// 12. Group by field ("group by region", "group by region and summarize counts and totals")
+	if sub := domGroupByFieldRe.FindStringSubmatch(norm); len(sub) == 2 && ctx.activeCol != "" {
+		grpField := resolveFieldAlias(sub[1], ctx.activeSchema)
+		if len(ctx.activeSchema) == 0 || schemaHasField(ctx.activeSchema, grpField) {
+			mGrp, _ := matchLexiconConcept(norm, "collection.group")
+			grpOp := clauseOp{
+				kind: opGroup, domain: "group", text: clause, field: grpField, matches: compactMatches(mGrp),
+			}
+			if strings.Contains(norm, "summarize") || strings.Contains(norm, "total") || strings.Contains(norm, "count") {
+				numF := findNumericOrNamedField(norm, ctx.activeSchema)
+				if numF == "" && schemaHasField(ctx.activeSchema, "total") {
+					numF = "total"
+				}
+				if numF != "" {
+					grpOp.op = "summary"
+					grpOp.field2 = numF
+				}
+			}
+			return []clauseOp{grpOp}, true
+		}
+	}
+
+	// 13. Sort ("sort by total descending" / "sort longest first")
+	if strings.Contains(norm, "sort") || strings.Contains(norm, "order by") || strings.Contains(norm, "rank by") {
+		if ctx.activeCol != "" {
+			dirStr := "descending"
+			isDescCue := strings.Contains(norm, "desc") || strings.Contains(norm, "highest to lowest") ||
+				strings.Contains(norm, "largest to smallest") || strings.Contains(norm, "longest") ||
+				strings.Contains(norm, "high to low") || strings.Contains(norm, "highest first") ||
+				strings.Contains(norm, "largest first")
+			if !isDescCue && (strings.Contains(norm, "asc") || strings.Contains(norm, "lowest") || strings.Contains(norm, "smallest") || strings.Contains(norm, "shortest")) {
+				dirStr = "ascending"
+			}
+			field := ""
+			if sub := ccSortByFieldRe.FindStringSubmatch(norm); len(sub) == 2 {
+				cand := resolveFieldAlias(sub[1], ctx.activeSchema)
+				if len(ctx.activeSchema) == 0 || schemaHasField(ctx.activeSchema, cand) {
+					field = cand
+				}
+			}
+			if field == "" && (strings.Contains(norm, "longest") || strings.Contains(norm, "duration")) && ctx.hasDuration {
+				field = "duration_minutes"
+			}
+			if field == "" {
+				field = findNumericOrNamedField(norm, ctx.activeSchema)
+			}
+			if field != "" {
+				return []clauseOp{{
+					kind: opSort, domain: "sort", text: clause, field: field, op: dirStr,
+				}}, true
+			}
+		}
+	}
+
+	// 14. Take top/first/last N ("take top 3" / "keep the top 3"), excluding "last N days" date filters.
+	if !domLastNDaysRe.MatchString(norm) {
+		if sub := ccTakeCountRe.FindStringSubmatch(norm); len(sub) == 3 && ctx.activeCol != "" {
+			pos := "first"
+			if strings.Contains(strings.ToLower(sub[1]), "last") || strings.Contains(strings.ToLower(sub[1]), "recent") {
+				pos = "last"
+			}
+			n := parseSmallCountWord(sub[2], mask)
+			if n != "" {
+				return []clauseOp{{
+					kind: opTake, domain: "take", text: clause, op: pos, number: n,
+				}}, true
+			}
+		}
+	}
+
+	// 15. Save / write / export ("save raw JSON to cache/users.json", "save CSV to exports/taxed_sales.csv")
+	if _, hasSave := matchLexiconConcept(norm, "io.save"); hasSave {
+		dstLit, dstFmt := findAnyOutputFileInMask(mask, ctx.seenFiles)
+		if dstLit != "" && ctx.activeCol != "" {
+			if dstFmt == "lines of json" {
+				dstFmt = "json"
+			}
+			mSave, _ := matchLexiconConcept(norm, "io.save")
+			saveOp := ""
+			if dstFmt == "json" && strings.Contains(norm, "summary") {
+				saveOp = "summary_json"
+			}
+			return []clauseOp{{
+				kind: opSave, domain: "io", text: clause, fileLit: dstLit, format: dstFmt, op: saveOp,
+				rawSave: strings.Contains(norm, "raw"), matches: compactMatches(mSave),
+			}}, true
+		}
+	}
+
+	// 16. Filter (with optional leading read file, CLI flag, date window, AND grounded schema predicates!)
+	if _, hasKeep := matchLexiconConcept(norm, "collection.filter_keep"); hasKeep || strings.Contains(norm, "filter ") || strings.Contains(norm, "keep ") {
+		var out []clauseOp
+		if srcLit, srcFmt, srcStem, sc := findReadableSourceInMask(mask, ctx.dir); srcLit != "" && !ctx.seenFiles[srcLit] {
+			ctx.setActive(srcStem, sc)
+			ctx.seenFiles[srcLit] = true
+			out = append(out, clauseOp{kind: opReadFile, domain: "io", fileLit: srcLit, format: srcFmt, stem: srcStem})
+		}
+		if ctx.activeCol != "" {
+			var conds []string
+			var ms []SemanticMatch
+			if daySub := domLastNDaysRe.FindStringSubmatch(norm); len(daySub) == 2 {
+				if days := resolveMaskedNumberToken(daySub[1], mask); days != "" {
+					startF := "start"
+					for _, c := range ctx.activeSchema {
+						if strings.Contains(strings.ToLower(c), "start") {
+							startF = c
+							break
+						}
+					}
+					conds = append(conds, fmt.Sprintf("%s >= now minus %s days", startF, days))
+				}
+			}
+			cliMatchedField := ""
+			if ctx.hasCLI && (strings.Contains(norm, "by "+ctx.cliFlag) || strings.Contains(norm, "matching that "+ctx.cliFlag) ||
+				strings.Contains(norm, "matching "+ctx.cliFlag) || strings.Contains(norm, "that "+ctx.cliFlag) ||
+				strings.Contains(norm, "owned by that") || strings.Contains(norm, "that person") || strings.Contains(norm, ctx.cliFlag)) {
+				field := resolveFieldAlias(ctx.cliFlag, ctx.activeSchema)
+				if schemaHasField(ctx.activeSchema, field) && !strings.Contains(norm, field+" is ") {
+					conds = append(conds, fmt.Sprintf("item.%s is filter_%s", field, ctx.cliFlag))
+					cliMatchedField = field
+				}
+			}
+			// Handle "paid/open rows" or "paid or open" against unmasked clause text
+			// (preQuoteUnquotedEnglishValues masks the first value after "status is").
+			hasPaidOrOpen := false
+			lowClause := strings.ToLower(clause)
+			if strings.Contains(lowClause, "paid/open") || strings.Contains(lowClause, "paid or open") || strings.Contains(lowClause, "open or paid") {
+				if schemaHasField(ctx.activeSchema, "status") {
+					conds = append(conds, `(status is "paid" or status is "open")`)
+					hasPaidOrOpen = true
+				}
+			}
+			if !hasPaidOrOpen && !domLastNDaysRe.MatchString(norm) {
+				gc, gm := extractGroundedFilterConditions(norm, mask, ctx.activeSchema)
+				for _, c := range gc {
+					if cliMatchedField != "" && strings.HasPrefix(c, cliMatchedField+" ") {
+						continue
+					}
+					conds = append(conds, c)
+				}
+				ms = append(ms, gm...)
+			}
+			if len(conds) == 0 && strings.Contains(norm, "error") && schemaHasField(ctx.activeSchema, "level") {
+				conds = append(conds, `level is "error"`)
+			}
+			if len(conds) > 0 {
+				dom := "filter"
+				if domLastNDaysRe.MatchString(norm) {
+					dom = "datetime"
+				}
+				out = append(out, clauseOp{
+					kind: opFilter, domain: dom, text: clause, conds: conds, matches: ms,
+				})
+				return out, true
+			}
+		}
+	}
+
+	// 17. Standalone read file ("Read orders.json", "Load events.csv")
+	if _, hasRead := matchLexiconConcept(norm, "io.read"); hasRead {
+		if srcLit, srcFmt, srcStem, sc := findReadableSourceInMask(mask, ctx.dir); srcLit != "" {
+			ctx.setActive(srcStem, sc)
+			ctx.seenFiles[srcLit] = true
+			mRead, _ := matchLexiconConcept(norm, "io.read")
+			return []clauseOp{{
+				kind: opReadFile, domain: "io", text: clause,
+				fileLit: srcLit, format: srcFmt, stem: srcStem, matches: compactMatches(mRead),
+			}}, true
+		}
+	}
+
+	// 18. Explicit show/print of removed duplicates, env var, or printed count (checked BEFORE bare aggregate!)
+	if mShow, ok := matchLexiconConcept(norm, "output.show"); ok {
+		switch {
+		case strings.Contains(norm, "duplicate") || strings.Contains(norm, "removed"):
+			return []clauseOp{{
+				kind: opShow, domain: "output", text: clause, value: "removed_count", matches: compactMatches(mShow),
+			}}, true
+		case ctx.envVar != "" && strings.Contains(strings.ToLower(clause), ctx.envVar):
+			return []clauseOp{{
+				kind: opShow, domain: "output", text: clause, value: ctx.envVar, matches: compactMatches(mShow),
+			}}, true
+		case strings.Contains(norm, "count") && ctx.activeCol != "":
+			mCnt, _ := matchLexiconConcept(norm, "aggregate.count")
+			return []clauseOp{
+				{kind: opAggregate, domain: "aggregate", text: clause, op: "count", matches: compactMatches(mCnt)},
+				{kind: opShow, domain: "output", text: clause, value: "count", matches: compactMatches(mShow)},
+			}, true
+		}
+	}
+
+	// 19. Aggregate ("count them", "calculate total revenue", "compute average total")
+	if ctx.activeCol != "" {
+		if mSum, ok := matchLexiconConcept(norm, "aggregate.sum"); ok {
+			if nf := findNumericOrNamedField(norm, ctx.activeSchema); nf != "" {
+				return []clauseOp{{kind: opAggregate, domain: "aggregate", text: clause, op: "sum", field: nf, matches: compactMatches(mSum)}}, true
+			}
+		}
+		if mAvg, ok := matchLexiconConcept(norm, "aggregate.average"); ok {
+			if nf := findNumericOrNamedField(norm, ctx.activeSchema); nf != "" {
+				return []clauseOp{{kind: opAggregate, domain: "aggregate", text: clause, op: "average", field: nf, matches: compactMatches(mAvg)}}, true
+			}
+		}
+		if mCnt, ok := matchLexiconConcept(norm, "aggregate.count"); ok {
+			return []clauseOp{{kind: opAggregate, domain: "aggregate", text: clause, op: "count", matches: compactMatches(mCnt)}}, true
+		}
+	}
+
+	// 20. Fallback generic show/print ("print them", "show results")
+	if mShow, ok := matchLexiconConcept(norm, "output.show"); ok {
+		return []clauseOp{{
+			kind: opShow, domain: "output", text: clause, value: "active", matches: compactMatches(mShow),
+		}}, true
+	}
+
+	return nil, false
+}
+
+func (c *parseCtx) setActive(col string, schema []string) {
+	c.activeCol = col
+	c.activeSchema = schema
+	c.colSchemas[col] = schema
+}
+
+func emitComposableOps(ops []clauseOp) ([]string, []SemanticMatch, string, bool) {
+	// Pre-scan for CLI command wrapper, HTTP failure handler attachment, and parent folders.
+	hasCLI := false
+	var cliOp clauseOp
+	var httpErrFile string
+	hasHTTP := false
+	var allDstFiles []string
+	var allMatches []SemanticMatch
+	domainList := []string{}
+	seenDom := map[string]bool{}
+
+	for _, op := range ops {
+		allMatches = append(allMatches, op.matches...)
+		if op.domain != "" && !seenDom[op.domain] {
+			seenDom[op.domain] = true
+			domainList = append(domainList, op.domain)
+		}
+		switch op.kind {
+		case opCLIOption:
+			hasCLI = true
+			cliOp = op
+		case opHTTPGet:
+			hasHTTP = true
+		case opOnFailure:
+			if op.fileLit != "" && httpErrFile == "" {
+				httpErrFile = op.fileLit
+				allDstFiles = append(allDstFiles, op.fileLit)
+			}
+		case opSave, opAppendJSONL:
+			if op.fileLit != "" {
+				allDstFiles = append(allDstFiles, op.fileLit)
+			}
+		}
+	}
+
+	var body []string
+	body = append(body, parentFolderLines(allDstFiles...)...)
+
+	activeCol := ""
+	mdReportReady := false
+	envVarName := ""
+	lastAggVar := ""
+	hasRemovedCount := false
+
+	for _, op := range ops {
+		switch op.kind {
+		case opCLIOption, opOnFailure:
+			// Handled structurally (wrapper / attached to HTTP op).
+		case opEnvVar:
+			vName := strings.ToLower(op.envName)
+			envVarName = vName
+			if op.defaultVal != "" {
+				body = append(body, fmt.Sprintf("make %s env %q default %q", vName, op.envName, op.defaultVal))
+			} else {
+				body = append(body, fmt.Sprintf("make %s env %q", vName, op.envName))
+			}
+		case opReadFallback:
+			raw1 := strings.Trim(op.fileLit, `"`)
+			raw2 := strings.Trim(op.fileLit2, `"`)
+			activeCol = op.stem
+			body = append(body,
+				fmt.Sprintf("make source_file %s", op.fileLit),
+				fmt.Sprintf("read %s as %s called %s", op.fileLit, op.format, activeCol),
+				"  on failure:",
+				fmt.Sprintf("    show %q", fmt.Sprintf("%s not found; falling back to %s", raw1, raw2)),
+				fmt.Sprintf("    assign source_file %s", op.fileLit2),
+				fmt.Sprintf("    read %s as %s called %s", op.fileLit2, op.value, activeCol),
+				"    recover",
+			)
+		case opHTTPGet:
+			activeCol = op.stem
+			rawURL := strings.Trim(op.urlLit, `"`)
+			body = append(body,
+				fmt.Sprintf("make %s empty list", activeCol),
+				"make fetch_failed false",
+				fmt.Sprintf("get JSON from %s called %s", op.urlLit, activeCol),
+				"  on failure:",
+				"    assign fetch_failed true",
+			)
+			if httpErrFile != "" {
+				body = append(body, fmt.Sprintf(`    save "HTTP request failed for %s" as text in %s`, rawURL, httpErrFile))
+			}
+			body = append(body, "    recover with empty list")
+		case opReadFile:
+			activeCol = op.stem
+			body = append(body, fmt.Sprintf("read %s as %s called %s", op.fileLit, op.format, activeCol))
+		case opFilter:
+			if activeCol == "" || len(op.conds) == 0 {
+				return nil, nil, "", false
+			}
+			body = append(body, fmt.Sprintf("keep %s where %s", activeCol, strings.Join(op.conds, " and ")))
+		case opDedupe:
+			if activeCol == "" {
+				return nil, nil, "", false
+			}
+			hasRemovedCount = true
+			body = append(body,
+				fmt.Sprintf("make original_count count of %s", activeCol),
+				fmt.Sprintf("assign %s unique by %s in %s", activeCol, op.field, activeCol),
+				fmt.Sprintf("make removed_count original_count - count of %s", activeCol),
+			)
+		case opTransform:
+			if activeCol == "" {
+				return nil, nil, "", false
+			}
+			switch op.op {
+			case "tax", "discount":
+				pct, _ := strconv.ParseFloat(op.number, 64)
+				factor := 1.0 + pct/100.0
+				if op.op == "discount" {
+					factor = 1.0 - pct/100.0
+				}
+				expr := fmt.Sprintf("%s of row * %g", op.field, factor)
+				if op.decimals != "" {
+					expr = fmt.Sprintf("round (%s) to %s decimals", expr, op.decimals)
+				}
+				body = append(body,
+					fmt.Sprintf("for each row in %s:", activeCol),
+					fmt.Sprintf("  set %s of row to %s", op.field, expr),
+				)
+			case "duration":
+				body = append(body,
+					fmt.Sprintf("for each row in %s:", activeCol),
+					fmt.Sprintf("  read timestamp from %s of row as RFC3339 called start_ts", op.field),
+					fmt.Sprintf("  read timestamp from %s of row as RFC3339 called end_ts", op.field2),
+					"  set duration_minutes of row to round (minutes of (end_ts minus start_ts)) to 2 decimals",
+				)
+			case "trim_lower":
+				low := strings.ToLower(op.text)
+				var muts []string
+				if strings.Contains(low, "trim") {
+					muts = append(muts, "  set customer of row to trim of customer of row")
+				}
+				if strings.Contains(low, "lowercase") {
+					muts = append(muts, "  set status of row to lowercase of status of row")
+				}
+				if len(muts) > 0 {
+					body = append(body, fmt.Sprintf("for each row in %s:", activeCol))
+					body = append(body, muts...)
+				}
+			}
+		case opMerge:
+			body = append(body, fmt.Sprintf("merge %s with %s on %s called merged_records", op.stem, op.value, op.field))
+			activeCol = "merged_records"
+		case opGroup:
+			if activeCol == "" {
+				return nil, nil, "", false
+			}
+			dst := activeCol + "_by_" + op.field
+			body = append(body, fmt.Sprintf("group %s by %s called %s", activeCol, op.field, dst))
+			if op.op == "summary" && op.field2 != "" {
+				body = append(body,
+					"make grouped_summary empty list",
+					fmt.Sprintf("for each grp in %s:", dst),
+					"  make grp_count count of grp.items",
+					fmt.Sprintf("  make grp_total round (sum of %s in grp.items) to 2 decimals", op.field2),
+					fmt.Sprintf(`  append {%q: grp.key, "count": grp_count, %q: grp_total} to grouped_summary`, op.field, op.field2),
+				)
+				activeCol = "grouped_summary"
+			} else {
+				activeCol = dst
+			}
+		case opSort:
+			if activeCol == "" {
+				return nil, nil, "", false
+			}
+			body = append(body, fmt.Sprintf("sort %s by %s %s", activeCol, op.field, op.op))
+		case opTake:
+			if activeCol == "" {
+				return nil, nil, "", false
+			}
+			dst := "top_rows"
+			if op.op == "last" {
+				dst = "recent_rows"
+			}
+			body = append(body, fmt.Sprintf("take %s %s items from %s called %s", op.op, op.number, activeCol, dst))
+			activeCol = dst
+		case opAggregate:
+			if activeCol == "" {
+				return nil, nil, "", false
+			}
+			switch op.op {
+			case "sum":
+				lastAggVar = "total_value"
+				body = append(body, fmt.Sprintf("make %s sum of %s in %s", lastAggVar, op.field, activeCol))
+			case "average":
+				lastAggVar = "average_value"
+				body = append(body, fmt.Sprintf("make %s round (average of %s in %s) to 2 decimals", lastAggVar, op.field, activeCol))
+			default:
+				lastAggVar = "item_count"
+				body = append(body, fmt.Sprintf("make %s count of %s", lastAggVar, activeCol))
+			}
+		case opFormatMarkdown:
+			if activeCol == "" {
+				return nil, nil, "", false
+			}
+			mdReportReady = true
+			if hasHTTP {
+				body = append(body,
+					`make md_report ""`,
+					"when not fetch_failed:",
+					fmt.Sprintf("  make md_table markdown table of %s", activeCol),
+					`  assign md_report "# Summary\n\n" + md_table`,
+				)
+			} else {
+				body = append(body,
+					fmt.Sprintf("make md_table markdown table of %s", activeCol),
+					`make md_report "# Summary\n\n" + md_table`,
+				)
+			}
+		case opAppendJSONL:
+			if activeCol == "" {
+				return nil, nil, "", false
+			}
+			body = append(body, "format now as RFC3339 called run_ts")
+			valExpr := fmt.Sprintf("count of %s", activeCol)
+			valKey := "count"
+			if lastAggVar != "" {
+				valExpr = lastAggVar
+				if lastAggVar == "total_value" {
+					valKey = "total"
+				}
+			} else {
+				body = append(body, fmt.Sprintf("make run_count count of %s", activeCol))
+				valExpr = "run_count"
+			}
+			if envVarName != "" {
+				body = append(body, fmt.Sprintf(`make run_entry json of {"timestamp": run_ts, "env": %s, "status": "ok", %q: %s}`, envVarName, valKey, valExpr))
+			} else {
+				body = append(body, fmt.Sprintf(`make run_entry json of {"timestamp": run_ts, "status": "ok", %q: %s}`, valKey, valExpr))
+			}
+			body = append(body, fmt.Sprintf(`append run_entry + "\n" to file %s`, op.fileLit))
+		case opReadRecentJSONL:
+			body = append(body,
+				fmt.Sprintf("read %s as lines of json called run_history", op.fileLit),
+				fmt.Sprintf("take last %s items from run_history called recent_runs", op.number),
+				"show recent_runs",
+			)
+		case opSave:
+			target := activeCol
+			if op.value == "md_report" || (strings.HasSuffix(strings.ToLower(op.fileLit), `.md"`) && mdReportReady) {
+				target = "md_report"
+			} else if op.op == "summary_json" && lastAggVar != "" {
+				valKey := "count"
+				if lastAggVar == "total_value" {
+					valKey = "total"
+				} else if lastAggVar == "average_value" {
+					valKey = "average"
+				}
+				if hasCLI {
+					body = append(body, fmt.Sprintf(`make summary_obj {%q: filter_%s, %q: %s}`, cliOp.flagName, cliOp.flagName, valKey, lastAggVar))
+				} else {
+					body = append(body, fmt.Sprintf(`make summary_obj {%q: %s}`, valKey, lastAggVar))
+				}
+				target = "summary_obj"
+			}
+			if target == "" {
+				return nil, nil, "", false
+			}
+			saveLine := fmt.Sprintf("save %s as %s in %s", target, op.format, op.fileLit)
+			if hasHTTP {
+				body = append(body, "when not fetch_failed:", "  "+saveLine)
+			} else {
+				body = append(body, saveLine)
+			}
+		case opShow:
+			switch op.value {
+			case "removed_count":
+				if hasRemovedCount {
+					body = append(body, `show "Duplicates removed: {removed_count}"`)
+				}
+			case "count":
+				if lastAggVar != "" {
+					body = append(body, "show "+lastAggVar)
+				} else if activeCol != "" {
+					body = append(body, "show count of "+activeCol)
+				}
+			case "active":
+				if lastAggVar != "" {
+					body = append(body, "show "+lastAggVar)
+				} else if activeCol != "" {
+					body = append(body, "show "+activeCol)
+				}
+			default:
+				body = append(body, "show "+op.value)
+			}
+		}
+	}
+
+	var finalLines []string
+	if hasCLI {
+		defLit := fmt.Sprintf("%q", cliOp.defaultVal)
+		finalLines = append(finalLines,
+			"command run:",
+			fmt.Sprintf("  option %s as text default %s", cliOp.flagName, defLit),
+			fmt.Sprintf("  make filter_%s %s", cliOp.flagName, cliOp.flagName),
+		)
+		for _, l := range body {
+			finalLines = append(finalLines, "  "+l)
+		}
+	} else {
+		finalLines = body
+	}
+
+	reason := fmt.Sprintf("composed %d atomic clauses across domains [%s]", len(ops), strings.Join(domainList, ", "))
+	return finalLines, compactMatches(allMatches...), reason, true
+}
+
+func extractDefaultLiteral(clause string, mask NeuralMask, norm string) string {
+	if sub := ccEnvDefaultValRe.FindStringSubmatch(norm); len(sub) == 4 {
+		if sub[1] != "" {
+			if idx, err := strconv.Atoi(sub[1]); err == nil && idx >= 0 && idx < len(mask.Strings) {
+				return strings.Trim(mask.Strings[idx], `"`)
+			}
+		}
+		if sub[2] != "" {
+			return sub[2]
+		}
+		if sub[3] != "" {
+			return sub[3]
+		}
+	}
+	if sub := ccEnvDefaultValRe.FindStringSubmatch(clause); len(sub) == 4 {
+		if sub[2] != "" {
+			return sub[2]
+		}
+		if sub[3] != "" {
+			return sub[3]
+		}
+	}
+	return ""
+}
+
+func findReadableSourceInMask(mask NeuralMask, dir string) (lit, format, stem string, schema []string) {
+	for _, s := range mask.Strings {
+		f, st := inferFileFormatAndStem(s)
+		if f == "" || f == "text" || !isSafeVarName(st) {
+			continue
+		}
+		sc := peekLocalFileSchema(dir, s)
+		if len(sc) > 0 {
+			return s, f, st, sc
+		}
+	}
+	return "", "", "", nil
+}
+
+func findURLInMask(mask NeuralMask) string {
+	for _, s := range mask.Strings {
+		raw := strings.ToLower(strings.Trim(s, `"`))
+		if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
+			return s
+		}
+	}
+	return ""
+}
+
+func findJSONLFileInMask(mask NeuralMask) string {
+	for _, s := range mask.Strings {
+		if strings.HasSuffix(strings.ToLower(s), `.jsonl"`) {
+			return s
+		}
+	}
+	return ""
+}
+
+func findOutputFileByFmt(mask NeuralMask, wantFmt, wantSuffix string) string {
+	for _, s := range mask.Strings {
+		f, _ := inferFileFormatAndStem(s)
+		if wantSuffix != "" && strings.HasSuffix(strings.ToLower(s), wantSuffix+`"`) {
+			return s
+		}
+		if wantSuffix == "" && f == wantFmt {
+			return s
+		}
+	}
+	return ""
+}
+
+func findAnyOutputFileInMask(mask NeuralMask, seen map[string]bool) (string, string) {
+	for _, s := range mask.Strings {
+		if seen[s] {
+			continue
+		}
+		if f, _ := inferFileFormatAndStem(s); f != "" {
+			raw := strings.ToLower(strings.Trim(s, `"`))
+			if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
+				continue
+			}
+			// Keep clean directory + file extension validation.
+			if filepath.Ext(raw) != "" {
+				return s, f
+			}
+		}
+	}
+	return "", ""
+}

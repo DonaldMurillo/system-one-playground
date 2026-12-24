@@ -409,7 +409,7 @@ func (s *semanticScan) applyIntentGraph(g *IntentGraph, promoteNeural bool, save
 					fixed[n.line.num] = n.text
 					markAbsorbed(n)
 				}
-			} else if n.role == "semantic" && n.form == "lexical" && nd != nil && (nd.Trace.Stage == "graph_planner" || nd.Trace.Stage == "lexicon_planner" || nd.Trace.Stage == "domain_planner" || nd.Trace.Stage == "multiline_planner") && (nd.Status == IntentSettled || nd.Status == IntentNeedsInfo || nd.Status == IntentSubjective) {
+			} else if n.role == "semantic" && n.form == "lexical" && nd != nil && (nd.Trace.Stage == "graph_planner" || nd.Trace.Stage == "clause_compiler" || nd.Trace.Stage == "lexicon_planner" || nd.Trace.Stage == "domain_planner" || nd.Trace.Stage == "multiline_planner") && (nd.Status == IntentSettled || nd.Status == IntentNeedsInfo || nd.Status == IntentSubjective) {
 				n.role, n.form = "intent", "intent"
 				fixed[n.line.num] = n.text
 				markAbsorbed(n)

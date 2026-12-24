@@ -350,6 +350,7 @@ button:focus-visible,select:focus-visible,input:focus-visible { outline:2px soli
 .ig-badge-subjective { background: #2f1f3d; color: #d3a6f8; border: 1px solid #593875; }
 .ig-badge-muted { background: var(--panel); color: var(--text-dim); border: 1px solid var(--border); }
 .ig-stage { font-family: var(--mono); font-size: 10px; color: var(--text-faint); margin-left: auto; padding: 1px 6px; border-radius: 4px; border: 1px solid transparent; }
+.ig-stage-clause { background: #1d3328; color: #7ee8b5; border-color: #2f694d; }
 .ig-stage-lexicon { background: #1a2d2f; color: #7ad7e0; border-color: #2c5559; }
 .ig-stage-domain { background: #232a3e; color: #9db8f8; border-color: #36456b; }
 .ig-stage-multiline { background: #2a213b; color: #c7a6f8; border-color: #4b396c; }
