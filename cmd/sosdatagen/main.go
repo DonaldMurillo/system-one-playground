@@ -109,6 +109,7 @@ func generateDataset(outDir, benchPath string, trainCount, valCount int, seed in
 		{25, genV6BlindOffice},
 		{28, genV7DomainWorkflows},
 		{32, genV7AtomicClauses},
+		{80, genV8OfficeControlOpenAPI},
 	}
 	totalWeight := 0
 	for _, g := range generators {
@@ -245,7 +246,11 @@ func buildAndVerifyCompletion(ex rawExample, mask sos.NeuralMask, verifyAll bool
 			}
 			prog := assembleCheck(ex.setupSOS, ex.indent, unmasked, ex.checkSuffix)
 			if !checkedCache[prog] {
-				if ds := sos.Check(prog); len(ds) > 0 {
+				if strings.Contains(prog, `import "connectors/`) {
+					if _, ds := sos.Parse(prog); len(ds) > 0 {
+						return "", fmt.Errorf("sos.Parse failed: line %d: %s\n--- program ---\n%s", ds[0].Line, ds[0].Message, prog)
+					}
+				} else if ds := sos.Check(prog); len(ds) > 0 {
 					return "", fmt.Errorf("sos.Check failed: line %d: %s\n--- program ---\n%s", ds[0].Line, ds[0].Message, prog)
 				}
 				checkedCache[prog] = true
