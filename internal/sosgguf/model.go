@@ -446,6 +446,129 @@ func (m *Model) Generate(ctx context.Context, promptText string, maxNewTokens in
 	}, nil
 }
 
+// ScoreCandidates evaluates the exact next-token (or multi-token length-normalized)
+// log-probability of each candidate string given promptText in a single prompt
+// prefill pass, returning a calibrated softmax probability distribution summing to 1.0.
+func (m *Model) ScoreCandidates(ctx context.Context, promptText string, candidates []string) ([]float64, error) {
+	if len(candidates) == 0 {
+		return nil, errors.New("gguf: ScoreCandidates requires at least one candidate")
+	}
+	promptIDs := m.Tokenizer.Encode(promptText)
+	if len(promptIDs) == 0 {
+		return nil, errors.New("gguf: empty encoded prompt")
+	}
+	if len(promptIDs) >= m.Config.MaxSeqLen-8 {
+		return nil, fmt.Errorf("gguf: prompt length %d exceeds max sequence length %d", len(promptIDs), m.Config.MaxSeqLen)
+	}
+
+	candTokens := make([][]int, len(candidates))
+	for i, c := range candidates {
+		toks := m.Tokenizer.Encode(c)
+		if len(toks) == 0 {
+			return nil, fmt.Errorf("gguf: candidate %q encoded to 0 tokens", c)
+		}
+		candTokens[i] = toks
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	startPos := 0
+	if len(m.prefixTokens) > 0 && len(promptIDs) > len(m.prefixTokens) && intsHasPrefix(promptIDs, m.prefixTokens) {
+		kvFloats := len(m.prefixTokens) * m.Config.KVDim
+		for l := 0; l < m.Config.NLayers; l++ {
+			copy(m.keyCache[l][:kvFloats], m.prefixKey[l])
+			copy(m.valCache[l][:kvFloats], m.prefixVal[l])
+		}
+		startPos = len(m.prefixTokens)
+	}
+
+	// Single prefill pass over prompt tokens.
+	for pos := startPos; pos < len(promptIDs); pos++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		computeLogits := pos == len(promptIDs)-1
+		m.forward(promptIDs[pos], pos, computeLogits)
+	}
+
+	promptLen := len(promptIDs)
+	promptLogits := make([]float32, len(m.logits))
+	copy(promptLogits, m.logits)
+
+	scores := make([]float64, len(candidates))
+	for i, toks := range candTokens {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		sumLP := tokenLogProb(promptLogits, toks[0])
+		// For multi-token candidates, score remaining suffix tokens from promptLen.
+		pos := promptLen
+		for k := 0; k < len(toks)-1 && pos < m.Config.MaxSeqLen; k++ {
+			m.forward(toks[k], pos, true)
+			sumLP += tokenLogProb(m.logits, toks[k+1])
+			pos++
+		}
+		scores[i] = sumLP / float64(len(toks))
+	}
+
+	return softmaxFloat64(scores), nil
+}
+
+func tokenLogProb(logits []float32, tokID int) float64 {
+	if tokID < 0 || tokID >= len(logits) {
+		return -20.0
+	}
+	maxV := logits[0]
+	for _, v := range logits[1:] {
+		if v > maxV {
+			maxV = v
+		}
+	}
+	sumExp := 0.0
+	for _, v := range logits {
+		sumExp += math.Exp(float64(v - maxV))
+	}
+	return float64(logits[tokID]-maxV) - math.Log(sumExp)
+}
+
+func softmaxFloat64(scores []float64) []float64 {
+	if len(scores) == 0 {
+		return nil
+	}
+	maxS := scores[0]
+	for _, s := range scores[1:] {
+		if s > maxS {
+			maxS = s
+		}
+	}
+	exps := make([]float64, len(scores))
+	sum := 0.0
+	for i, s := range scores {
+		e := math.Exp(s - maxS)
+		exps[i] = e
+		sum += e
+	}
+	out := make([]float64, len(scores))
+	for i, e := range exps {
+		out[i] = math.Round((e/sum)*10000) / 10000
+	}
+	// Ensure exact sum to 1.0 on the argmax element.
+	tot := 0.0
+	best := 0
+	for i, p := range out {
+		tot += p
+		if p > out[best] {
+			best = i
+		}
+	}
+	out[best] = math.Round((out[best]+(1.0-tot))*10000) / 10000
+	if out[best] < 0 {
+		out[best] = 0
+	}
+	return out
+}
+
 func (m *Model) forward(tokID, pos int, computeLogits bool) {
 	cfg := m.Config
 	dequantRowQ8_0(m.x, m.tokenEmbd, tokID)

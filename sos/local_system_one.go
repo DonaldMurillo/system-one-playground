@@ -106,6 +106,30 @@ func EvaluateLocalSystemOne(state any, q typesafe.Question) (map[string]any, err
 	}
 }
 
+func buildCandidateIDF(descs []string) map[string]float64 {
+	df := map[string]int{}
+	for _, d := range descs {
+		seen := map[string]bool{}
+		for _, tok := range tokenizeLocalSemantic(d) {
+			if !seen[tok] {
+				seen[tok] = true
+				df[tok]++
+			}
+		}
+	}
+	n := float64(len(descs))
+	idf := make(map[string]float64, len(df))
+	for tok, c := range df {
+		// Standard smoothed IDF: words unique to 1 choice get ~1.4x-2.0x weight;
+		// boilerplate words present in every choice get near-zero weight.
+		idf[tok] = math.Log(1.0 + (n-float64(c)+0.5)/(float64(c)+0.5))
+		if idf[tok] < 0.15 {
+			idf[tok] = 0.15
+		}
+	}
+	return idf
+}
+
 func evalLocalChoice(stateText string, stateTokens []string, stateExpanded map[string]float64, instructions string, options map[string]any) map[string]any {
 	keys := make([]string, 0, len(options))
 	for k := range options {
@@ -113,11 +137,17 @@ func evalLocalChoice(stateText string, stateTokens []string, stateExpanded map[s
 	}
 	sort.Strings(keys)
 
+	combinedDescs := make([]string, len(keys))
+	for i, k := range keys {
+		combinedDescs[i] = strings.TrimSpace(k + " " + fmt.Sprint(options[k]))
+	}
+	idf := buildCandidateIDF(combinedDescs)
+
 	rawScores := make([]float64, len(keys))
 	lowState := strings.ToLower(stateText)
 	for i, k := range keys {
 		desc := fmt.Sprint(options[k])
-		rawScores[i] = scoreCandidateMatch(lowState, stateTokens, stateExpanded, k, desc)
+		rawScores[i] = scoreCandidateMatchIDF(lowState, stateTokens, stateExpanded, k, desc, idf)
 	}
 	probs := softmaxCalibrated(rawScores, 0.70)
 	probMap := make(map[string]float64, len(keys))
@@ -141,14 +171,19 @@ func evalLocalChoice(stateText string, stateTokens []string, stateExpanded map[s
 func evalLocalScore(stateText string, stateTokens []string, stateExpanded map[string]float64, instructions string, levels []any) map[string]any {
 	kCount := len(levels)
 	keys := make([]string, kCount)
+	descs := make([]string, kCount)
+	for i, lvl := range levels {
+		keys[i] = strconv.Itoa(i)
+		descs[i] = fmt.Sprint(lvl)
+	}
+	idf := buildCandidateIDF(descs)
+
 	rawScores := make([]float64, kCount)
 	lowState := strings.ToLower(stateText)
 	polarity := estimateSentimentOrSeverity(lowState, stateExpanded, instructions)
 
-	for i, lvl := range levels {
-		keys[i] = strconv.Itoa(i)
-		desc := fmt.Sprint(lvl)
-		matchScore := scoreCandidateMatch(lowState, stateTokens, stateExpanded, "", desc)
+	for i, desc := range descs {
+		matchScore := scoreCandidateMatchIDF(lowState, stateTokens, stateExpanded, "", desc, idf)
 		// Blend lexical match with smooth ordinal position alignment when descriptions are brief.
 		posNorm := 0.5
 		if kCount > 1 {
@@ -284,14 +319,18 @@ func evalLocalNoul(state any, stateText string, stateTokens []string, stateExpan
 	return clampProbability(sigmoid(z))
 }
 
-func scoreCandidateMatch(lowState string, stateTokens []string, stateExpanded map[string]float64, label, desc string) float64 {
+func scoreCandidateMatchIDF(lowState string, stateTokens []string, stateExpanded map[string]float64, label, desc string, idf map[string]float64) float64 {
 	combined := strings.TrimSpace(label + " " + desc)
 	candTokens := tokenizeLocalSemantic(combined)
 	candExpanded := expandSemanticConcepts(candTokens, combined)
 
-	stateSet := make(map[string]bool, len(stateTokens))
+	stateTF := make(map[string]int, len(stateTokens))
 	for _, t := range stateTokens {
-		stateSet[t] = true
+		stateTF[t]++
+	}
+	stateBigrams := make(map[string]bool, len(stateTokens))
+	for i := 0; i+1 < len(stateTokens); i++ {
+		stateBigrams[stateTokens[i]+" "+stateTokens[i+1]] = true
 	}
 
 	score := 0.0
@@ -316,14 +355,35 @@ func scoreCandidateMatch(lowState string, stateTokens []string, stateExpanded ma
 		}
 	}
 
-	// Token overlap.
+	// BM25-saturated, IDF-weighted token overlap (deduped per candidate).
+	const k1 = 1.2
+	seenCand := map[string]bool{}
 	for _, ct := range candTokens {
-		if stateSet[ct] {
-			if isNegatedInText(lowState, ct) {
-				score -= 0.7
-			} else {
-				score += 1.0
-			}
+		if seenCand[ct] {
+			continue
+		}
+		seenCand[ct] = true
+		tf := stateTF[ct]
+		if tf == 0 {
+			continue
+		}
+		w := 1.0
+		if iw, ok := idf[ct]; ok {
+			w = iw
+		}
+		satTF := (float64(tf) * (k1 + 1.0)) / (float64(tf) + k1)
+		if isNegatedInText(lowState, ct) {
+			score -= 0.7 * w
+		} else {
+			score += satTF * w
+		}
+	}
+
+	// Bigram phrase overlap bonus for multi-word rubric phrases.
+	for i := 0; i+1 < len(candTokens); i++ {
+		bg := candTokens[i] + " " + candTokens[i+1]
+		if stateBigrams[bg] {
+			score += 1.25
 		}
 	}
 
@@ -510,6 +570,23 @@ var localConceptLexicon = map[string][]string{
 	"finance": {
 		"invoice", "payment", "expense", "budget", "receipt", "billing", "charge", "refund",
 		"credit", "balance", "amount", "price", "cost", "revenue", "spend", "payroll", "tax",
+	},
+	"legal": {
+		"contract", "clause", "indemnity", "indemnification", "liability", "unlimited", "warranty",
+		"termination", "breach", "nda", "intellectual", "property", "arbitration", "jurisdiction",
+		"governing", "law", "legal", "counsel", "dispute", "penalty", "liquidated",
+	},
+	"hr": {
+		"candidate", "resume", "interview", "hire", "hiring", "salary", "compensation", "offer",
+		"onboarding", "pto", "leave", "benefits", "experience", "engineer", "manager", "applicant",
+	},
+	"sales": {
+		"lead", "prospect", "pipeline", "enterprise", "renewal", "upsell", "contract", "quota",
+		"demo", "qualified", "opportunity", "deal", "arr", "mrr", "pricing", "quote", "procurement",
+	},
+	"compliance": {
+		"gdpr", "hipaa", "soc2", "iso", "audit", "privacy", "pii", "encryption", "retention",
+		"subprocessor", "compliance", "regulator", "policy", "access", "permission",
 	},
 }
 

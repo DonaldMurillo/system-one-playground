@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/system-one-playground/internal/sosbuild"
+	"github.com/DonaldMurillo/system-one-playground/internal/sosgguf"
 	"github.com/DonaldMurillo/system-one-playground/internal/soslsp"
 	"github.com/DonaldMurillo/system-one-playground/sos"
 )
@@ -409,6 +410,9 @@ parse:
 	if neuralErr != nil {
 		fmt.Fprintf(stderr, "sos: run: %v\n", neuralErr)
 		return 1
+	}
+	if localJudge := sosgguf.NewAutoLocalJudge(); localJudge != nil {
+		ctx = sos.WithLocalEvaluator(ctx, localJudge)
 	}
 	result, runErr := sos.Run(ctx, program, sos.Options{
 		Resolution: saved, Locked: saved != nil && !fromCache,
