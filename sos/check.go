@@ -154,7 +154,7 @@ func analyze(p *Program) []Diagnostic {
 				continue
 			}
 			switch base {
-			case "true", "false", "on", "off", "null", "now", "empty", "list", "record", "not", "count", "length", "of", "words", "first", "last", "items", "and", "or", "is", "contains", "has", "in", "by", "to", "sum", "average", "min", "max", "round", "decimal", "decimals", "lowercase", "uppercase", "trim", "unique", "copy", "env", "default", "markdown", "table", "json", "plus", "minus", "times", "millisecond", "milliseconds", "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days":
+			case "true", "false", "on", "off", "null", "now", "today", "before", "after", "since", "until", "within", "empty", "list", "record", "not", "count", "length", "of", "words", "first", "last", "items", "and", "or", "is", "contains", "has", "in", "by", "to", "sum", "average", "min", "max", "round", "decimal", "decimals", "lowercase", "uppercase", "trim", "unique", "copy", "env", "default", "markdown", "table", "json", "plus", "minus", "times", "millisecond", "milliseconds", "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days":
 				continue
 			}
 			if i > 0 && isDurationUnit(base) {
@@ -545,6 +545,18 @@ func analyze(p *Program) []Diagnostic {
 				checkExpr(s, m[1], false)
 				names[m[3]] = true
 				delete(types, m[3])
+			case "readSheet":
+				checkExpr(s, m[1], false)
+				checkExpr(s, m[2], false)
+				names[m[3]] = true
+				delete(types, m[3])
+			case "readFolder":
+				checkExpr(s, m[2], false)
+				if m[3] != "" {
+					checkExpr(s, m[3], false)
+				}
+				names[m[4]] = true
+				delete(types, m[4])
 			case "readEach":
 				checkExpr(s, m[2], false)
 				names[m[1]] = true
@@ -579,14 +591,24 @@ func analyze(p *Program) []Diagnostic {
 				} else {
 					checkExpr(s, m[2], true)
 				}
-			case "sort", "group":
+			case "addColumn":
+				if !names[m[2]] {
+					add(s, "unknown name "+m[2])
+				}
+				checkExpr(s, m[3], true)
+			case "sort":
 				if !names[m[1]] {
 					add(s, "unknown name "+m[1])
 				}
 				checkExpr(s, m[2], true)
-				if s.Kind == "group" {
-					names[m[3]] = true
+			case "group":
+				if !names[m[1]] {
+					add(s, "unknown name "+m[1])
 				}
+				for _, keyExpr := range splitGroupKeyExprs(m[2]) {
+					checkExpr(s, keyExpr, true)
+				}
+				names[m[3]] = true
 			case "merge":
 				if !names[m[1]] {
 					add(s, "unknown name "+m[1])
@@ -705,6 +727,9 @@ func analyze(p *Program) []Diagnostic {
 			case "show":
 				expr, _, _ := splitOutside(m[1], " as table")
 				checkExpr(s, expr, false)
+			case "saveSheets":
+				checkExpr(s, m[1], false)
+				checkExpr(s, m[2], false)
 			case "save":
 				checkExpr(s, m[1], false)
 				for _, v := range m[3:] {
@@ -718,6 +743,12 @@ func analyze(p *Program) []Diagnostic {
 			case "stop":
 				if m[1] != "" {
 					checkExpr(s, m[1], false)
+				}
+			case "runScript":
+				checkExpr(s, m[1], false)
+				if m[2] != "" {
+					names[m[2]] = true
+					delete(types, m[2])
 				}
 			case "readFile":
 				checkExpr(s, m[1], false)

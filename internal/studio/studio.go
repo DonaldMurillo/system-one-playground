@@ -343,6 +343,7 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Path        string         `json:"path"`
 		Source      string         `json:"source"`
+		Model       string         `json:"model"`
 		TimeoutMs   int64          `json:"timeoutMs"`
 		Args        map[string]any `json:"args"`
 		CommandPath []string       `json:"commandPath"`
@@ -428,6 +429,7 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 	result, err := sos.Run(ctx, program, sos.Options{
 		Resolution: resolution, Locked: resolution != nil,
 		Dir:         runDir,
+		Model:       req.Model,
 		Args:        req.Args,
 		CommandPath: req.CommandPath,
 		Stdout:      &stdout,

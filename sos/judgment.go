@@ -135,8 +135,17 @@ func (r *runtime) classify(s *Statement, m []string) error {
 	if e != nil {
 		return e
 	}
+	model := r.opts.Model
 	options := map[string]any{}
 	for _, c := range s.Body {
+		if c.Kind == "model" {
+			v, e := r.text(match(c.Kind, c.Text)[1])
+			if e != nil {
+				return e
+			}
+			model = v
+			continue
+		}
 		if c.Kind != "choice" {
 			continue
 		}
@@ -150,7 +159,7 @@ func (r *runtime) classify(s *Statement, m []string) error {
 		options[tokens[0].text] = tokens[2].text
 	}
 	if s.Kind == "judge" {
-		a, e := r.judgment(s.Line, state, typesafe.Noul(question), question, r.opts.Model)
+		a, e := r.judgment(s.Line, state, typesafe.Noul(question), question, model)
 		if e == nil {
 			r.env[m[3]] = a
 		}
@@ -171,7 +180,7 @@ func (r *runtime) classify(s *Statement, m []string) error {
 		}
 		q = typesafe.Score(question, levels...)
 	}
-	a, e := r.judgment(s.Line, state, q, question, r.opts.Model)
+	a, e := r.judgment(s.Line, state, q, question, model)
 	if e == nil {
 		r.env[m[3]] = a
 	}

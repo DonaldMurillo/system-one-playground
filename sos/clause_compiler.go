@@ -2,8 +2,10 @@ package sos
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -19,6 +21,8 @@ const (
 	opHTTPGet         clauseOpKind = "http_get"
 	opOnFailure       clauseOpKind = "on_failure"
 	opReadFile        clauseOpKind = "read_file"
+	opReadFolder      clauseOpKind = "read_folder"
+	opAddColumn       clauseOpKind = "add_column"
 	opFilter          clauseOpKind = "filter"
 	opDedupe          clauseOpKind = "dedupe"
 	opTransform       clauseOpKind = "transform"
@@ -58,7 +62,7 @@ type clauseOp struct {
 }
 
 var (
-	ccSplitActionVerbRe = regexp.MustCompile(`(?i)^(?:then\s+|also\s+)?(?:read|load|open|fetch|get|send\s+a\s+get|make\s+an?\s+http|try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)|check|accept|filter|keep|drop|deduplicate|dedupe|remove\s+(?:any\s+|all\s+)?duplicates?|trim|lowercase|uppercase|convert|merge|combine|join|group|sort|order|rank|take|pick|select|pull|add\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|apply\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|increase|raise|decrease|reduce|calculate|compute|count|sum|average|format|render|generate|append|reload|save|write|export|dump|print|show|display|if\s+(?:the\s+)?(?:web\s+)?request\s+fails|if\s+it\s+fails)\b`)
+	ccSplitActionVerbRe = regexp.MustCompile(`(?i)^(?:then\s+|also\s+)?(?:read|load|open|fetch|get|send\s+a\s+get|make\s+an?\s+http|try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)|check|accept|filter|keep|drop|deduplicate|dedupe|remove\s+(?:any\s+|all\s+)?duplicates?|trim|lowercase|uppercase|convert|merge|combine|join|group|sort|order|rank|take|pick|select|pull|add\s+(?:a\s+)?column|add\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|apply\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|increase|raise|decrease|reduce|calculate|compute|count|sum|average|format|render|generate|append|reload|save|write|export|dump|print|show|display|if\s+(?:the\s+)?(?:web\s+)?request\s+fails|if\s+it\s+fails)\b`)
 	ccEnvNamedRe        = regexp.MustCompile(`\b([A-Z][A-Z0-9_]{2,})\b`)
 	ccEnvDefaultValRe   = regexp.MustCompile(`(?i)\b(?:default(?:ing|s)?\s+to|default|falling\s+back\s+to|fall\s+back\s+to|or\s+use)\s+(?:\$STR(\d+)|["']([^"']+)["']|([A-Za-z0-9_.-]+))`)
 	ccCLIFlagAnyRe      = regexp.MustCompile(`(?i)--([A-Za-z][A-Za-z0-9_-]*)\b`)
@@ -70,6 +74,12 @@ var (
 	ccTakeCountRe       = regexp.MustCompile(`(?i)\b(?:take|pick|select|pull|keep|read|print|show|display)\b[^.!?\n]*\b(top|first|last|latest|most\s+recent)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\b`)
 	ccLastOnlyRe        = regexp.MustCompile(`(?i)\b(?:last|latest|most\s+recent)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\s+(?:run\s+)?(?:records?|entries?|runs?)\b`)
 	ccUnsafeOrExtRe     = regexp.MustCompile(`(?i)\b(?:google\s+sheets|slack|send\s+(?:an?\s+)?email|sqlite|postgres(?:ql)?|mysql|mariadb|mongodb|overwrite\b[^.!?\n]*\b(?:directly|in\s+place|without\s+(?:a\s+)?backup)|save\b[^.!?\n]*\bback\s+to\s+(?:the\s+(?:same\s+)?)?file|suspicious|sketchy|weird|broken\s+rows?)\b`)
+	ccReadFolderRe      = regexp.MustCompile(`(?i)\b(?:read|load|open|combine|collect)\s+(?:all|every)\s+(csv|tsv|json|jsonl|xlsx|excel|docx|text)\s+files?\s+(?:in|from)\s+(?:the\s+)?(?:folder\s+|directory\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))(?:\s+matching\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_*?.-]+)))?`)
+	ccAddColumnRe       = regexp.MustCompile(`(?i)^(?:add\s+(?:a\s+)?(?:new\s+)?column\s+(?:called\s+|named\s+)?|compute\s+column\s+)([A-Za-z_][A-Za-z0-9_]*)\s+(?:as|=)\s+(.+)$`)
+	ccDateBeforeTodayRe = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:before\s+today|in\s+the\s+past|overdue)\b`)
+	ccDateAfterTodayRe  = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:after\s+today|in\s+the\s+future|upcoming)\b`)
+	ccDateWithinDaysRe  = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?within\s+(?:the\s+)?last\s+(\d+)\s+days?\b`)
+	ccMultiGroupByRe    = regexp.MustCompile(`(?i)\bgroup\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:,|\band\b)\s*([A-Za-z_][A-Za-z0-9_]*)`)
 )
 
 func buildSchemaHygieneMuts(norm string, schema []string) []string {
@@ -129,12 +139,14 @@ var ccAnchorDomains = map[string]bool{
 	"cli": true, "env": true, "http": true, "fallback": true,
 	"dedupe": true, "merge": true, "math": true, "datetime": true,
 	"hygiene": true, "jsonl_state": true, "markdown": true, "group": true,
+	"folder": true, "add_column": true,
 }
 
 var ccFeatureDomains = map[string]bool{
 	"cli": true, "env": true, "http": true, "fallback": true,
 	"dedupe": true, "merge": true, "math": true, "datetime": true,
 	"hygiene": true, "jsonl_state": true, "markdown": true, "group": true,
+	"folder": true, "add_column": true,
 	"filter": true, "sort": true, "take": true, "aggregate": true,
 }
 
@@ -191,6 +203,7 @@ func (g *IntentGraph) planComposableClauses(nodes *[]*semNode, dir string) {
 	hasDisjFilter := false
 	hasSave := false
 	hasMathOrMergeDiff := false
+	hasPowerOp := false
 	for _, op := range ops {
 		if ccAnchorDomains[op.domain] {
 			anchors[op.domain] = true
@@ -198,12 +211,21 @@ func (g *IntentGraph) planComposableClauses(nodes *[]*semNode, dir string) {
 		if ccFeatureDomains[op.domain] {
 			features[op.domain] = true
 		}
+		if op.kind == opReadFolder || op.kind == opAddColumn {
+			hasPowerOp = true
+		}
 		if op.kind == opFilter {
 			for _, c := range op.conds {
 				if strings.Contains(c, " or ") {
 					hasDisjFilter = true
 				}
+				if strings.Contains(c, "before today") || strings.Contains(c, "after today") || strings.Contains(c, "within last") {
+					hasPowerOp = true
+				}
 			}
+		}
+		if op.kind == opGroup && strings.Contains(op.field, ",") {
+			hasPowerOp = true
 		}
 		if op.kind == opSave {
 			hasSave = true
@@ -213,7 +235,7 @@ func (g *IntentGraph) planComposableClauses(nodes *[]*semNode, dir string) {
 		}
 	}
 	if len(anchors) < 2 && !(len(anchors) >= 1 && len(features) >= 3) &&
-		!(hasDisjFilter && hasSave) && !(hasMathOrMergeDiff && hasSave) {
+		!(hasDisjFilter && hasSave) && !(hasMathOrMergeDiff && hasSave) && !hasPowerOp {
 		return
 	}
 
@@ -548,6 +570,40 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		return out, true
 	}
 
+	// 5b. Folder batch read ("Read all csv files in monthly", "Combine all xlsx files in reports matching \"q4_*.xlsx\"")
+	if sub := ccReadFolderRe.FindStringSubmatch(clause); len(sub) == 8 {
+		fmtName := strings.ToLower(strings.TrimSpace(sub[1]))
+		if fmtName == "excel" {
+			fmtName = "xlsx"
+		}
+		dirPath := sub[2]
+		if dirPath == "" {
+			dirPath = sub[3]
+		}
+		if dirPath == "" {
+			dirPath = sub[4]
+		}
+		globPat := sub[5]
+		if globPat == "" {
+			globPat = sub[6]
+		}
+		if globPat == "" {
+			globPat = sub[7]
+		}
+		dirPath = strings.TrimSpace(dirPath)
+		if dirPath != "" {
+			stem := sanitizeFolderStem(dirPath)
+			sc := peekFolderSchema(ctx.dir, dirPath, fmtName, globPat)
+			ctx.setActive(stem, sc)
+			mRead, _ := matchLexiconConcept(norm, "io.read")
+			return []clauseOp{{
+				kind: opReadFolder, domain: "folder", text: clause,
+				fileLit: fmt.Sprintf("%q", dirPath), format: fmtName, stem: stem,
+				value: globPat, matches: compactMatches(mRead),
+			}}, true
+		}
+	}
+
 	// 6. Fallback read ("Try reading override_sales.csv, fall back to sales.csv")
 	if sub := domSingleFallbackRe.FindStringSubmatch(norm); len(sub) == 3 {
 		i1, e1 := strconv.Atoi(sub[1])
@@ -688,6 +744,21 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}
 	}
 
+	// 9b. Computed column ("add column margin as price - cost", "add column days_overdue as days since due_date")
+	if sub := ccAddColumnRe.FindStringSubmatch(clause); len(sub) == 3 && ctx.activeCol != "" {
+		colName := strings.TrimSpace(sub[1])
+		expr := strings.TrimSpace(strings.TrimRight(sub[2], ".;"))
+		if isSafeVarName(colName) && expr != "" {
+			if !schemaHasField(ctx.activeSchema, colName) {
+				ctx.activeSchema = append(ctx.activeSchema, colName)
+			}
+			return []clauseOp{{
+				kind: opAddColumn, domain: "add_column", text: clause,
+				field: colName, value: expr,
+			}}, true
+		}
+	}
+
 	// 10. Transform: tax/discount/increase/decrease percent, duration minutes, or schema-grounded trim/lowercase hygiene
 	if sub := domPercentTaxRe.FindStringSubmatch(norm); len(sub) == 3 && ctx.activeCol != "" {
 		pctStr := resolveMaskedNumberToken(sub[1], mask)
@@ -781,10 +852,17 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}
 	}
 
-	// 12. Group by field ("group by region", "group by department, calculate count and total amount")
+	// 12. Group by field(s) ("group by region", "group by department and status", "group by department, calculate count and total amount")
 	if sub := domGroupByFieldRe.FindStringSubmatch(norm); len(sub) == 2 && ctx.activeCol != "" {
 		grpField := resolveFieldAlias(sub[1], ctx.activeSchema)
 		if len(ctx.activeSchema) == 0 || schemaHasField(ctx.activeSchema, grpField) {
+			if msub := ccMultiGroupByRe.FindStringSubmatch(norm); len(msub) == 3 {
+				f1 := resolveFieldAlias(msub[1], ctx.activeSchema)
+				f2 := resolveFieldAlias(msub[2], ctx.activeSchema)
+				if f1 != f2 && schemaHasField(ctx.activeSchema, f1) && schemaHasField(ctx.activeSchema, f2) {
+					grpField = f1 + ", " + f2
+				}
+			}
 			mGrp, _ := matchLexiconConcept(norm, "collection.group")
 			grpOp := clauseOp{
 				kind: opGroup, domain: "group", text: clause, field: grpField, matches: compactMatches(mGrp),
@@ -890,16 +968,44 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 			}
 			var conds []string
 			var ms []SemanticMatch
-			if daySub := domLastNDaysRe.FindStringSubmatch(norm); len(daySub) == 2 {
-				if days := resolveMaskedNumberToken(daySub[1], mask); days != "" {
-					startF := "start"
-					for _, c := range ctx.activeSchema {
-						if strings.Contains(strings.ToLower(c), "start") {
-							startF = c
-							break
+			hasDateAging := false
+			if sub := ccDateBeforeTodayRe.FindStringSubmatch(clause); len(sub) == 2 {
+				fld := resolveFieldAlias(sub[1], ctx.activeSchema)
+				lowMatched := strings.ToLower(sub[0])
+				if (!strings.Contains(lowMatched, "overdue") || isDateFieldName(fld)) &&
+					(len(ctx.activeSchema) == 0 || schemaHasField(ctx.activeSchema, fld)) {
+					conds = append(conds, fmt.Sprintf("%s is before today", fld))
+					hasDateAging = true
+				}
+			}
+			if sub := ccDateAfterTodayRe.FindStringSubmatch(clause); len(sub) == 2 {
+				fld := resolveFieldAlias(sub[1], ctx.activeSchema)
+				lowMatched := strings.ToLower(sub[0])
+				if (!strings.Contains(lowMatched, "upcoming") || isDateFieldName(fld)) &&
+					(len(ctx.activeSchema) == 0 || schemaHasField(ctx.activeSchema, fld)) {
+					conds = append(conds, fmt.Sprintf("%s is after today", fld))
+					hasDateAging = true
+				}
+			}
+			if sub := ccDateWithinDaysRe.FindStringSubmatch(clause); len(sub) == 3 {
+				fld := resolveFieldAlias(sub[1], ctx.activeSchema)
+				if len(ctx.activeSchema) == 0 || schemaHasField(ctx.activeSchema, fld) {
+					conds = append(conds, fmt.Sprintf("%s is within last %s days", fld, sub[2]))
+					hasDateAging = true
+				}
+			}
+			if !hasDateAging {
+				if daySub := domLastNDaysRe.FindStringSubmatch(norm); len(daySub) == 2 {
+					if days := resolveMaskedNumberToken(daySub[1], mask); days != "" {
+						startF := "start"
+						for _, c := range ctx.activeSchema {
+							if strings.Contains(strings.ToLower(c), "start") {
+								startF = c
+								break
+							}
 						}
+						conds = append(conds, fmt.Sprintf("%s >= now minus %s days", startF, days))
 					}
-					conds = append(conds, fmt.Sprintf("%s >= now minus %s days", startF, days))
 				}
 			}
 			cliMatchedField := ""
@@ -1120,6 +1226,18 @@ func emitComposableOps(ops []clauseOp) ([]string, []SemanticMatch, string, bool)
 		case opReadFile:
 			activeCol = op.stem
 			body = append(body, fmt.Sprintf("read %s as %s called %s", op.fileLit, op.format, activeCol))
+		case opReadFolder:
+			activeCol = op.stem
+			if op.value != "" {
+				body = append(body, fmt.Sprintf("read all %s files in %s matching %q called %s", op.format, op.fileLit, op.value, activeCol))
+			} else {
+				body = append(body, fmt.Sprintf("read all %s files in %s called %s", op.format, op.fileLit, activeCol))
+			}
+		case opAddColumn:
+			if activeCol == "" {
+				return nil, nil, "", false
+			}
+			body = append(body, fmt.Sprintf("add column %s to %s as %s", op.field, activeCol, op.value))
 		case opFilter:
 			if activeCol == "" || len(op.conds) == 0 {
 				return nil, nil, "", false
@@ -1192,7 +1310,9 @@ func emitComposableOps(ops []clauseOp) ([]string, []SemanticMatch, string, bool)
 			if activeCol == "" {
 				return nil, nil, "", false
 			}
-			dst := activeCol + "_by_" + op.field
+			keyParts := splitGroupKeyExprs(op.field)
+			dstSuffix := strings.Join(keyParts, "_")
+			dst := activeCol + "_by_" + dstSuffix
 			body = append(body, fmt.Sprintf("group %s by %s called %s", activeCol, op.field, dst))
 			numField := op.field2
 			wantSummary := op.op == "summary" && numField != ""
@@ -1210,12 +1330,16 @@ func emitComposableOps(ops []clauseOp) ([]string, []SemanticMatch, string, bool)
 				}
 			}
 			if wantSummary && numField != "" {
+				keyCol := op.field
+				if len(keyParts) > 1 {
+					keyCol = "group"
+				}
 				body = append(body,
 					"make grouped_summary empty list",
 					fmt.Sprintf("for each grp in %s:", dst),
 					"  make grp_count count of grp.items",
 					fmt.Sprintf("  make grp_total round (sum of %s in grp.items) to 2 decimals", numField),
-					fmt.Sprintf(`  append {%q: grp.key, "count": grp_count, %q: grp_total} to grouped_summary`, op.field, numField),
+					fmt.Sprintf(`  append {%q: grp.key, "count": grp_count, %q: grp_total} to grouped_summary`, keyCol, numField),
 				)
 				activeCol = "grouped_summary"
 			} else {
@@ -1460,4 +1584,59 @@ func findAnyOutputFileInMask(mask NeuralMask, seen map[string]bool) (string, str
 		}
 	}
 	return "", ""
+}
+
+func sanitizeFolderStem(dirPath string) string {
+	base := filepath.Base(strings.TrimRight(dirPath, "/\\"))
+	base = strings.ToLower(strings.TrimSpace(base))
+	var b strings.Builder
+	for _, ch := range base {
+		if (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' {
+			b.WriteRune(ch)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	s := strings.Trim(b.String(), "_")
+	if s == "" || !isSafeVarName(s) {
+		return "folder_rows"
+	}
+	return s + "_rows"
+}
+
+func peekFolderSchema(baseDir, folder, format, globPat string) []string {
+	if baseDir == "" || folder == "" {
+		return nil
+	}
+	fullDir := folder
+	if !filepath.IsAbs(fullDir) {
+		fullDir = filepath.Join(baseDir, folder)
+	}
+	entries, err := os.ReadDir(fullDir)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if !folderFileMatchesFormat(name, format) {
+			continue
+		}
+		if globPat != "" {
+			ok, err := filepath.Match(globPat, name)
+			if err != nil || !ok {
+				continue
+			}
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	if len(names) == 0 {
+		return nil
+	}
+	rel := filepath.Join(folder, names[0])
+	return peekLocalFileSchema(baseDir, fmt.Sprintf("%q", rel))
 }

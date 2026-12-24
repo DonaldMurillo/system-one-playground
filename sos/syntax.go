@@ -26,7 +26,9 @@ var forms = []struct{ kind, pattern string }{
 	{"find", `^find files under (.+) matching (.+) called ([A-Za-z_]\w*)$`},
 	{"readEach", `^read each (\w+) in (.+) as lines of json into (\w+)$`},
 	{"readFile", `^read file (.+) as text called ([A-Za-z_]\w*)$`},
-	{"read", `^read (.+) as (json|text|lines of json|csv|xlsx) called (\w+)$`},
+	{"readSheet", `^read (.+) sheet (.+) as xlsx called (\w+)$`},
+	{"readFolder", `^read all (csv|json|lines of json|xlsx|text|docx) files in (.+?)(?: matching (.+?))? called (\w+)$`},
+	{"read", `^read (.+) as (json|text|lines of json|csv|xlsx|docx) called (\w+)$`},
 	{"httpGet", `^get (text|JSON) from (.+?)(?: expecting status (\d+) through (\d+))? called ([A-Za-z_]\w*)$`},
 	{"httpPost", `^post (.+?) as JSON to (.+?) called ([A-Za-z_]\w*)$`},
 	{"httpRequest", `^send an HTTP request to (.+?) called ([A-Za-z_]\w*):$`},
@@ -55,7 +57,9 @@ var forms = []struct{ kind, pattern string }{
 	{"streamFiles", `^stream (files|entries|folders) under folder (.+) called ([A-Za-z_]\w*)$`},
 	{"watchFolder", `^watch folder (.+?)( recursively)? called ([A-Za-z_]\w*)$`},
 	{"setField", `^set ([A-Za-z_]\w*) of ([A-Za-z_]\w*) to (.+)$`},
+	{"addColumn", `^add column ([A-Za-z_]\w*) to ([A-Za-z_]\w*) as (.+)$`},
 	{"make", `^(?:make|assign|set) (\w+) (.+)$`},
+	{"runScript", `^run script (.+?)(?: called ([A-Za-z_]\w*))?$`},
 	{"openStream", `^stream ([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?: with (.+?))? called ([A-Za-z_]\w*)$`},
 	{"closeStream", `^close stream ([A-Za-z_]\w*)$`},
 	{"collectStream", `^collect at most (.+) items from (.+) called ([A-Za-z_]\w*)$`},
@@ -103,9 +107,10 @@ var forms = []struct{ kind, pattern string }{
 	{"take", `^take (first|last) (.+) items from (.+) called (\w+)$`},
 	{"classify", `^classify (.+) by (.+) called ([A-Za-z_]\w*):$`},
 	{"evaluate", `^evaluate (.+) by jev using (.+) called ([A-Za-z_]\w*)$`},
-	{"judge", `^judge (.+) by (.+) called ([A-Za-z_]\w*)$`},
+	{"judge", `^judge (.+) by (.+) called ([A-Za-z_]\w*):?$`},
 	{"score", `^score (.+) by (.+) called ([A-Za-z_]\w*):$`},
 	{"append", `^append (.+) to (\w+)$`},
+	{"saveSheets", `^save sheets (.+) as xlsx in (.+)$`},
 	{"save", `^save (.+) as (json|text|csv|xlsx) (?:in (.+)|under (.+) named (.+))$`},
 	{"send", `^send (.+)$`},
 	{"show", `^(?:show|print|emit) (.+)$`},
@@ -509,7 +514,7 @@ func Parse(source string) (*Program, []Diagnostic) {
 					ds = append(ds, Diagnostic{s.Line, 1, "unexpected line under this stream construction: " + s.Text})
 				}
 			}
-			block := semanticCriterionDeclRe.MatchString(s.Text) || s.Kind == "map" || s.Kind == "for" || s.Kind == "streamFor" || s.Kind == "while" || s.Kind == "repeat" || s.Kind == "when" || s.Kind == "otherwise" || s.Kind == "to" || s.Kind == "command" || s.Kind == "schema" || s.Kind == "define" || s.Kind == "failure" || (s.Kind == "fail" && strings.HasSuffix(s.Text, ":")) || s.Kind == "classify" || s.Kind == "score" || s.Kind == "httpRequest" || s.Kind == "httpListen" || s.Kind == "deadline" || s.Kind == "scheduleStream" || s.Kind == "timerEvery" || s.Kind == "findCalendar" || s.Kind == "scheduleNotExist" || s.Kind == "scheduleOccursTwice" || s.Kind == "dayNotExist" || strings.HasSuffix(s.Text, "with:") || strings.HasSuffix(s.Text, "jev:") || s.Kind == "handler" && strings.HasSuffix(s.Text, ":") || streamHandlingBlock(s.Kind)
+			block := semanticCriterionDeclRe.MatchString(s.Text) || s.Kind == "map" || s.Kind == "for" || s.Kind == "streamFor" || s.Kind == "while" || s.Kind == "repeat" || s.Kind == "when" || s.Kind == "otherwise" || s.Kind == "to" || s.Kind == "command" || s.Kind == "schema" || s.Kind == "define" || s.Kind == "failure" || (s.Kind == "fail" && strings.HasSuffix(s.Text, ":")) || s.Kind == "classify" || s.Kind == "score" || (s.Kind == "judge" && strings.HasSuffix(s.Text, ":")) || s.Kind == "httpRequest" || s.Kind == "httpListen" || s.Kind == "deadline" || s.Kind == "scheduleStream" || s.Kind == "timerEvery" || s.Kind == "findCalendar" || s.Kind == "scheduleNotExist" || s.Kind == "scheduleOccursTwice" || s.Kind == "dayNotExist" || strings.HasSuffix(s.Text, "with:") || strings.HasSuffix(s.Text, "jev:") || s.Kind == "handler" && strings.HasSuffix(s.Text, ":") || streamHandlingBlock(s.Kind)
 			if block && len(s.Body) == 0 && s.Kind != "failure" && !streamHandlingOptionalBody(s.Kind) {
 				ds = append(ds, Diagnostic{s.Line, 1, "expected an indented body"})
 			}

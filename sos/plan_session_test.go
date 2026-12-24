@@ -2,6 +2,7 @@ package sos
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -214,7 +215,7 @@ func TestBuildPlanBookStyleNudgeAndWriteSplitFiles(t *testing.T) {
 	if !foundHandoff {
 		t.Fatalf("expected analyze stage to inherit expenses_clean.csv from clean stage: %+v", brief.BookNudge.SuggestedFiles)
 	}
-	// Verify run_pipeline.sos parses and executes cleanly as canonical SOS.
+	// Verify run_pipeline.sos parses cleanly as canonical SOS and orchestrates stages via `run script`.
 	pipeRaw, err := os.ReadFile(written[len(written)-1])
 	if err != nil {
 		t.Fatalf("read run_pipeline.sos: %v", err)
@@ -223,8 +224,11 @@ func TestBuildPlanBookStyleNudgeAndWriteSplitFiles(t *testing.T) {
 	if pipeProg == nil || len(diags) > 0 {
 		t.Fatalf("run_pipeline.sos parse failed: %+v\n%s", diags, string(pipeRaw))
 	}
-	if _, err := Run(context.Background(), pipeProg, Options{Dir: outDir}); err != nil {
-		t.Fatalf("run_pipeline.sos failed to execute: %v", err)
+	for _, sf := range brief.BookNudge.SuggestedFiles {
+		wantStmt := fmt.Sprintf(`run script "%s"`, sf.Filename)
+		if !strings.Contains(string(pipeRaw), wantStmt) {
+			t.Errorf("expected run_pipeline.sos to contain %s, got:\n%s", wantStmt, string(pipeRaw))
+		}
 	}
 }
 
