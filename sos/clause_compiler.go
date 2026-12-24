@@ -70,7 +70,7 @@ type clauseOp struct {
 }
 
 var (
-	ccSplitActionVerbRe = regexp.MustCompile(`(?i)^(?:then\s+|also\s+)?(?:read|load|open|fetch|get|send\s+a\s+get|make\s+an?\s+http|try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)|check|accept|filter|keep|drop|deduplicate|dedupe|remove\s+(?:any\s+|all\s+)?duplicates?|trim|lowercase|uppercase|convert|merge|combine|inner\s+join|left\s+join|anti\s+join|join|group|pivot|diff|chart|plot|extract|classify|judge|zip|unzip|sort|order|rank|take|pick|select|pull|add\s+(?:a\s+)?column|add\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|apply\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|increase|raise|decrease|reduce|calculate|compute|count|sum|average|format|render|generate|append|reload|save|write|export|dump|print|show|display|if\s+(?:the\s+)?(?:web\s+)?request\s+fails|if\s+it\s+fails)\b`)
+	ccSplitActionVerbRe = regexp.MustCompile(`(?i)^(?:then\s+|also\s+)?(?:read|load|open|fetch|get|send\s+a\s+get|make\s+an?\s+http|try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)|check|accept|filter|keep|drop|deduplicate|dedupe|remove\s+(?:any\s+|all\s+)?duplicates?|trim|lowercase|uppercase|convert|merge|combine|inner\s+join|left\s+join|anti\s+join|join|group|create\s+(?:a\s+)?(?:pivot|bar\s+chart|line\s+chart|pie\s+chart)|pivot|diff|chart|plot|extract|classify|judge|zip|unzip|sort|order|rank|take|pick|select|pull|add\s+(?:a\s+)?(?:computed\s+|new\s+)?(?:[A-Za-z_]\w*\s+)?column|add\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|apply\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|increase|raise|decrease|reduce|calculate|compute|count|sum|average|format|render|generate|append|reload|save|write|export|dump|print|show|display|if\s+(?:the\s+)?(?:web\s+)?request\s+fails|if\s+it\s+fails)\b`)
 	ccEnvNamedRe        = regexp.MustCompile(`\b([A-Z][A-Z0-9_]{2,})\b`)
 	ccEnvDefaultValRe   = regexp.MustCompile(`(?i)\b(?:default(?:ing|s)?\s+to|default|falling\s+back\s+to|fall\s+back\s+to|or\s+use)\s+(?:\$STR(\d+)|["']([^"']+)["']|([A-Za-z0-9_.-]+))`)
 	ccCLIFlagAnyRe      = regexp.MustCompile(`(?i)--([A-Za-z][A-Za-z0-9_-]*)\b`)
@@ -82,20 +82,25 @@ var (
 	ccTakeCountRe       = regexp.MustCompile(`(?i)\b(?:take|pick|select|pull|keep|read|print|show|display)\b[^.!?\n]*\b(top|first|last|latest|most\s+recent)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\b`)
 	ccLastOnlyRe        = regexp.MustCompile(`(?i)\b(?:last|latest|most\s+recent)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\s+(?:run\s+)?(?:records?|entries?|runs?)\b`)
 	ccUnsafeOrExtRe     = regexp.MustCompile(`(?i)\b(?:google\s+sheets|slack|send\s+(?:an?\s+)?email|sqlite|postgres(?:ql)?|mysql|mariadb|mongodb|overwrite\b[^.!?\n]*\b(?:directly|in\s+place|without\s+(?:a\s+)?backup)|save\b[^.!?\n]*\bback\s+to\s+(?:the\s+(?:same\s+)?)?file|suspicious|sketchy|weird|broken\s+rows?)\b`)
-	ccReadFolderRe      = regexp.MustCompile(`(?i)\b(?:read|load|open|combine|collect)\s+(?:all|every)\s+(csv|tsv|json|jsonl|xlsx|excel|docx|pdf|eml|text)\s+files?\s+(?:in|from)\s+(?:the\s+)?(?:folder\s+|directory\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))(?:\s+matching\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_*?.-]+)))?`)
-	ccAddColumnRe       = regexp.MustCompile(`(?i)^(?:add\s+(?:a\s+)?(?:new\s+)?column\s+(?:called\s+|named\s+)?|compute\s+column\s+)([A-Za-z_][A-Za-z0-9_]*)\s+(?:as|=)\s+(.+)$`)
+	ccReadFolderRe      = regexp.MustCompile(`(?i)\b(?:read|load|open|combine|collect)\s+(?:all|every)\s+\.?(csv|tsv|json|jsonl|xlsx|excel|docx|pdf|eml|text)\s+files?\s+(?:in|from)\s+(?:the\s+)?(?:folder\s+|directory\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))(?:\s+(?:folder|directory))?(?:\s+matching\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_*?.-]+)))?`)
+	ccAddColumnRe       = regexp.MustCompile(`(?i)^(?:add\s+(?:a\s+)?(?:new\s+|computed\s+)?column\s+(?:called\s+|named\s+)?|compute\s+column\s+)([A-Za-z_][A-Za-z0-9_]*)\s+(?:as|equal\s+to|=)\s+(.+)$`)
+	ccAddColumnNatRe    = regexp.MustCompile(`(?i)^add\s+(?:a\s+)?(?:computed\s+|new\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+column\s+(?:as|equal\s+to|=)\s+(.+)$`)
 	ccDateBeforeTodayRe = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:before\s+today|in\s+the\s+past|overdue)\b`)
 	ccDateAfterTodayRe  = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:after\s+today|in\s+the\s+future|upcoming)\b`)
 	ccDateWithinDaysRe  = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?within\s+(?:the\s+)?last\s+(\d+)\s+days?\b`)
 	ccMultiGroupByRe    = regexp.MustCompile(`(?i)\bgroup\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:,|\band\b)\s*([A-Za-z_][A-Za-z0-9_]*)`)
-	ccPivotRe           = regexp.MustCompile(`(?i)\bpivot\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\s+across\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:(summing|averaging)\s+([A-Za-z_][A-Za-z0-9_]*)|(counting))\b`)
-	ccDiffRe            = regexp.MustCompile(`(?i)\bdiff\b[^.!?\n]*?\bagainst\b[^.!?\n]*?\b(?:on|by)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	ccPivotRe           = regexp.MustCompile(`(?i)\bpivot\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\s+across\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:(summing|averaging)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)|(counting))\b`)
+	ccPivotNatRe        = regexp.MustCompile(`(?i)\bpivot(?:\s+table)?\s+with\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+rows?\s+and\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+columns?(?:,\s*|\s+)(?:(summing|averaging)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)|(counting))\b`)
+	ccDiffRe            = regexp.MustCompile(`(?i)\b(?:diff|compare)\b[^.!?\n]*?\bagainst\b[^.!?\n]*?\b(?:on|by)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	ccExtractRe         = regexp.MustCompile(`(?i)^extract\s+(first\s+)?(?:pattern\s+|regex\s+)?(?:"([^"]+)"|'([^']+)')`)
-	ccLocalClassifyRe   = regexp.MustCompile(`(?i)^classify\s+(?:each\s+)?(?:row|item|ticket|record|email|message)s?(?:\s+by\s+([A-Za-z_][A-Za-z0-9_]*))?\s+(?:as|into)\s+(.+)$`)
+	ccExtractExampleRe  = regexp.MustCompile(`(?i)^extract\b[^.!?\n]*?\blike\s+([A-Z]{2,}[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)\b`)
+	ccLocalClassifyRe   = regexp.MustCompile(`(?i)^classify\s+(?:each\s+)?(?:(?:[A-Za-z_]+(?:'s|’s)\s+([A-Za-z_][A-Za-z0-9_]*))|(?:(?:row|item|ticket|record|email|message)s?(?:\s+by\s+([A-Za-z_][A-Za-z0-9_]*))?))\s+(?:as|into)\s+(.+)$`)
 	ccLocalJudgeRe      = regexp.MustCompile(`(?i)^judge\s+(?:whether|if)\s+(.+)$`)
-	ccZipRe             = regexp.MustCompile(`(?i)^zip\s+(?:the\s+)?(?:folder\s+|directory\s+|file\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))\s+(?:into|to)\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+\.zip))`)
+	ccZipRe             = regexp.MustCompile(`(?i)^zip\s+(?:the\s+)?(?:folder\s+|directory\s+|file\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))(?:\s+(?:folder|directory|file))?\s+(?:into|to)\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+\.zip))`)
 	ccExplicitJoinRe    = regexp.MustCompile(`(?i)\b(inner|left|anti)\s+join\b[^.!?\n]*?\b(?:on|by)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	ccAntiJoinNatRe     = regexp.MustCompile(`(?i)\b(?:whose|where\s+(?:the\s+)?)\s*([A-Za-z_][A-Za-z0-9_]*)\s+(?:does\s+not\s+exist|is\s+not\s+(?:found|present)|missing)\s+in\b`)
 	ccChartRe           = regexp.MustCompile(`(?i)\b(?:chart|plot)\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:value|showing|of)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:as\s+(?:a\s+)?)?(bar|line|pie)\b`)
+	ccChartNatRe        = regexp.MustCompile(`(?i)\b(bar|line|pie)\s+chart\s+(?:showing|of|with)\s+([A-Za-z_][A-Za-z0-9_]*)\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 )
 
 func buildSchemaHygieneMuts(norm string, schema []string) []string {
@@ -661,10 +666,49 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}}, true
 	}
 
-	// 7b. Explicit inner / left / anti join ("anti join invoices.csv with payments.json on client")
+	// 7b. Explicit inner / left / anti join ("anti join invoices.csv with payments.json on client",
+	// or natural "Find all records in invoices.csv whose id does not exist in payments.json")
+	joinMode, joinKey := "", ""
 	if sub := ccExplicitJoinRe.FindStringSubmatch(norm); len(sub) == 3 {
-		mode := strings.ToLower(strings.TrimSpace(sub[1]))
-		keyF := strings.TrimSpace(sub[2])
+		joinMode = strings.ToLower(strings.TrimSpace(sub[1]))
+		joinKey = strings.TrimSpace(sub[2])
+	} else if sub := ccAntiJoinNatRe.FindStringSubmatch(norm); len(sub) == 2 {
+		joinMode = "anti"
+		joinKey = strings.TrimSpace(sub[1])
+	}
+	if joinMode != "" && joinKey != "" {
+		var out []clauseOp
+		var files [][4]string // [lit, fmt, stem, key]
+		for _, s := range mask.Strings {
+			f, st := inferFileFormatAndStem(s)
+			if f == "" || f == "text" || !isSafeVarName(st) {
+				continue
+			}
+			sc := peekLocalFileSchema(ctx.dir, s)
+			if len(sc) == 0 {
+				continue
+			}
+			files = append(files, [4]string{s, f, st, resolveFieldAlias(joinKey, sc)})
+		}
+		if len(files) >= 2 {
+			f1, f2 := files[0], files[1]
+			ctx.seenFiles[f1[0]] = true
+			ctx.seenFiles[f2[0]] = true
+			out = append(out,
+				clauseOp{kind: opReadFile, domain: "io", fileLit: f1[0], format: f1[1], stem: f1[2]},
+				clauseOp{kind: opReadFile, domain: "io", fileLit: f2[0], format: f2[1], stem: f2[2]},
+				clauseOp{kind: opJoin, domain: "join", text: clause, op: joinMode, stem: f1[2], value: f2[2], field: f1[3]},
+			)
+			ctx.setActive("joined_rows", peekLocalFileSchema(ctx.dir, f1[0]))
+			return out, true
+		}
+	}
+
+	// 7c. Structured diff ("diff old_prices.csv against new_prices.csv on sku",
+	// or "Compare old_prices.csv against new_prices.csv by sku to identify added, removed, and modified...")
+	if sub := ccDiffRe.FindStringSubmatch(norm); len(sub) == 2 &&
+		(strings.Contains(norm, "diff") || strings.Contains(norm, "added") || strings.Contains(norm, "removed") || strings.Contains(norm, "modified") || strings.Contains(norm, "changed")) {
+		keyF := strings.TrimSpace(sub[1])
 		var out []clauseOp
 		var files [][4]string // [lit, fmt, stem, key]
 		for _, s := range mask.Strings {
@@ -685,9 +729,9 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 			out = append(out,
 				clauseOp{kind: opReadFile, domain: "io", fileLit: f1[0], format: f1[1], stem: f1[2]},
 				clauseOp{kind: opReadFile, domain: "io", fileLit: f2[0], format: f2[1], stem: f2[2]},
-				clauseOp{kind: opJoin, domain: "join", text: clause, op: mode, stem: f1[2], value: f2[2], field: f1[3]},
+				clauseOp{kind: opDiff, domain: "diff", text: clause, stem: f1[2], value: f2[2], field: f1[3]},
 			)
-			ctx.setActive("joined_rows", peekLocalFileSchema(ctx.dir, f1[0]))
+			ctx.setActive("diff_result", []string{"added", "removed", "changed", "unchanged", "summary"})
 			return out, true
 		}
 	}
@@ -794,10 +838,14 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}
 	}
 
-	// 9b. Computed column ("add column margin as price - cost", "add column days_overdue as days since due_date")
-	if sub := ccAddColumnRe.FindStringSubmatch(clause); len(sub) == 3 && ctx.activeCol != "" {
-		colName := strings.TrimSpace(sub[1])
-		expr := strings.TrimSpace(strings.TrimRight(sub[2], ".;"))
+	// 9b. Computed column ("add column margin as price - cost", "add a computed margin column equal to price minus cost")
+	addColSub := ccAddColumnRe.FindStringSubmatch(clause)
+	if len(addColSub) != 3 {
+		addColSub = ccAddColumnNatRe.FindStringSubmatch(clause)
+	}
+	if len(addColSub) == 3 && ctx.activeCol != "" {
+		colName := strings.TrimSpace(addColSub[1])
+		expr := normalizeArithmeticWords(strings.TrimSpace(strings.TrimRight(addColSub[2], ".;")))
 		if isSafeVarName(colName) && expr != "" {
 			if !schemaHasField(ctx.activeSchema, colName) {
 				ctx.activeSchema = append(ctx.activeSchema, colName)
@@ -809,13 +857,18 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}
 	}
 
-	// 9c. Pivot table ("pivot by department across quarter summing amount", "pivot by team across priority counting")
-	if sub := ccPivotRe.FindStringSubmatch(clause); len(sub) == 6 && ctx.activeCol != "" {
-		rowF := resolveFieldAlias(sub[1], ctx.activeSchema)
-		colF := resolveFieldAlias(sub[2], ctx.activeSchema)
-		aggOp := strings.ToLower(strings.TrimSpace(sub[3]))
-		valF := strings.TrimSpace(sub[4])
-		if sub[5] != "" {
+	// 9c. Pivot table ("pivot by department across quarter summing amount",
+	// or "create a pivot table with department as rows and quarter as columns, summing the amount")
+	pivSub := ccPivotRe.FindStringSubmatch(clause)
+	if len(pivSub) != 6 {
+		pivSub = ccPivotNatRe.FindStringSubmatch(clause)
+	}
+	if len(pivSub) == 6 && ctx.activeCol != "" {
+		rowF := resolveFieldAlias(pivSub[1], ctx.activeSchema)
+		colF := resolveFieldAlias(pivSub[2], ctx.activeSchema)
+		aggOp := strings.ToLower(strings.TrimSpace(pivSub[3]))
+		valF := strings.TrimSpace(pivSub[4])
+		if pivSub[5] != "" {
 			aggOp = "counting"
 			valF = ""
 		} else if valF != "" {
@@ -831,61 +884,56 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}
 	}
 
-	// 9d. Structured diff ("diff old_prices.csv against new_prices.csv on sku")
-	if sub := ccDiffRe.FindStringSubmatch(norm); len(sub) == 2 {
-		keyF := strings.TrimSpace(sub[1])
+	// 9e. Regex / example extract ("extract \"INV-[0-9]+\" from it", "Extract all invoice numbers like INV-2026-001 from invoice.pdf",
+	// or field projection on already-parsed EML/record lists like "extract each email's from, subject, and body")
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(clause)), "extract ") {
 		var out []clauseOp
-		var files [][4]string // [lit, fmt, stem, key]
-		for _, s := range mask.Strings {
-			f, st := inferFileFormatAndStem(s)
-			if f == "" || f == "text" || !isSafeVarName(st) {
-				continue
+		if ctx.activeCol == "" {
+			if srcLit, srcFmt, srcStem, sc := findReadableSourceInMask(mask, ctx.dir); srcLit != "" {
+				ctx.setActive(srcStem, sc)
+				ctx.seenFiles[srcLit] = true
+				out = append(out, clauseOp{kind: opReadFile, domain: "io", fileLit: srcLit, format: srcFmt, stem: srcStem})
 			}
-			sc := peekLocalFileSchema(ctx.dir, s)
-			if len(sc) == 0 {
-				continue
+		}
+		if ctx.activeCol != "" {
+			if sub := ccExtractRe.FindStringSubmatch(clause); len(sub) == 4 {
+				pat := sub[2]
+				if pat == "" {
+					pat = sub[3]
+				}
+				mode := "all"
+				if strings.TrimSpace(sub[1]) != "" {
+					mode = "first"
+				}
+				if pat != "" {
+					out = append(out, clauseOp{kind: opExtract, domain: "extract", text: clause, op: mode, value: pat})
+					return out, true
+				}
 			}
-			files = append(files, [4]string{s, f, st, resolveFieldAlias(keyF, sc)})
-		}
-		if len(files) >= 2 {
-			f1, f2 := files[0], files[1]
-			ctx.seenFiles[f1[0]] = true
-			ctx.seenFiles[f2[0]] = true
-			out = append(out,
-				clauseOp{kind: opReadFile, domain: "io", fileLit: f1[0], format: f1[1], stem: f1[2]},
-				clauseOp{kind: opReadFile, domain: "io", fileLit: f2[0], format: f2[1], stem: f2[2]},
-				clauseOp{kind: opDiff, domain: "diff", text: clause, stem: f1[2], value: f2[2], field: f1[3]},
-			)
-			ctx.setActive("diff_result", []string{"added", "removed", "changed", "unchanged", "summary"})
-			return out, true
-		}
-	}
-
-	// 9e. Regex extract ("extract \"INV-[0-9]+\" from it", "extract first \"INV-[0-9]+\" from doc")
-	if sub := ccExtractRe.FindStringSubmatch(clause); len(sub) == 4 && ctx.activeCol != "" {
-		pat := sub[2]
-		if pat == "" {
-			pat = sub[3]
-		}
-		mode := "all"
-		if strings.TrimSpace(sub[1]) != "" {
-			mode = "first"
-		}
-		if pat != "" {
-			return []clauseOp{{
-				kind: opExtract, domain: "extract", text: clause, op: mode, value: pat,
-			}}, true
+			if sub := ccExtractExampleRe.FindStringSubmatch(clause); len(sub) == 2 {
+				if pat := inferRegexFromExample(sub[1]); pat != "" {
+					out = append(out, clauseOp{kind: opExtract, domain: "extract", text: clause, op: "all", value: pat})
+					return out, true
+				}
+			}
+			if strings.Contains(norm, "from") && strings.Contains(norm, "subject") && strings.Contains(norm, "body") {
+				return []clauseOp{{kind: opTransform, domain: "", text: clause, op: "noop"}}, true
+			}
 		}
 	}
 
 	// 9f. Pure-English offline local System One row classification
-	// ("classify each row by urgency as critical, high, or normal")
-	if sub := ccLocalClassifyRe.FindStringSubmatch(clause); len(sub) == 3 && ctx.activeCol != "" {
+	// ("classify each row by urgency as critical, high, or normal",
+	// or "classify each ticket's urgency as critical, high, or normal using its subject and body")
+	if sub := ccLocalClassifyRe.FindStringSubmatch(clause); len(sub) == 4 && ctx.activeCol != "" {
 		colName := strings.TrimSpace(sub[1])
+		if colName == "" {
+			colName = strings.TrimSpace(sub[2])
+		}
 		if colName == "" {
 			colName = "category"
 		}
-		choices := parseEnglishChoiceList(sub[2])
+		choices := parseEnglishChoiceList(sub[3])
 		if isSafeVarName(colName) && len(choices) >= 2 {
 			if !schemaHasField(ctx.activeSchema, colName) {
 				ctx.activeSchema = append(ctx.activeSchema, colName)
@@ -908,7 +956,7 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}
 	}
 
-	// 9h. Zip archive ("zip reports into monthly_pack.zip")
+	// 9h. Zip archive ("zip reports into monthly_pack.zip", "zip the reports folder into reports_bundle.zip")
 	if sub := ccZipRe.FindStringSubmatch(clause); len(sub) == 7 {
 		src := sub[1]
 		if src == "" {
@@ -932,15 +980,26 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}
 	}
 
-	// 9i. SVG chart ("chart by department value total as bar")
-	if sub := ccChartRe.FindStringSubmatch(norm); len(sub) == 4 && ctx.activeCol != "" {
-		xF := resolveFieldAlias(sub[1], ctx.activeSchema)
-		yF := resolveFieldAlias(sub[2], ctx.activeSchema)
-		kind := strings.ToLower(strings.TrimSpace(sub[3]))
-		return []clauseOp{{
-			kind: opChart, domain: "chart", text: clause,
-			field: xF, field2: yF, op: kind,
-		}}, true
+	// 9i. SVG chart ("chart by department value total as bar", or "create a bar chart showing total by dept")
+	if ctx.activeCol != "" {
+		if sub := ccChartRe.FindStringSubmatch(norm); len(sub) == 4 {
+			xF := resolveFieldAlias(sub[1], ctx.activeSchema)
+			yF := resolveFieldAlias(sub[2], ctx.activeSchema)
+			kind := strings.ToLower(strings.TrimSpace(sub[3]))
+			return []clauseOp{{
+				kind: opChart, domain: "chart", text: clause,
+				field: xF, field2: yF, op: kind,
+			}}, true
+		}
+		if sub := ccChartNatRe.FindStringSubmatch(norm); len(sub) == 4 {
+			kind := strings.ToLower(strings.TrimSpace(sub[1]))
+			yF := resolveFieldAlias(sub[2], ctx.activeSchema)
+			xF := resolveFieldAlias(sub[3], ctx.activeSchema)
+			return []clauseOp{{
+				kind: opChart, domain: "chart", text: clause,
+				field: xF, field2: yF, op: kind,
+			}}, true
+		}
 	}
 
 	// 10. Transform: tax/discount/increase/decrease percent, duration minutes, or schema-grounded trim/lowercase hygiene
@@ -1036,34 +1095,45 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}
 	}
 
-	// 12. Group by field(s) ("group by region", "group by department and status", "group by department, calculate count and total amount")
-	if sub := domGroupByFieldRe.FindStringSubmatch(norm); len(sub) == 2 && ctx.activeCol != "" {
-		grpField := resolveFieldAlias(sub[1], ctx.activeSchema)
-		if len(ctx.activeSchema) == 0 || schemaHasField(ctx.activeSchema, grpField) {
-			if msub := ccMultiGroupByRe.FindStringSubmatch(norm); len(msub) == 3 {
-				f1 := resolveFieldAlias(msub[1], ctx.activeSchema)
-				f2 := resolveFieldAlias(msub[2], ctx.activeSchema)
-				if f1 != f2 && schemaHasField(ctx.activeSchema, f1) && schemaHasField(ctx.activeSchema, f2) {
-					grpField = f1 + ", " + f2
-				}
+	// 12. Group by field(s) ("group by region", "Group expenses.csv by department to total the amount", "group by department and status")
+	if sub := domGroupByFieldRe.FindStringSubmatch(norm); len(sub) == 2 {
+		var out []clauseOp
+		if ctx.activeCol == "" {
+			if srcLit, srcFmt, srcStem, sc := findReadableSourceInMask(mask, ctx.dir); srcLit != "" {
+				ctx.setActive(srcStem, sc)
+				ctx.seenFiles[srcLit] = true
+				out = append(out, clauseOp{kind: opReadFile, domain: "io", fileLit: srcLit, format: srcFmt, stem: srcStem})
 			}
-			mGrp, _ := matchLexiconConcept(norm, "collection.group")
-			grpOp := clauseOp{
-				kind: opGroup, domain: "group", text: clause, field: grpField, matches: compactMatches(mGrp),
-			}
-			if strings.Contains(norm, "summarize") || strings.Contains(norm, "total") || strings.Contains(norm, "count") {
-				numF := findNumericOrNamedField(norm, ctx.activeSchema)
-				if numF == "" && schemaHasField(ctx.activeSchema, "total") {
-					numF = "total"
-				} else if numF == "" && schemaHasField(ctx.activeSchema, "amount") {
-					numF = "amount"
+		}
+		if ctx.activeCol != "" {
+			grpField := resolveFieldAlias(sub[1], ctx.activeSchema)
+			if len(ctx.activeSchema) == 0 || schemaHasField(ctx.activeSchema, grpField) {
+				if msub := ccMultiGroupByRe.FindStringSubmatch(norm); len(msub) == 3 {
+					f1 := resolveFieldAlias(msub[1], ctx.activeSchema)
+					f2 := resolveFieldAlias(msub[2], ctx.activeSchema)
+					if f1 != f2 && schemaHasField(ctx.activeSchema, f1) && schemaHasField(ctx.activeSchema, f2) {
+						grpField = f1 + ", " + f2
+					}
 				}
-				if numF != "" {
-					grpOp.op = "summary"
-					grpOp.field2 = numF
+				mGrp, _ := matchLexiconConcept(norm, "collection.group")
+				grpOp := clauseOp{
+					kind: opGroup, domain: "group", text: clause, field: grpField, matches: compactMatches(mGrp),
 				}
+				if strings.Contains(norm, "summarize") || strings.Contains(norm, "total") || strings.Contains(norm, "count") {
+					numF := findNumericOrNamedField(norm, ctx.activeSchema)
+					if numF == "" && schemaHasField(ctx.activeSchema, "total") {
+						numF = "total"
+					} else if numF == "" && schemaHasField(ctx.activeSchema, "amount") {
+						numF = "amount"
+					}
+					if numF != "" {
+						grpOp.op = "summary"
+						grpOp.field2 = numF
+					}
+				}
+				out = append(out, grpOp)
+				return out, true
 			}
-			return []clauseOp{grpOp}, true
 		}
 	}
 
@@ -1578,15 +1648,34 @@ func emitComposableOps(ops []clauseOp) ([]string, []SemanticMatch, string, bool)
 			body = append(body, fmt.Sprintf("group %s by %s called %s", activeCol, op.field, dst))
 			numField := op.field2
 			wantSummary := op.op == "summary" && numField != ""
-			// Look ahead: if the next op is a per-group sum/count aggregate or sort on a numeric field,
-			// materialize grouped_summary rows so downstream sort/markdown operate on clean {group, count, total} records.
+			wantAverage := false
+			// Look ahead: if consecutive ops after group are per-group aggregates (count/sum/average) or a sort on a numeric field,
+			// materialize grouped_summary rows so downstream sort/markdown operate on clean {group, count, total[, average]} records.
+			var absorbedAggs []int
+			for j := opIdx + 1; j < len(ops) && ops[j].kind == opAggregate; j++ {
+				agg := ops[j]
+				if agg.field != "" && numField == "" {
+					numField = agg.field
+				}
+				if agg.op == "sum" || agg.op == "average" {
+					if agg.field != "" {
+						numField = agg.field
+					}
+					wantSummary = true
+				}
+				if agg.op == "average" {
+					wantAverage = true
+				}
+				absorbedAggs = append(absorbedAggs, j)
+			}
+			if wantSummary && numField != "" {
+				for _, j := range absorbedAggs {
+					skipIdx[j] = true
+				}
+			}
 			if !wantSummary && opIdx+1 < len(ops) {
 				next := ops[opIdx+1]
-				if next.kind == opAggregate && next.op == "sum" && next.field != "" {
-					numField = next.field
-					wantSummary = true
-					skipIdx[opIdx+1] = true
-				} else if next.kind == opSort && next.field != "" && next.field != op.field {
+				if next.kind == opSort && next.field != "" && next.field != op.field {
 					numField = next.field
 					wantSummary = true
 				}
@@ -1601,8 +1690,17 @@ func emitComposableOps(ops []clauseOp) ([]string, []SemanticMatch, string, bool)
 					fmt.Sprintf("for each grp in %s:", dst),
 					"  make grp_count count of grp.items",
 					fmt.Sprintf("  make grp_total round (sum of %s in grp.items) to 2 decimals", numField),
-					fmt.Sprintf(`  append {%q: grp.key, "count": grp_count, %q: grp_total} to grouped_summary`, keyCol, numField),
 				)
+				if wantAverage {
+					body = append(body,
+						fmt.Sprintf("  make grp_avg round (average of %s in grp.items) to 2 decimals", numField),
+						fmt.Sprintf(`  append {%q: grp.key, "count": grp_count, %q: grp_total, "average": grp_avg} to grouped_summary`, keyCol, numField),
+					)
+				} else {
+					body = append(body,
+						fmt.Sprintf(`  append {%q: grp.key, "count": grp_count, %q: grp_total} to grouped_summary`, keyCol, numField),
+					)
+				}
 				activeCol = "grouped_summary"
 			} else {
 				activeCol = dst
@@ -1817,8 +1915,8 @@ func findReadableSourceInMask(mask NeuralMask, dir string) (lit, format, stem st
 
 func parseEnglishChoiceList(raw string) []string {
 	s := strings.TrimSpace(strings.TrimRight(raw, ".;"))
-	// Strip optional trailing "using local System One" / "locally" qualifiers.
-	s = regexp.MustCompile(`(?i)\s+(?:using\s+local(?:\s+system\s+one)?|locally|offline)$`).ReplaceAllString(s, "")
+	// Strip optional trailing qualifiers ("using its subject and body", "based on ...", "using local System One").
+	s = regexp.MustCompile(`(?i)\s+(?:using\s+.+|based\s+on\s+.+|locally|offline)$`).ReplaceAllString(s, "")
 	repl := strings.NewReplacer(", or ", ",", " or ", ",", ", and ", ",", " and ", ",")
 	parts := strings.Split(repl.Replace(s), ",")
 	var out []string
@@ -1835,6 +1933,36 @@ func parseEnglishChoiceList(raw string) []string {
 		}
 	}
 	return out
+}
+
+func normalizeArithmeticWords(expr string) string {
+	expr = regexp.MustCompile(`(?i)\s+minus\s+`).ReplaceAllString(expr, " - ")
+	expr = regexp.MustCompile(`(?i)\s+plus\s+`).ReplaceAllString(expr, " + ")
+	expr = regexp.MustCompile(`(?i)\s+times\s+`).ReplaceAllString(expr, " * ")
+	expr = regexp.MustCompile(`(?i)\s+divided\s+by\s+`).ReplaceAllString(expr, " / ")
+	return strings.TrimSpace(expr)
+}
+
+func inferRegexFromExample(ex string) string {
+	if ex == "" {
+		return ""
+	}
+	var b strings.Builder
+	for i := 0; i < len(ex); {
+		ch := ex[i]
+		if ch >= '0' && ch <= '9' {
+			j := i
+			for j < len(ex) && ex[j] >= '0' && ex[j] <= '9' {
+				j++
+			}
+			fmt.Fprintf(&b, "[0-9]{%d}", j-i)
+			i = j
+			continue
+		}
+		b.WriteString(regexp.QuoteMeta(string(ch)))
+		i++
+	}
+	return b.String()
 }
 
 func describeChoiceForLocalS1(label string) string {
