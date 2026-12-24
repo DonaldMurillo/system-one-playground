@@ -487,6 +487,9 @@ func ApplyPlanAnswers(source string, brief *PlanningBrief, answers map[string]st
 	if answers["what.cleanup_rules"] != "" {
 		cleaned = planVagueCleanupRe.ReplaceAllString(cleaned, "matching rows")
 	}
+	if answers["what.threshold"] != "" {
+		cleaned = planVagueThresholdRe.ReplaceAllString(cleaned, "matching criteria")
+	}
 	if answers["where.overwrite"] != "" {
 		cleaned = planOverwriteRe.ReplaceAllString(cleaned, "save the cleaned result")
 	}

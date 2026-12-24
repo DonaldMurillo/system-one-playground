@@ -99,6 +99,7 @@ const editor = monaco.editor.create($('editor-host'), {
   fontSize: 13,
   lineHeight: 19,
   minimap: { enabled: false },
+  wordWrap: 'on',
   automaticLayout: true,
   tabSize: 2,
   scrollBeyondLastLine: false,

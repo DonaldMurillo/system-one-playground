@@ -101,7 +101,7 @@ type AnalyzeResult struct {
 	Reused        bool
 }
 
-func populateIntentGraph(r *AnalyzeResult, source string, modules *sos.ModuleTable) {
+func populateIntentGraph(r *AnalyzeResult, source string, modules *sos.ModuleTable, dir string) {
 	if r == nil {
 		return
 	}
@@ -109,7 +109,7 @@ func populateIntentGraph(r *AnalyzeResult, source string, modules *sos.ModuleTab
 	if r.Analysis != nil && r.Analysis.IntentGraph != nil {
 		g = r.Analysis.IntentGraph
 	} else {
-		g = sos.BuildIntentGraph(source, modules)
+		g = sos.BuildIntentGraphWithDir(source, modules, dir)
 	}
 	if g != nil {
 		r.IntentGraph = g
@@ -203,17 +203,18 @@ func Analyze(ctx context.Context, req AnalyzeRequest) (*AnalyzeResult, error) {
 			Locked:     true,
 			Cache:      req.Cache,
 			CacheScope: cacheScope,
+			Dir:        req.Dir,
 		})
 		if err == nil {
 			res := &AnalyzeResult{Analysis: reused, Promoted: promoted, Reused: true}
-			populateIntentGraph(res, req.Source, program.Modules)
+			populateIntentGraph(res, req.Source, program.Modules, req.Dir)
 			return res, nil
 		}
 		if ctx.Err() != nil {
 			return nil, &AnalyzeError{Kind: classifyAnalyzeError(ctx, err), Err: err, Analysis: reused}
 		}
 		res := &AnalyzeResult{Analysis: reused, Promoted: promoted}
-		populateIntentGraph(res, req.Source, program.Modules)
+		populateIntentGraph(res, req.Source, program.Modules, req.Dir)
 		return res, &AnalyzeError{Kind: KindAnalysis, Message: "saved analysis is invalid or incompatible; remove it or explicitly analyze without reuse", Err: err, Analysis: reused}
 	}
 
@@ -224,9 +225,10 @@ func Analyze(ctx context.Context, req AnalyzeRequest) (*AnalyzeResult, error) {
 		Bucket:     sos.BudgetEditor,
 		Cache:      req.Cache,
 		CacheScope: cacheScope,
+		Dir:        req.Dir,
 	})
 	res := &AnalyzeResult{Analysis: analysis, Promoted: promoted}
-	populateIntentGraph(res, req.Source, program.Modules)
+	populateIntentGraph(res, req.Source, program.Modules, req.Dir)
 	if err != nil {
 		return res, &AnalyzeError{Kind: classifyAnalyzeError(ctx, err), Err: err, Analysis: analysis}
 	}
@@ -306,7 +308,7 @@ func (s *server) sosIntentGraph(id json.RawMessage, params json.RawMessage) {
 	if program, _ := sos.LoadProgram(filename, source); program != nil {
 		modules = program.Modules
 	}
-	g := sos.BuildIntentGraph(source, modules)
+	g := sos.BuildIntentGraphWithDir(source, modules, filepath.Dir(filename))
 	summary := g.Summary()
 	s.writeResult(id, map[string]any{
 		"intentGraph":   g,
