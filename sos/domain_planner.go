@@ -973,6 +973,11 @@ func planLocalJSONLHistoryWorkflow(text string, mask NeuralMask, norm, dir strin
 	if !strings.Contains(norm, "append") && !strings.Contains(norm, "run_history") && !strings.Contains(norm, "history") {
 		return nil, nil, "", false
 	}
+	if strings.Contains(norm, "markdown") || strings.Contains(norm, "environment") ||
+		strings.Contains(norm, "duration") || strings.Contains(norm, "discount") ||
+		strings.Contains(norm, "tax") || strings.Contains(text, "--") {
+		return nil, nil, "", false
+	}
 	var srcLit, srcFmt, srcStem, histLit string
 	var schema []string
 	for _, lit := range mask.Strings {

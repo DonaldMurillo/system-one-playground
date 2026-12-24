@@ -44,8 +44,13 @@ func (g *IntentGraph) Plan(scan *semanticScan, dir string) {
 	if g == nil || scan == nil {
 		return
 	}
+	if os.Getenv("SOS_DISABLE_PLANNERS") == "1" {
+		g.planGraphGaps(scan.nodes)
+		return
+	}
 	g.planOptionalReadFallbacks(&scan.nodes, dir)
 	g.planMultilineWorkflows(&scan.nodes, dir)
+	g.planComposableClauses(&scan.nodes, dir)
 	g.planImplicitLoopBlocks(&scan.nodes, dir)
 	g.planCompoundDataPipelines(&scan.nodes, dir)
 	g.planWithLexicon(&scan.nodes, dir)
