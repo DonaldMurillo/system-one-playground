@@ -108,7 +108,14 @@ func (g *IntentGraph) planDomainWorkflows(nodes *[]*semNode, dir string) {
 			}
 		}
 
-		// 9. Multi-file merge / reconciliation (Cat 15).
+		// 9. Schema-grounded two-file total reconciliation (e.g. invoices vs payments).
+		if lines, matches, reason, ok := planCrossFileAmountReconcile(n.text, mask, norm, dir); ok {
+			if settlePlannedNode(g, n, nd, "collection.reconcile", lines, matches, reason) {
+				continue
+			}
+		}
+
+		// 10. Multi-file merge / reconciliation (Cat 15).
 		if lines, matches, reason, ok := planMultiFileMerge(n.text, mask, norm, dir); ok {
 			if settlePlannedNode(g, n, nd, "collection.merge", lines, matches, reason) {
 				continue
@@ -1109,4 +1116,103 @@ func planDeduplicateWorkflow(text string, mask NeuralMask, norm, dir string) ([]
 	mUnique, _ := matchLexiconConcept(norm, "collection.unique")
 	return lines, compactMatches(mUnique), fmt.Sprintf("planned record deduplication of %s by %s to %s", srcLit, keyField, dstLit), true
 }
+
+func planCrossFileAmountReconcile(text string, mask NeuralMask, norm, dir string) ([]string, []SemanticMatch, string, bool) {
+	if !(strings.Contains(norm, "compare") || strings.Contains(norm, "reconcil")) {
+		return nil, nil, "", false
+	}
+	if !(strings.Contains(norm, "mismatch") || strings.Contains(norm, "missing") || strings.Contains(norm, "differ")) {
+		return nil, nil, "", false
+	}
+	type fileInfo struct {
+		lit, format, stem string
+		schema            []string
+	}
+	var sources []fileInfo
+	var dstLit, dstFmt string
+	for _, lit := range mask.Strings {
+		f, st := inferFileFormatAndStem(lit)
+		if f == "" || !isSafeVarName(st) {
+			continue
+		}
+		sc := peekLocalFileSchema(dir, lit)
+		if len(sc) > 0 && f != "text" {
+			dup := false
+			for _, ex := range sources {
+				if ex.lit == lit {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				sources = append(sources, fileInfo{lit: lit, format: f, stem: st, schema: sc})
+			}
+		} else if dstLit == "" {
+			dstLit, dstFmt = lit, f
+		}
+	}
+	if len(sources) < 2 || dstLit == "" {
+		return nil, nil, "", false
+	}
+	left, right := sources[0], sources[1]
+
+	keyField := ""
+	for _, sub := range ccMergeKeyRe.FindAllStringSubmatch(norm, -1) {
+		cand := resolveFieldAlias(sub[1], left.schema)
+		if schemaHasField(left.schema, cand) && schemaHasField(right.schema, cand) {
+			keyField = cand
+			break
+		}
+	}
+	if keyField == "" {
+		for _, cand := range []string{"client", "customer", "sku", "email", "id", "name"} {
+			if schemaHasField(left.schema, cand) && schemaHasField(right.schema, cand) {
+				keyField = cand
+				break
+			}
+		}
+	}
+	numField := ""
+	for _, cand := range []string{"amount", "total", "price", "revenue", "balance"} {
+		if schemaHasField(left.schema, cand) && schemaHasField(right.schema, cand) {
+			numField = cand
+			break
+		}
+	}
+	if keyField == "" || numField == "" {
+		return nil, nil, "", false
+	}
+	if dstFmt == "" || dstFmt == "lines of json" {
+		dstFmt = "csv"
+	}
+
+	leftCol := "left_" + numField
+	rightCol := "right_" + numField
+	lines := append(parentFolderLines(dstLit),
+		fmt.Sprintf("read %s as %s called %s", left.lit, left.format, left.stem),
+		fmt.Sprintf("read %s as %s called %s", right.lit, right.format, right.stem),
+		fmt.Sprintf("group %s by %s called left_by_key", left.stem, keyField),
+		"make left_totals empty list",
+		"for each grp in left_by_key:",
+		fmt.Sprintf(`  append {%q: grp.key, %q: round (sum of %s in grp.items) to 2 decimals} to left_totals`, keyField, leftCol, numField),
+		fmt.Sprintf("group %s by %s called right_by_key", right.stem, keyField),
+		"make right_totals empty list",
+		"for each grp in right_by_key:",
+		fmt.Sprintf(`  append {%q: grp.key, %q: round (sum of %s in grp.items) to 2 decimals} to right_totals`, keyField, rightCol, numField),
+		fmt.Sprintf("merge left_totals with right_totals on %s called joined_totals", keyField),
+		"make reconciliation empty list",
+		"for each row in joined_totals:",
+		"  when not matched of row:",
+		fmt.Sprintf(`    append {%q: %s of row, %q: %s of row, %q: 0, "status": "missing"} to reconciliation`, keyField, keyField, left.stem+"_"+numField, leftCol, right.stem+"_"+numField),
+		"  when matched of row:",
+		fmt.Sprintf("    when %s of row is %s of row:", leftCol, rightCol),
+		fmt.Sprintf(`      append {%q: %s of row, %q: %s of row, %q: %s of row, "status": "matched"} to reconciliation`, keyField, keyField, left.stem+"_"+numField, leftCol, right.stem+"_"+numField, rightCol),
+		"    otherwise:",
+		fmt.Sprintf(`      append {%q: %s of row, %q: %s of row, %q: %s of row, "status": "mismatched"} to reconciliation`, keyField, keyField, left.stem+"_"+numField, leftCol, right.stem+"_"+numField, rightCol),
+		fmt.Sprintf("save reconciliation as %s in %s", dstFmt, dstLit),
+	)
+	mMerge, _ := matchLexiconConcept(norm, "collection.merge")
+	return lines, compactMatches(mMerge), fmt.Sprintf("planned schema-grounded reconciliation of %s vs %s by %s saved to %s", left.lit, right.lit, keyField, dstLit), true
+}
+
 

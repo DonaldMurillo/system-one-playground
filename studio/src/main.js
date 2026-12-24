@@ -5,7 +5,7 @@ import { normalizeCatalog, searchEntries, searchLibraries, enabledView, libraryV
 import { installLanguageServices, diagnosticColumn } from './lsp.js'
 import { actionFailureContracts, failureOutput } from './failures.js'
 import { streamCanStop, streamElapsed, streamSubtitle, streamSummary } from './streams.js'
-import { normalizeIntentPayload, intentGraphSteps, intentGraphEntities, intentNodeRelations, intentNodeMatches, intentPlannerBadge, intentStatusBadge } from './intent_graph.js'
+import { normalizeIntentPayload, intentGraphSteps, intentGraphEntities, intentNodeRelations, intentNodeMatches, intentPlannerBadge, intentStatusBadge, summarizePlanBrief } from './intent_graph.js'
 import * as monaco from 'monaco-editor'
 import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
 import { registerSOSLanguage } from './sos.js'
@@ -1217,11 +1217,17 @@ async function refreshIntentGraph() {
   intentState.error = null
   renderIntentGraph()
   try {
-    const r = await api('/api/lsp', { source: editor.getValue(), method: 'sos/intentGraph' }, 'POST', abort.signal)
+    const src = editor.getValue()
+    const [r, planRes] = await Promise.all([
+      api('/api/lsp', { source: src, method: 'sos/intentGraph' }, 'POST', abort.signal),
+      api('/api/plan', { source: src }, 'POST', abort.signal).catch(() => null),
+    ])
     if (seq !== intentState.seq) return
     const norm = normalizeIntentPayload(r && r.result)
     if (norm) intentState.data = norm
     else intentState.error = new Error('unrecognized IntentGraph payload')
+    intentState.plan = summarizePlanBrief(planRes)
+    intentState.planAnswers = {}
   } catch (e) {
     if (seq !== intentState.seq || e.name === 'AbortError') return
     intentState.error = e
@@ -1232,6 +1238,131 @@ async function refreshIntentGraph() {
       renderIntentGraph()
     }
   }
+}
+
+function renderPlanCard(host, plan) {
+  if (!plan) return
+  const card = document.createElement('section')
+  card.className = 'ig-plan'
+  const head = document.createElement('div')
+  head.className = 'ig-plan-head'
+  const title = document.createElement('strong')
+  title.textContent = "Let's plan what you're doing"
+  const sub = document.createElement('span')
+  sub.className = 'ig-plan-summary'
+  sub.textContent = plan.summary
+  head.append(title, sub)
+  card.appendChild(head)
+
+  const grid = document.createElement('div')
+  grid.className = 'ig-plan-grid'
+  for (const [k, v] of [['WHO', plan.whoLabel], ['WHAT', plan.whatLabel], ['WHERE', plan.whereLabel], ['HOW', plan.howLabel]]) {
+    const row = document.createElement('div')
+    row.className = 'ig-plan-dim'
+    const lbl = document.createElement('span')
+    lbl.className = 'ig-plan-key'
+    lbl.textContent = k
+    const val = document.createElement('span')
+    val.className = 'ig-plan-val'
+    val.textContent = v
+    row.append(lbl, val)
+    grid.appendChild(row)
+  }
+  card.appendChild(grid)
+
+  if (plan.bookNudge && Array.isArray(plan.bookNudge.suggested_files) && plan.bookNudge.suggested_files.length) {
+    const bn = document.createElement('div')
+    bn.className = 'ig-book-nudge'
+    const bt = document.createElement('strong')
+    bt.textContent = `Book-style prompt (${plan.bookNudge.job_count} separate jobs)`
+    const br = document.createElement('p')
+    br.textContent = plan.bookNudge.reason
+    bn.append(bt, br)
+    const list = document.createElement('div')
+    list.className = 'ig-book-files'
+    for (const sf of plan.bookNudge.suggested_files) {
+      const f = document.createElement('div')
+      f.className = 'ig-book-file'
+      f.textContent = `${sf.filename} · ${sf.title}`
+      list.appendChild(f)
+    }
+    bn.appendChild(list)
+    const splitBtn = document.createElement('button')
+    splitBtn.className = 'interp-apply'
+    splitBtn.textContent = `Split into ${plan.bookNudge.suggested_files.length} focused .sos files`
+    splitBtn.addEventListener('click', async () => {
+      splitBtn.disabled = true
+      try {
+        const res = await api('/api/plan/split', { source: editor.getValue() }, 'POST')
+        const files = (res && res.files) || []
+        splitBtn.textContent = `Created ${files.length} files: ${files.join(', ')}`
+      } catch (err) {
+        splitBtn.disabled = false
+        splitBtn.textContent = err.message || 'Split failed'
+      }
+    })
+    bn.appendChild(splitBtn)
+    card.appendChild(bn)
+  }
+
+  const actionableQs = (plan.questions || []).filter((q) => q.id !== 'how.split_files')
+  if (actionableQs.length) {
+    const answers = intentState.planAnswers || (intentState.planAnswers = {})
+    for (const q of actionableQs) {
+      const qEl = document.createElement('div')
+      qEl.className = 'ig-plan-q'
+      const qp = document.createElement('div')
+      qp.className = 'ig-plan-qprompt'
+      qp.textContent = `[${(q.dimension || 'plan').toUpperCase()}] ${q.prompt}`
+      qEl.appendChild(qp)
+      if (Array.isArray(q.suggestions) && q.suggestions.length) {
+        const chips = document.createElement('div')
+        chips.className = 'ig-plan-chips'
+        for (const s of q.suggestions) {
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = answers[q.id] === s ? 'ig-chip ig-chip-active' : 'ig-chip'
+          btn.textContent = s
+          btn.addEventListener('click', () => {
+            answers[q.id] = s
+            renderIntentGraph()
+          })
+          chips.appendChild(btn)
+        }
+        qEl.appendChild(chips)
+      }
+      card.appendChild(qEl)
+    }
+    const applyBtn = document.createElement('button')
+    applyBtn.className = 'interp-apply'
+    applyBtn.textContent = 'Apply answers to script'
+    applyBtn.addEventListener('click', async () => {
+      const filled = { ...answers }
+      for (const q of actionableQs) {
+        if (!filled[q.id] && q.default) filled[q.id] = q.default
+      }
+      applyBtn.disabled = true
+      try {
+        const res = await api('/api/plan/apply', { source: editor.getValue(), answers: filled }, 'POST')
+        if (res && typeof res.source === 'string') {
+          const model = editor.getModel()
+          if (model) {
+            editor.pushUndoStop()
+            editor.executeEdits('sysonescript.plan', [{ range: model.getFullModelRange(), text: res.source, forceMoveMarkers: true }])
+            editor.pushUndoStop()
+            editor.focus()
+          }
+          scheduleIntentGraphRefresh()
+        }
+      } catch (err) {
+        applyBtn.disabled = false
+        applyBtn.textContent = err.message || 'Apply failed'
+      }
+    })
+    card.appendChild(applyBtn)
+  }
+
+  host.appendChild(card)
 }
 
 function renderIntentGraph() {
@@ -1260,6 +1391,8 @@ function renderIntentGraph() {
     badge.textContent = openCount > 0 ? String(openCount) : ''
     badge.className = openCount > 0 ? 'count' : 'count is-clear'
   }
+
+  if (intentState.plan) renderPlanCard(host, intentState.plan)
 
   // Program Envelope
   const env = summary.envelope || {}

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeIntentPayload, intentGraphSteps, intentGraphEntities, intentNodeRelations, intentNodeMatches, intentPlannerBadge, intentStatusBadge } from './intent_graph.js'
+import { normalizeIntentPayload, intentGraphSteps, intentGraphEntities, intentNodeRelations, intentNodeMatches, intentPlannerBadge, intentStatusBadge, summarizePlanBrief } from './intent_graph.js'
 
 test('normalizeIntentPayload extracts graph, summary, steps, entities, and relations', () => {
   const sample = {
@@ -68,3 +68,27 @@ test('intentNodeMatches and intentPlannerBadge project Lexicon v3 provenance and
   assert.deepEqual(intentPlannerBadge({ stage: 'lexicon_planner' }), { label: 'lexicon · 0s', cls: 'ig-stage-lexicon' })
   assert.deepEqual(intentPlannerBadge({ stage: 'multiline_planner' }), { label: 'multi-line · 0s', cls: 'ig-stage-multiline' })
 })
+
+test('summarizePlanBrief projects Who/What/Where/How dimensions, questions, and book-style split nudges', () => {
+  const brief = summarizePlanBrief({
+    plan: {
+      ready_to_run: false,
+      summary: 'Book-style prompt detected',
+      who: { inputs: [{ path: 'expenses.csv' }], available_files: [{ path: 'expenses.csv' }] },
+      what: { actions: ['pipeline.composable'], vague_phrases: ['big expenses'] },
+      where: { outputs: [], overwrite_risk: true },
+      how: { lifecycle: 'one_shot', shape: 'split_recommended' },
+      questions: [{ id: 'what.threshold', dimension: 'what', prompt: 'Cutoff?', suggestions: ['amount > 500'] }],
+      book_nudge: { triggered: true, job_count: 3, suggested_files: [{ filename: '01_clean.sos', title: 'Clean' }] },
+    },
+  })
+  assert.ok(brief)
+  assert.equal(brief.ready, false)
+  assert.equal(brief.whoLabel, 'expenses.csv')
+  assert.equal(brief.whatLabel, 'clarify: big expenses')
+  assert.equal(brief.whereLabel, 'in-place overwrite risk')
+  assert.equal(brief.howLabel, 'one_shot · split recommended')
+  assert.equal(brief.questions.length, 1)
+  assert.equal(brief.bookNudge.job_count, 3)
+})
+

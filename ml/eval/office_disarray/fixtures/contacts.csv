@@ -1,0 +1,8 @@
+id,name,email,company,region,stage
+c1,"  Elena Vance  ",Elena.Vance@AcmeCorp.com,Acme Corp,west,enterprise
+c2,Marcus Chen,mchen@northstar.io,Northstar Labs,east,qualified
+c3,"  Priya Nair ",PRIYA.NAIR@SOLARIS.CO,Solaris Tech,west,qualified
+c4,Elena Vance,elena.vance@acmecorp.com,Acme Corp,west,enterprise
+c5,Devon Ortiz,devon@beacon.org,Beacon Systems,west,prospect
+c6," Liam O'Connor ",LIAM@ZETAWORKS.COM,Zeta Works,west,enterprise
+c7,Hannah Kim,hkim@orion.ai,Orion AI,north,qualified

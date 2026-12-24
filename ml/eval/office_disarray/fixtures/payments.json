@@ -1,0 +1,6 @@
+[
+  {"id": "pay1", "client": "Acme Corp", "amount": 5000.00, "paid_date": "2026-11-14", "method": "ach"},
+  {"id": "pay2", "client": "Northstar Labs", "amount": 2000.00, "paid_date": "2026-11-28", "method": "wire"},
+  {"id": "pay3", "client": "Orion AI", "amount": 2100.00, "paid_date": "2026-11-24", "method": "ach"},
+  {"id": "pay4", "client": "Summit Retail", "amount": 4000.00, "paid_date": "2026-11-19", "method": "card"}
+]

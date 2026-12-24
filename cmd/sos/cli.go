@@ -26,6 +26,8 @@ const cliUsage = `usage: sos COMMAND [arguments]
 
 commands:
   run FILE [flags] [-- SCRIPT_ARGS]   load .env, check, and run FILE
+  plan FILE [--json|--interactive|--split]
+                                      interactive Who/What/Where/How planner & split nudge
   explain FILE [--save PATH] [--locked PATH]  inspect semantic interpretation
   canonicalize FILE [--write|--diff] [--line N]
                                       resolve canonical source or one line
@@ -83,6 +85,8 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 	switch cmd {
 	case "run":
 		return cmdRun(rest, stdout, stderr)
+	case "plan":
+		return cmdPlan(rest, stdout, stderr)
 	case "explain":
 		return cmdExplain(rest, stdout, stderr)
 	case "canonicalize":

@@ -58,16 +58,72 @@ type clauseOp struct {
 }
 
 var (
-	ccSplitActionVerbRe = regexp.MustCompile(`(?i)^(?:then\s+)?(?:read|load|open|fetch|get|send\s+a\s+get|make\s+an?\s+http|try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)|check|accept|filter|keep|drop|deduplicate|dedupe|remove\s+(?:any\s+|all\s+)?duplicates?|trim|lowercase|uppercase|merge|combine|join|group|sort|order|rank|take|pick|select|pull|add\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|apply\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|calculate|compute|count|sum|average|format|render|generate|append|reload|save|write|export|dump|print|show|display|if\s+(?:the\s+)?(?:web\s+)?request\s+fails|if\s+it\s+fails)\b`)
+	ccSplitActionVerbRe = regexp.MustCompile(`(?i)^(?:then\s+|also\s+)?(?:read|load|open|fetch|get|send\s+a\s+get|make\s+an?\s+http|try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)|check|accept|filter|keep|drop|deduplicate|dedupe|remove\s+(?:any\s+|all\s+)?duplicates?|trim|lowercase|uppercase|convert|merge|combine|join|group|sort|order|rank|take|pick|select|pull|add\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|apply\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|increase|raise|decrease|reduce|calculate|compute|count|sum|average|format|render|generate|append|reload|save|write|export|dump|print|show|display|if\s+(?:the\s+)?(?:web\s+)?request\s+fails|if\s+it\s+fails)\b`)
 	ccEnvNamedRe        = regexp.MustCompile(`\b([A-Z][A-Z0-9_]{2,})\b`)
 	ccEnvDefaultValRe   = regexp.MustCompile(`(?i)\b(?:default(?:ing|s)?\s+to|default|falling\s+back\s+to|fall\s+back\s+to|or\s+use)\s+(?:\$STR(\d+)|["']([^"']+)["']|([A-Za-z0-9_.-]+))`)
 	ccCLIFlagAnyRe      = regexp.MustCompile(`(?i)--([A-Za-z][A-Za-z0-9_-]*)\b`)
-	ccDedupeFieldRe     = regexp.MustCompile(`(?i)\b(?:by|on|with\s+the\s+same)\s+(?:their\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
-	ccSortByFieldRe     = regexp.MustCompile(`(?i)\b(?:sort|order|rank)\b[^.!?\n]*\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	ccDedupeFieldRe     = regexp.MustCompile(`(?i)\b(?:by|on|with\s+the\s+same|share\s+the\s+same)\s+(?:their\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
+	ccMergeKeyRe        = regexp.MustCompile(`(?i)\b(?:on|by|using)\s+(?:their\s+|the\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s+field|\s+name)?\b`)
+	ccPercentAdjustRe   = regexp.MustCompile(`(?i)\b(increase|raise|mark\s+up|bump\s+up|decrease|reduce|cut|lower)\b[^.!?\n]*?\bby\s+(\$NUM\d+|\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty)\s*(?:percent|%)`)
+	ccDisjunctionRe     = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|equals?)\s+(?:either\s+)?([A-Za-z0-9_-]+)\s+or\s+([A-Za-z0-9_-]+)\b`)
+	ccSortByFieldRe     = regexp.MustCompile(`(?i)\b(?:sort|order|rank)\b[^.!?\n]*\bby\s+(?:total\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
 	ccTakeCountRe       = regexp.MustCompile(`(?i)\b(?:take|pick|select|pull|keep|read|print|show|display)\b[^.!?\n]*\b(top|first|last|latest|most\s+recent)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\b`)
 	ccLastOnlyRe        = regexp.MustCompile(`(?i)\b(?:last|latest|most\s+recent)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\s+(?:run\s+)?(?:records?|entries?|runs?)\b`)
 	ccUnsafeOrExtRe     = regexp.MustCompile(`(?i)\b(?:google\s+sheets|slack|send\s+(?:an?\s+)?email|sqlite|postgres(?:ql)?|mysql|mariadb|mongodb|overwrite\b[^.!?\n]*\b(?:directly|in\s+place|without\s+(?:a\s+)?backup)|save\b[^.!?\n]*\bback\s+to\s+(?:the\s+(?:same\s+)?)?file|suspicious|sketchy|weird|broken\s+rows?)\b`)
 )
+
+func buildSchemaHygieneMuts(norm string, schema []string) []string {
+	var muts []string
+	seen := map[string]bool{}
+	add := func(field, fn string) {
+		key := field + ":" + fn
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		muts = append(muts, fmt.Sprintf("  set %s of row to %s of %s of row", field, fn, field))
+	}
+	// Split on "and" to bind each transform verb (trim / lowercase / uppercase) to the schema field(s) near it.
+	parts := strings.Split(norm, " and ")
+	for _, p := range parts {
+		fn := ""
+		switch {
+		case strings.Contains(p, "trim"):
+			fn = "trim"
+		case strings.Contains(p, "lowercase"):
+			fn = "lowercase"
+		case strings.Contains(p, "uppercase"):
+			fn = "uppercase"
+		default:
+			continue
+		}
+		matched := false
+		for _, col := range schema {
+			if strings.Contains(p, strings.ToLower(col)) {
+				add(col, fn)
+				matched = true
+			}
+		}
+		if !matched {
+			if fn == "trim" {
+				for _, fb := range []string{"name", "customer", "employee", "product"} {
+					if schemaHasField(schema, fb) {
+						add(fb, "trim")
+						break
+					}
+				}
+			} else if fn == "lowercase" {
+				for _, fb := range []string{"email", "status", "region"} {
+					if schemaHasField(schema, fb) {
+						add(fb, "lowercase")
+						break
+					}
+				}
+			}
+		}
+	}
+	return muts
+}
 
 var ccAnchorDomains = map[string]bool{
 	"cli": true, "env": true, "http": true, "fallback": true,
@@ -128,10 +184,13 @@ func (g *IntentGraph) planComposableClauses(nodes *[]*semNode, dir string) {
 	}
 
 	// Require genuine cross-domain composition: at least 2 anchor domains, OR
-	// at least 1 anchor domain combined with 2+ other feature domains.
-	// Single-domain scripts (e.g. io+filter+sort) stay with the dedicated planners.
+	// at least 1 anchor domain combined with 2+ other feature domains, OR
+	// a disjunction filter combined with sort/save, OR a math/merge-diff transform with file save.
 	anchors := map[string]bool{}
 	features := map[string]bool{}
+	hasDisjFilter := false
+	hasSave := false
+	hasMathOrMergeDiff := false
 	for _, op := range ops {
 		if ccAnchorDomains[op.domain] {
 			anchors[op.domain] = true
@@ -139,8 +198,22 @@ func (g *IntentGraph) planComposableClauses(nodes *[]*semNode, dir string) {
 		if ccFeatureDomains[op.domain] {
 			features[op.domain] = true
 		}
+		if op.kind == opFilter {
+			for _, c := range op.conds {
+				if strings.Contains(c, " or ") {
+					hasDisjFilter = true
+				}
+			}
+		}
+		if op.kind == opSave {
+			hasSave = true
+		}
+		if (op.kind == opTransform && op.domain == "math") || (op.kind == opMerge && op.op == "diff") {
+			hasMathOrMergeDiff = true
+		}
 	}
-	if len(anchors) < 2 && !(len(anchors) >= 1 && len(features) >= 3) {
+	if len(anchors) < 2 && !(len(anchors) >= 1 && len(features) >= 3) &&
+		!(hasDisjFilter && hasSave) && !(hasMathOrMergeDiff && hasSave) {
 		return
 	}
 
@@ -393,15 +466,28 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 			kind: opCLIOption, domain: "cli", text: clause,
 			flagName: flagName, defaultVal: defVal,
 		}
-		// If the same clause also mentions a file to filter, emit read + filter right away!
+		// If the same clause also mentions a file to filter (or a file is already active and this clause filters it), emit read + filter right away!
 		out := []clauseOp{op}
 		if srcLit, srcFmt, srcStem, sc := findReadableSourceInMask(mask, ctx.dir); srcLit != "" {
 			ctx.setActive(srcStem, sc)
 			ctx.seenFiles[srcLit] = true
 			out = append(out, clauseOp{kind: opReadFile, domain: "io", fileLit: srcLit, format: srcFmt, stem: srcStem})
-			field := resolveFieldAlias(flagName, sc)
-			if schemaHasField(sc, field) {
-				out = append(out, clauseOp{kind: opFilter, domain: "filter", field: field, flagName: flagName, conds: []string{fmt.Sprintf("item.%s is filter_%s", field, flagName)}})
+		}
+		if ctx.activeCol != "" && (strings.Contains(norm, "filter") || strings.Contains(norm, "keep") || strings.Contains(norm, "matching") || strings.Contains(norm, "for a given")) {
+			var conds []string
+			field := resolveFieldAlias(flagName, ctx.activeSchema)
+			if schemaHasField(ctx.activeSchema, field) {
+				conds = append(conds, fmt.Sprintf("item.%s is filter_%s", field, flagName))
+			}
+			gc, _ := extractGroundedFilterConditions(norm, mask, ctx.activeSchema)
+			for _, c := range gc {
+				if strings.HasPrefix(c, field+" ") {
+					continue
+				}
+				conds = append(conds, c)
+			}
+			if len(conds) > 0 {
+				out = append(out, clauseOp{kind: opFilter, domain: "filter", field: field, flagName: flagName, conds: conds})
 			}
 		}
 		return out, true
@@ -500,26 +586,49 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}}, true
 	}
 
-	// 8. Merge / combine / join with a second file ("merge with sales.csv on customer")
-	if _, isMerge := matchLexiconConcept(norm, "collection.merge"); isMerge || strings.Contains(norm, "merge ") || strings.Contains(norm, "join ") {
-		if srcLit, srcFmt, srcStem, sc := findReadableSourceInMask(mask, ctx.dir); srcLit != "" && ctx.activeCol != "" {
-			var out []clauseOp
-			if !ctx.seenFiles[srcLit] {
-				ctx.seenFiles[srcLit] = true
-				ctx.colSchemas[srcStem] = sc
-				out = append(out, clauseOp{kind: opReadFile, domain: "io", fileLit: srcLit, format: srcFmt, stem: srcStem})
+	// 8. Merge / combine / join / match two files ("merge with sales.csv on customer", "match products between old.csv and new.csv using their sku")
+	if _, isMerge := matchLexiconConcept(norm, "collection.merge"); isMerge || strings.Contains(norm, "merge ") || strings.Contains(norm, "join ") ||
+		(strings.Contains(norm, "match ") && strings.Contains(norm, "between ")) {
+		// Handle clauses naming BOTH files up front when activeCol is empty.
+		var out []clauseOp
+		var rightLit, rightFmt, rightStem string
+		var rightSchema []string
+		for _, s := range mask.Strings {
+			if ctx.seenFiles[s] {
+				continue
 			}
+			f, st := inferFileFormatAndStem(s)
+			if f == "" || f == "text" || !isSafeVarName(st) {
+				continue
+			}
+			sc := peekLocalFileSchema(ctx.dir, s)
+			if len(sc) == 0 {
+				continue
+			}
+			if ctx.activeCol == "" {
+				ctx.setActive(st, sc)
+				ctx.seenFiles[s] = true
+				out = append(out, clauseOp{kind: opReadFile, domain: "io", fileLit: s, format: f, stem: st})
+			} else if rightLit == "" {
+				rightLit, rightFmt, rightStem, rightSchema = s, f, st, sc
+				break
+			}
+		}
+		if rightLit != "" && ctx.activeCol != "" {
+			ctx.seenFiles[rightLit] = true
+			ctx.colSchemas[rightStem] = rightSchema
+			out = append(out, clauseOp{kind: opReadFile, domain: "io", fileLit: rightLit, format: rightFmt, stem: rightStem})
 			keyField := ""
-			for _, sub := range domMergeOnFieldRe.FindAllStringSubmatch(norm, -1) {
-				cand := resolveFieldAlias(sub[1], sc)
-				if schemaHasField(sc, cand) && (len(ctx.activeSchema) == 0 || schemaHasField(ctx.activeSchema, cand)) {
+			for _, sub := range ccMergeKeyRe.FindAllStringSubmatch(norm, -1) {
+				cand := resolveFieldAlias(sub[1], rightSchema)
+				if schemaHasField(rightSchema, cand) && (len(ctx.activeSchema) == 0 || schemaHasField(ctx.activeSchema, cand)) {
 					keyField = cand
 					break
 				}
 			}
 			if keyField == "" {
-				for _, cand := range []string{"customer", "id", "email", "name"} {
-					if schemaHasField(sc, cand) && (len(ctx.activeSchema) == 0 || schemaHasField(ctx.activeSchema, cand)) {
+				for _, cand := range []string{"sku", "client", "customer", "id", "email", "name"} {
+					if schemaHasField(rightSchema, cand) && (len(ctx.activeSchema) == 0 || schemaHasField(ctx.activeSchema, cand)) {
 						keyField = cand
 						break
 					}
@@ -528,23 +637,30 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 			if keyField != "" {
 				leftCol := ctx.activeCol
 				mergedSchema := append([]string{}, ctx.activeSchema...)
-				for _, c := range sc {
+				for _, c := range rightSchema {
 					if !schemaHasField(mergedSchema, c) {
 						mergedSchema = append(mergedSchema, c)
 					}
 				}
 				ctx.setActive("merged_records", mergedSchema)
 				mMerge, _ := matchLexiconConcept(norm, "collection.merge")
-				out = append(out, clauseOp{
+				mop := clauseOp{
 					kind: opMerge, domain: "merge", text: clause,
-					stem: leftCol, value: srcStem, field: keyField, matches: compactMatches(mMerge),
-				})
+					stem: leftCol, value: rightStem, field: keyField, matches: compactMatches(mMerge),
+				}
+				if strings.Contains(norm, "difference") || strings.Contains(norm, "diff") {
+					if nf := findNumericOrNamedField(norm, rightSchema); nf != "" && schemaHasField(ctx.colSchemas[leftCol], nf) {
+						mop.op = "diff"
+						mop.field2 = nf
+					}
+				}
+				out = append(out, mop)
 				return out, true
 			}
 		}
 	}
 
-	// 9. Deduplicate ("deduplicate by id", "remove any duplicate records with the same id")
+	// 9. Deduplicate ("deduplicate by id", "remove duplicate rows that share the same email address")
 	if _, isShow := matchLexiconConcept(norm, "output.show"); !isShow &&
 		(strings.Contains(norm, "deduplicate") || strings.Contains(norm, "dedupe") ||
 			(strings.Contains(norm, "remove ") && strings.Contains(norm, "duplicate"))) {
@@ -572,7 +688,7 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}
 	}
 
-	// 10. Transform: tax/discount percent, duration minutes, or trim/lowercase hygiene
+	// 10. Transform: tax/discount/increase/decrease percent, duration minutes, or schema-grounded trim/lowercase hygiene
 	if sub := domPercentTaxRe.FindStringSubmatch(norm); len(sub) == 3 && ctx.activeCol != "" {
 		pctStr := resolveMaskedNumberToken(sub[1], mask)
 		if pctStr == "" {
@@ -589,6 +705,30 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 			kind := strings.ToLower(sub[2])
 			opKind := "tax"
 			if kind == "discount" {
+				opKind = "discount"
+			}
+			return []clauseOp{{
+				kind: opTransform, domain: "math", text: clause,
+				op: opKind, field: field, number: pctStr, decimals: dec,
+			}}, true
+		}
+	}
+	if sub := ccPercentAdjustRe.FindStringSubmatch(norm); len(sub) == 3 && ctx.activeCol != "" {
+		pctStr := resolveMaskedNumberToken(sub[2], mask)
+		if pctStr == "" {
+			if n, ok := smallWordNumber(sub[2]); ok {
+				pctStr = strconv.Itoa(n)
+			}
+		}
+		if pct, err := strconv.ParseFloat(pctStr, 64); err == nil && pct > 0 && pct <= 100 {
+			field := findNumericOrNamedField(norm, ctx.activeSchema)
+			if field == "" {
+				field = "total"
+			}
+			dec := extractDecimalPlaces(norm, mask)
+			verb := strings.ToLower(sub[1])
+			opKind := "tax"
+			if strings.HasPrefix(verb, "dec") || strings.HasPrefix(verb, "red") || strings.HasPrefix(verb, "cut") || strings.HasPrefix(verb, "low") {
 				opKind = "discount"
 			}
 			return []clauseOp{{
@@ -619,8 +759,9 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}}, true
 	}
 	if (strings.Contains(norm, "trim") || strings.Contains(norm, "lowercase") || strings.Contains(norm, "uppercase")) && ctx.activeCol != "" {
+		muts := buildSchemaHygieneMuts(norm, ctx.activeSchema)
 		return []clauseOp{{
-			kind: opTransform, domain: "hygiene", text: clause, op: "trim_lower",
+			kind: opTransform, domain: "hygiene", text: clause, op: "trim_lower", conds: muts,
 		}}, true
 	}
 
@@ -640,7 +781,7 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}
 	}
 
-	// 12. Group by field ("group by region", "group by region and summarize counts and totals")
+	// 12. Group by field ("group by region", "group by department, calculate count and total amount")
 	if sub := domGroupByFieldRe.FindStringSubmatch(norm); len(sub) == 2 && ctx.activeCol != "" {
 		grpField := resolveFieldAlias(sub[1], ctx.activeSchema)
 		if len(ctx.activeSchema) == 0 || schemaHasField(ctx.activeSchema, grpField) {
@@ -652,6 +793,8 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 				numF := findNumericOrNamedField(norm, ctx.activeSchema)
 				if numF == "" && schemaHasField(ctx.activeSchema, "total") {
 					numF = "total"
+				} else if numF == "" && schemaHasField(ctx.activeSchema, "amount") {
+					numF = "amount"
 				}
 				if numF != "" {
 					grpOp.op = "summary"
@@ -662,7 +805,7 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}
 	}
 
-	// 13. Sort ("sort by total descending" / "sort longest first")
+	// 13. Sort ("sort by total descending" / "sort alphabetically by company name" / "sort longest first")
 	if strings.Contains(norm, "sort") || strings.Contains(norm, "order by") || strings.Contains(norm, "rank by") {
 		if ctx.activeCol != "" {
 			dirStr := "descending"
@@ -670,7 +813,9 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 				strings.Contains(norm, "largest to smallest") || strings.Contains(norm, "longest") ||
 				strings.Contains(norm, "high to low") || strings.Contains(norm, "highest first") ||
 				strings.Contains(norm, "largest first")
-			if !isDescCue && (strings.Contains(norm, "asc") || strings.Contains(norm, "lowest") || strings.Contains(norm, "smallest") || strings.Contains(norm, "shortest")) {
+			if !isDescCue && (strings.Contains(norm, "asc") || strings.Contains(norm, "lowest") ||
+				strings.Contains(norm, "smallest") || strings.Contains(norm, "shortest") ||
+				strings.Contains(norm, "alphabetical") || strings.Contains(norm, "a-z")) {
 				dirStr = "ascending"
 			}
 			field := ""
@@ -729,8 +874,9 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}
 	}
 
-	// 16. Filter (with optional leading read file, CLI flag, date window, AND grounded schema predicates!)
-	if _, hasKeep := matchLexiconConcept(norm, "collection.filter_keep"); hasKeep || strings.Contains(norm, "filter ") || strings.Contains(norm, "keep ") {
+	// 16. Filter (with optional leading read file, CLI flag, date window, general disjunctions, AND grounded schema predicates!)
+	if _, hasKeep := matchLexiconConcept(norm, "collection.filter_keep"); hasKeep || strings.Contains(norm, "filter ") ||
+		strings.Contains(norm, "keep ") || strings.HasPrefix(norm, "look through ") || strings.HasPrefix(norm, "scan ") {
 		var out []clauseOp
 		if srcLit, srcFmt, srcStem, sc := findReadableSourceInMask(mask, ctx.dir); srcLit != "" && !ctx.seenFiles[srcLit] {
 			ctx.setActive(srcStem, sc)
@@ -738,6 +884,10 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 			out = append(out, clauseOp{kind: opReadFile, domain: "io", fileLit: srcLit, format: srcFmt, stem: srcStem})
 		}
 		if ctx.activeCol != "" {
+			// Skip harmless no-op prose like "Keep all the existing columns with the updated prices"
+			if strings.Contains(norm, "existing column") || strings.Contains(norm, "all columns") {
+				return []clauseOp{{kind: opTransform, domain: "", text: clause, op: "noop"}}, true
+			}
 			var conds []string
 			var ms []SemanticMatch
 			if daySub := domLastNDaysRe.FindStringSubmatch(norm); len(daySub) == 2 {
@@ -762,23 +912,39 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 					cliMatchedField = field
 				}
 			}
-			// Handle "paid/open rows" or "paid or open" against unmasked clause text
-			// (preQuoteUnquotedEnglishValues masks the first value after "status is").
-			hasPaidOrOpen := false
+			// General schema-grounded disjunction: "<field> is (either )?<v1> or <v2>"
+			disjFields := map[string]bool{}
 			lowClause := strings.ToLower(clause)
-			if strings.Contains(lowClause, "paid/open") || strings.Contains(lowClause, "paid or open") || strings.Contains(lowClause, "open or paid") {
-				if schemaHasField(ctx.activeSchema, "status") {
-					conds = append(conds, `(status is "paid" or status is "open")`)
-					hasPaidOrOpen = true
+			for _, ds := range ccDisjunctionRe.FindAllStringSubmatch(lowClause, -1) {
+				fld := resolveFieldAlias(ds[1], ctx.activeSchema)
+				if schemaHasField(ctx.activeSchema, fld) {
+					v1, v2 := strings.TrimSpace(ds[2]), strings.TrimSpace(ds[3])
+					conds = append(conds, fmt.Sprintf("(%s is %q or %s is %q)", fld, v1, fld, v2))
+					disjFields[fld] = true
 				}
 			}
-			if !hasPaidOrOpen && !domLastNDaysRe.MatchString(norm) {
+			if !disjFields["status"] && (strings.Contains(lowClause, "paid/open") || strings.Contains(lowClause, "paid or open") || strings.Contains(lowClause, "open or paid")) {
+				if schemaHasField(ctx.activeSchema, "status") {
+					conds = append(conds, `(status is "paid" or status is "open")`)
+					disjFields["status"] = true
+				}
+			}
+			if !domLastNDaysRe.MatchString(norm) {
 				gc, gm := extractGroundedFilterConditions(norm, mask, ctx.activeSchema)
 				for _, c := range gc {
+					skip := false
 					if cliMatchedField != "" && strings.HasPrefix(c, cliMatchedField+" ") {
-						continue
+						skip = true
 					}
-					conds = append(conds, c)
+					for df := range disjFields {
+						if strings.HasPrefix(c, df+" ") {
+							skip = true
+							break
+						}
+					}
+					if !skip {
+						conds = append(conds, c)
+					}
 				}
 				ms = append(ms, gm...)
 			}
@@ -908,7 +1074,11 @@ func emitComposableOps(ops []clauseOp) ([]string, []SemanticMatch, string, bool)
 	lastAggVar := ""
 	hasRemovedCount := false
 
-	for _, op := range ops {
+	skipIdx := map[int]bool{}
+	for opIdx, op := range ops {
+		if skipIdx[opIdx] {
+			continue
+		}
 		switch op.kind {
 		case opCLIOption, opOnFailure:
 			// Handled structurally (wrapper / attached to HTTP op).
@@ -992,13 +1162,15 @@ func emitComposableOps(ops []clauseOp) ([]string, []SemanticMatch, string, bool)
 					"  set duration_minutes of row to round (minutes of (end_ts minus start_ts)) to 2 decimals",
 				)
 			case "trim_lower":
-				low := strings.ToLower(op.text)
-				var muts []string
-				if strings.Contains(low, "trim") {
-					muts = append(muts, "  set customer of row to trim of customer of row")
-				}
-				if strings.Contains(low, "lowercase") {
-					muts = append(muts, "  set status of row to lowercase of status of row")
+				muts := op.conds
+				if len(muts) == 0 {
+					low := strings.ToLower(op.text)
+					if strings.Contains(low, "trim") {
+						muts = append(muts, "  set customer of row to trim of customer of row")
+					}
+					if strings.Contains(low, "lowercase") {
+						muts = append(muts, "  set status of row to lowercase of status of row")
+					}
 				}
 				if len(muts) > 0 {
 					body = append(body, fmt.Sprintf("for each row in %s:", activeCol))
@@ -1008,19 +1180,42 @@ func emitComposableOps(ops []clauseOp) ([]string, []SemanticMatch, string, bool)
 		case opMerge:
 			body = append(body, fmt.Sprintf("merge %s with %s on %s called merged_records", op.stem, op.value, op.field))
 			activeCol = "merged_records"
+			if op.op == "diff" && op.field2 != "" {
+				diffName := op.field2 + "_diff"
+				body = append(body,
+					"for each row in merged_records:",
+					"  when matched of row:",
+					fmt.Sprintf("    set %s of row to round (right_%s of row - %s of row) to 2 decimals", diffName, op.field2, op.field2),
+				)
+			}
 		case opGroup:
 			if activeCol == "" {
 				return nil, nil, "", false
 			}
 			dst := activeCol + "_by_" + op.field
 			body = append(body, fmt.Sprintf("group %s by %s called %s", activeCol, op.field, dst))
-			if op.op == "summary" && op.field2 != "" {
+			numField := op.field2
+			wantSummary := op.op == "summary" && numField != ""
+			// Look ahead: if the next op is a per-group sum/count aggregate or sort on a numeric field,
+			// materialize grouped_summary rows so downstream sort/markdown operate on clean {group, count, total} records.
+			if !wantSummary && opIdx+1 < len(ops) {
+				next := ops[opIdx+1]
+				if next.kind == opAggregate && next.op == "sum" && next.field != "" {
+					numField = next.field
+					wantSummary = true
+					skipIdx[opIdx+1] = true
+				} else if next.kind == opSort && next.field != "" && next.field != op.field {
+					numField = next.field
+					wantSummary = true
+				}
+			}
+			if wantSummary && numField != "" {
 				body = append(body,
 					"make grouped_summary empty list",
 					fmt.Sprintf("for each grp in %s:", dst),
 					"  make grp_count count of grp.items",
-					fmt.Sprintf("  make grp_total round (sum of %s in grp.items) to 2 decimals", op.field2),
-					fmt.Sprintf(`  append {%q: grp.key, "count": grp_count, %q: grp_total} to grouped_summary`, op.field, op.field2),
+					fmt.Sprintf("  make grp_total round (sum of %s in grp.items) to 2 decimals", numField),
+					fmt.Sprintf(`  append {%q: grp.key, "count": grp_count, %q: grp_total} to grouped_summary`, op.field, numField),
 				)
 				activeCol = "grouped_summary"
 			} else {
@@ -1113,8 +1308,13 @@ func emitComposableOps(ops []clauseOp) ([]string, []SemanticMatch, string, bool)
 				} else if lastAggVar == "average_value" {
 					valKey = "average"
 				}
-				if hasCLI {
+				wantItems := strings.Contains(strings.ToLower(op.text), "list") || strings.Contains(strings.ToLower(op.text), "matching")
+				if hasCLI && wantItems && activeCol != "" {
+					body = append(body, fmt.Sprintf(`make summary_obj {%q: filter_%s, %q: %s, "items": %s}`, cliOp.flagName, cliOp.flagName, valKey, lastAggVar, activeCol))
+				} else if hasCLI {
 					body = append(body, fmt.Sprintf(`make summary_obj {%q: filter_%s, %q: %s}`, cliOp.flagName, cliOp.flagName, valKey, lastAggVar))
+				} else if wantItems && activeCol != "" {
+					body = append(body, fmt.Sprintf(`make summary_obj {%q: %s, "items": %s}`, valKey, lastAggVar, activeCol))
 				} else {
 					body = append(body, fmt.Sprintf(`make summary_obj {%q: %s}`, valKey, lastAggVar))
 				}

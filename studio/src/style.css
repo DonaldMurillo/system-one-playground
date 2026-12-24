@@ -364,4 +364,22 @@ button:focus-visible,select:focus-visible,input:focus-visible { outline:2px soli
 .ig-rel { font-family: var(--mono); font-size: 10px; padding: 1px 5px; border-radius: 3px; background: var(--panel); color: var(--text-dim); border: 1px solid var(--border); }
 .ig-questions { margin: 8px 0; padding: 8px 10px; border-radius: 6px; border: 1px solid #753040; background: #2c161b; color: #f6b2be; }
 .ig-questions li { margin-left: 16px; }
+.ig-plan { border: 1px solid #35506b; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; background: #18222e; }
+.ig-plan-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.ig-plan-summary { font-size: 11px; color: var(--text-dim); }
+.ig-plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px; margin-bottom: 8px; }
+.ig-plan-dim { display: flex; gap: 6px; align-items: baseline; padding: 4px 7px; border-radius: 4px; background: var(--panel); border: 1px solid var(--border); font-size: 11px; }
+.ig-plan-key { font-family: var(--mono); font-size: 10px; font-weight: 700; color: #8ab4f8; flex-shrink: 0; }
+.ig-plan-val { color: var(--text); overflow-wrap: anywhere; }
+.ig-plan-q { margin: 8px 0; }
+.ig-plan-qprompt { font-size: 11px; color: #f5c36c; margin-bottom: 4px; }
+.ig-plan-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.ig-chip { font-family: var(--mono); font-size: 10px; padding: 3px 8px; border-radius: 999px; background: var(--panel); color: var(--text-dim); border: 1px solid var(--border); cursor: pointer; }
+.ig-chip:hover { border-color: #6ea8fe; color: var(--text); }
+.ig-chip-active { background: #1f3a5c; color: #d7e9ff; border-color: #6ea8fe; }
+.ig-book-nudge { margin: 8px 0; padding: 8px 10px; border-radius: 6px; border: 1px solid #8a642c; background: #2c2315; color: #f5d193; }
+.ig-book-nudge p { margin: 4px 0 6px; font-size: 11px; }
+.ig-book-files { display: grid; gap: 4px; margin-bottom: 8px; }
+.ig-book-file { font-family: var(--mono); font-size: 11px; padding: 3px 7px; border-radius: 4px; background: var(--panel); border: 1px solid var(--border); color: var(--text); }
+
 

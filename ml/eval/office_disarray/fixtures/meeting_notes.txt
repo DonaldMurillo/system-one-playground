@@ -1,0 +1,6 @@
+Weekly Exec Brainstorm - Dec 23
+- Coffee machine on 3rd floor still making weird noises (side tangent: oat milk order).
+- Maya needs to finalize the Q4 cloud cost audit before Friday 2pm and share with CFO.
+- Jordan should follow up with Solaris Tech and Zeta Works on overdue invoices by Thursday.
+- Someone asked if we should do a holiday bowling night in January.
+- Alex to rotate production API keys and send confirmation to security@company.com by Dec 27.

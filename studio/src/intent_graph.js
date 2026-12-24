@@ -120,3 +120,30 @@ export function intentStatusBadge(status) {
     default: return { label: status || 'unknown', cls: 'ig-badge-muted' }
   }
 }
+
+export function summarizePlanBrief(raw) {
+  const plan = raw?.plan || raw
+  if (!plan || typeof plan !== 'object') return null
+  const whoInputs = Array.isArray(plan.who?.inputs) ? plan.who.inputs.map((f) => f.path).filter(Boolean) : []
+  const availFiles = Array.isArray(plan.who?.available_files) ? plan.who.available_files.map((f) => f.path).filter(Boolean) : []
+  const whatActions = Array.isArray(plan.what?.actions) ? plan.what.actions : []
+  const whatVague = Array.isArray(plan.what?.vague_phrases) ? plan.what.vague_phrases : []
+  const whereOutputs = Array.isArray(plan.where?.outputs) ? plan.where.outputs : []
+  const questions = Array.isArray(plan.questions) ? plan.questions : []
+  const book = plan.book_nudge && plan.book_nudge.triggered ? plan.book_nudge : null
+  return {
+    ready: Boolean(plan.ready_to_run),
+    summary: plan.summary || '',
+    whoLabel: whoInputs.length ? whoInputs.join(', ') : (availFiles.length ? `${availFiles.length} local file(s) in folder` : 'no files detected'),
+    whatLabel: whatVague.length ? `clarify: ${whatVague.join(', ')}` : (whatActions.length ? whatActions.join(', ') : 'custom workflow'),
+    whereLabel: whereOutputs.length
+      ? whereOutputs.join(', ')
+      : (plan.where?.external_delivery
+        ? `external (${plan.where.external_delivery}) → local report`
+        : (plan.where?.overwrite_risk ? 'in-place overwrite risk' : 'console / unspecified')),
+    howLabel: `${plan.how?.lifecycle || 'one_shot'} · ${plan.how?.shape === 'split_recommended' ? 'split recommended' : 'single script'}`,
+    questions,
+    bookNudge: book,
+  }
+}
+

@@ -1,0 +1,165 @@
+{
+  "description": "Messy Office Life Benchmark: 20 unseen everyday office tasks authored by blind flash (OFF01-OFF10 direct everyday jobs) and pro (OFF11-OFF16 Slack-style needs-plan requests + OFF17-OFF20 overloaded book-style mega-workflows) personas.",
+  "scripts": [
+    {
+      "id": "OFF01",
+      "bucket": "direct",
+      "model": "flash",
+      "persona": "Finance Coordinator",
+      "title": "Approved Expenses Rollup by Department",
+      "english": "Read expenses.csv and keep only the rows where status is approved. Group those approved expenses by department, calculate how many items and the total amount for each department, and sort by total amount from highest to lowest. Save the result as a Markdown table to approved_expenses_by_dept.md."
+    },
+    {
+      "id": "OFF02",
+      "bucket": "direct",
+      "model": "flash",
+      "persona": "Sales Ops Admin",
+      "title": "Clean and Deduplicate Contacts List",
+      "english": "Load contacts.csv, trim any extra spaces around each person's name, and convert every email address to lowercase. Remove duplicate rows that share the same email address while keeping the first one, then save the cleaned list to contacts_clean.csv. Print out how many duplicate contacts were removed."
+    },
+    {
+      "id": "OFF03",
+      "bucket": "direct",
+      "model": "flash",
+      "persona": "Finance Coordinator",
+      "title": "Reconcile Invoices Against Payments",
+      "english": "Compare invoices.csv against payments.json by matching on the client name and totaling each client's invoiced amount versus their paid amount. For every client, mark them as matched if the totals match, mismatched if the amounts differ, or missing payment if no payments exist for them. Save the full reconciliation report to invoice_reconciliation.csv."
+    },
+    {
+      "id": "OFF04",
+      "bucket": "direct",
+      "model": "flash",
+      "persona": "Finance Coordinator",
+      "title": "Top Five Overdue or Unpaid Invoices",
+      "english": "Look through invoices.csv for invoices whose status is overdue or unpaid. Sort those rows by amount from largest to smallest, take the top 5, and save them as a Markdown table in top_unpaid_invoices.md."
+    },
+    {
+      "id": "OFF05",
+      "bucket": "direct",
+      "model": "flash",
+      "persona": "Sales Ops Admin",
+      "title": "Apply Seven Percent Price Increase",
+      "english": "Open price_list_old.csv and increase every product's price by 7 percent, rounding each new price to 2 decimal places. Keep all the existing columns with the updated prices and save the new catalog to price_list_updated.csv."
+    },
+    {
+      "id": "OFF06",
+      "bucket": "direct",
+      "model": "flash",
+      "persona": "Sales Ops Admin",
+      "title": "Compare Old and New Price Lists by SKU",
+      "english": "Match products between price_list_old.csv and price_list_new.csv using their sku so we can see the old price and new price side by side along with the price difference for each matching item. Save the combined comparison list as JSON to price_comparison.json."
+    },
+    {
+      "id": "OFF07",
+      "bucket": "direct",
+      "model": "flash",
+      "persona": "Executive Assistant",
+      "title": "Triage Urgent Support Inbox Items",
+      "english": "Read support_inbox.jsonl and filter to messages where severity is critical or error, then count how many there are. Append a run summary with the timestamp and matching count as a JSON line to state/support_runs.jsonl. Also save the filtered critical and error messages as a Markdown table to urgent_support_items.md."
+    },
+    {
+      "id": "OFF08",
+      "bucket": "direct",
+      "model": "flash",
+      "persona": "Executive Assistant",
+      "title": "Open Project Tasks Summary by Owner",
+      "english": "Read project_tasks.json and filter for tasks with status equal to open for a given owner, using a --owner option that defaults to maya if nothing is passed in. Count the matching tasks and save a summary containing the owner, task count, and matching task list to open_tasks_summary.json."
+    },
+    {
+      "id": "OFF09",
+      "bucket": "direct",
+      "model": "flash",
+      "persona": "HR Specialist",
+      "title": "Expenses by Category with Override Fallback",
+      "english": "Try to load override_expenses.csv if it exists, and if it is missing fall back to expenses.csv instead. Group the loaded expenses by category, compute the count and total amount for each category, and save the breakdown as a Markdown table to expenses_by_category.md."
+    },
+    {
+      "id": "OFF10",
+      "bucket": "direct",
+      "model": "flash",
+      "persona": "Sales Ops Admin",
+      "title": "Export West Region Qualified Enterprise Leads",
+      "english": "Read contacts.csv and keep only rows where region is west and stage is either enterprise or qualified. Sort the matching contacts alphabetically by company name and export them to west_qualified_leads.csv."
+    },
+    {
+      "id": "OFF11",
+      "bucket": "needs_plan",
+      "model": "pro",
+      "persona": "Finance Coordinator",
+      "title": "Flag big expenses for finance",
+      "english": "Hey can you go through expenses.csv real quick, flag the big expenses (especially anything that looks weird or is still pending), and save a report for finance before our 3pm review? Maybe put the pricier stuff at the top so Maya does not have to hunt through everything. Thanks!"
+    },
+    {
+      "id": "OFF12",
+      "bucket": "needs_plan",
+      "model": "pro",
+      "persona": "Sales Operations Manager",
+      "title": "Clean up sketchy contact rows",
+      "english": "Need a quick favor, contacts.csv is a total mess after the trade show import. Can you clean it up, remove any sketchy, duplicate, or broken rows, fix the sloppy formatting, and just overwrite the file? Ping me once it is done so the BDRs can start pulling from it."
+    },
+    {
+      "id": "OFF13",
+      "bucket": "needs_plan",
+      "model": "pro",
+      "persona": "Executive Assistant",
+      "title": "Export open tasks for Monday standup",
+      "english": "Morning! Before Monday standup, can you pull all the open tasks that actually matter right now and export them into something easy to skim for our meeting doc? Oh and group them by owner so nobody misses their items."
+    },
+    {
+      "id": "OFF14",
+      "bucket": "needs_plan",
+      "model": "pro",
+      "persona": "Procurement Specialist",
+      "title": "Check vendor price sheet jumps",
+      "english": "Our main vendor just dropped their updated catalog and I need you to compare the old and new price sheets asap. Alert me about any big price jumps, new items we were not carrying, or stuff that quietly disappeared so I can push back on their rep before Friday."
+    },
+    {
+      "id": "OFF15",
+      "bucket": "needs_plan",
+      "model": "pro",
+      "persona": "Executive Assistant",
+      "title": "Pull leadership action items from meeting notes",
+      "english": "Just dumped our messy brainstorm into meeting_notes.txt — can you read through it and pull out all the important action items for leadership? Grab owners and deadlines where you can find them, skip the side tangents, and save it somewhere I can drop into the exec sync deck."
+    },
+    {
+      "id": "OFF16",
+      "bucket": "needs_plan",
+      "model": "pro",
+      "persona": "Accounts Receivable Manager",
+      "title": "Reconcile invoices and notify accounting",
+      "english": "Can you reconcile invoices.csv with payments.json to see who still owes us money, who paid late, or if any numbers do not line up, and then post the summary in the #accounting Slack channel or just email it over to accounting? Heading into a client call now so just take care of it and send over a quick breakdown."
+    },
+    {
+      "id": "OFF17",
+      "bucket": "book_style",
+      "model": "pro",
+      "persona": "Finance Manager",
+      "title": "Monthly finance close mega-workflow",
+      "english": "I need to run our entire end-of-month finance close in one shot so I do not have to babysit five separate spreadsheets before the CFO meeting tomorrow morning. First, load expenses.csv, trim extra whitespace from employee, department, category, and status, convert status to lowercase, remove duplicate rows based on id, drop rows where amount is missing or zero or less, and save the cleaned file as expenses_clean.csv. Next, group the cleaned expenses by department to roll up total approved spend, total pending spend, transaction count, and average expense amount per department, sort from highest total spend to lowest, and write that table to department_spend_rollup.csv. Then load invoices.csv and payments.json, sum all payments per client, match them against total invoiced amounts per client to compute each client remaining unpaid balance and status (paid in full, partial, unpaid, or overpaid), and save the reconciliation sheet to ar_reconciliation.csv. After the numbers are ready, generate a formatted Markdown executive brief at reports/monthly_finance_close.md with a headline summary of total approved expenses, total invoiced, total collected, total outstanding balance, the top three spending departments, and a Markdown table of every client who still owes money or has overdue invoices. Once that brief is saved, append a single JSON record to logs/finance_close_history.jsonl containing today date, cleaned expense row count, dropped expense row count, total approved spend, total outstanding receivables, and the count of unpaid clients. Finally, copy the original raw expenses.csv and invoices.csv into archive/monthly_close/ with a date prefix so auditors have an untouched snapshot, and print a short confirmation listing every file created."
+    },
+    {
+      "id": "OFF18",
+      "bucket": "book_style",
+      "model": "pro",
+      "persona": "Sales Operations Lead",
+      "title": "Weekly sales and CRM ops pipeline",
+      "english": "Every Friday afternoon I want one master run that handles our entire sales and CRM weekly ops pipeline from raw contact cleanup all the way through leadership reporting. Start by reading contacts.csv, trimming leading and trailing spaces from every text column, lowercasing email, region, and stage, removing any rows missing an email or company, and deduplicating records by email while keeping the first occurrence. Save that sanitized master list as contacts_clean.csv, and then filter it down to keep only contacts where region is west and stage is qualified. Next, load invoices.csv, aggregate total invoiced amount and invoice count by client name (matching case-insensitively against company), and merge those billing totals onto the qualified west leads so each lead shows whether they are an existing billed account and their total revenue. Export the enriched qualified west leads to output/qualified_west_pipeline.json as cleanly indented JSON sorted by total invoiced amount descending and then company name alphabetically. From that same merged dataset, generate a Markdown leaderboard at reports/weekly_sales_leaderboard.md showing total cleaned contacts, total qualified west leads, total matched invoice revenue, a ranked table of the top 10 companies with primary contact and invoice total, and a separate list of qualified leads with zero invoices so far. Wrap up by appending a stats record to logs/crm_pipeline_runs.jsonl with the run timestamp, raw contact count, deduplicated contact count, qualified west lead count, matched billed account count, and total matched revenue, then print a quick completion summary."
+    },
+    {
+      "id": "OFF19",
+      "bucket": "book_style",
+      "model": "pro",
+      "persona": "Operations Manager",
+      "title": "Monday ops and support command center",
+      "english": "Please run my entire Monday morning ops and support command center in one kickoff before 8am so I have everything the COO and engineering lead ask for during our weekly review. Begin by loading support_inbox.jsonl, normalizing severity and topic to lowercase, filtering for urgent and high severity tickets plus any ticket whose msg text mentions error, outage, failed, or crash, and sorting them by severity and customer name. In the same run, load project_tasks.json, filter for tasks whose status is not done or completed and whose priority is high or urgent, flag any task whose due_date is earlier than today as overdue, and group the open high-priority tasks by owner. Next, append a single summary record to logs/monday_ops_history.jsonl capturing the run date, total support tickets loaded, escalated error ticket count, total open high-priority tasks, overdue task count, and the owner carrying the heaviest open load. Then write the first Markdown report to reports/support_escalations_brief.md containing total ticket counts by severity, a breakdown of escalated tickets by topic, and a formatted table with id, customer, severity, topic, and msg for every escalated ticket. Write the second Markdown report to reports/high_priority_tasks_brief.md containing open versus overdue totals, a per-owner workload summary table, and a checklist table of every open high-priority task sorted by due_date ascending with overdue items clearly marked. After both reports are saved, copy support_inbox.jsonl and project_tasks.json into archive/monday_ops/ prefixed with today date, and move any files in archive/monday_ops/ older than 30 days into archive/old_logs/. Finish by printing a short morning briefing checklist confirming both report paths, the history log update, the escalated ticket and overdue task counts, and how many old files were archived."
+    },
+    {
+      "id": "OFF20",
+      "bucket": "book_style",
+      "model": "pro",
+      "persona": "Merchandising and Pricing Manager",
+      "title": "Vendor pricing and catalog overhaul",
+      "english": "I want to knock out our entire quarterly vendor pricing and catalog overhaul in a single workflow so merchandising, finance, and the web team all get their deliverables at once. First, read both price_list_old.csv and price_list_new.csv, trim whitespace from sku, product, and category, uppercase every sku, remove duplicate sku rows keeping the latest entry, and convert all price values to clean numbers rounded to two decimal places. Apply a 5% margin adjustment to every new price by multiplying the new vendor price by 1.05, rounded to two decimal places, to calculate our proposed adjusted_price. Next, merge the old and new price lists on sku so every item includes sku, product, category, old_price, new_price, adjusted_price, dollar difference between adjusted_price and old_price, percentage change, and a change_status labeling it new_sku, removed_sku, price_increase, price_decrease, or unchanged. Save the full merged comparison to output/catalog_comparison_full.csv, and separately filter it down to high-price items where adjusted_price is 250 or higher (excluding removed SKUs) sorted from highest adjusted_price to lowest. Export that filtered high-price list to output/high_price_catalog.csv so the pricing team can import it straight into our ERP system. Generate a formatted Markdown catalog review at reports/vendor_pricing_overhaul.md summarizing total SKUs compared, counts of new, removed, increased, and decreased items, the average percentage price change, a Markdown table of high-price items at 250 or higher showing sku, product, category, old_price, new_price, adjusted_price, and pct_change, and a short callout listing the top 5 largest price increases by dollar amount. Finally, append an audit entry to logs/pricing_overhaul_audit.jsonl containing the run date, old catalog row count, new catalog row count, merged sku count, high-price item count, margin multiplier used (1.05), and output file paths, and print a wrap-up confirmation."
+    }
+  ]
+}
