@@ -97,12 +97,12 @@ type PlanningBrief struct {
 var (
 	planVagueThresholdRe = regexp.MustCompile(`(?i)\b(big\s+(?:expenses?|price\s+jumps?|jumps?|orders?|invoices?|amounts?|numbers?)|pricier\s+\w+|actually\s+matter|high[\s-]+value|really\s+important|suspicious|sketchy|weird|unusual|broken\s+rows?|sloppy\s+formatting)\b`)
 	planVagueCleanupRe   = regexp.MustCompile(`(?i)\b(sketchy|suspicious|weird|broken\s+rows?|sloppy\s+formatting|messy\s+rows?|junk\s+rows?)\b`)
-	planOverwriteRe      = regexp.MustCompile(`(?i)\b(?:overwrite\s+(?:the\s+(?:original\s+|same\s+)?file|it|[A-Za-z0-9_./-]+\.(?:csv|json|jsonl|txt|md|xlsx|docx))(?:\s+(?:directly|in\s+place))?|save\s+back\s+to\s+the\s+same\s+file)\b`)
+	planOverwriteRe      = regexp.MustCompile(`(?i)\b(?:overwrite\s+(?:the\s+(?:original\s+|same\s+)?file|it|[A-Za-z0-9_./-]+\.(?:csv|json|jsonl|txt|md|xlsx|docx|pdf|eml))(?:\s+(?:directly|in\s+place))?|save\s+back\s+to\s+the\s+same\s+file)\b`)
 	planExternalDelivRe  = regexp.MustCompile(`(?i)\b(slack(?:\s+channel)?|email(?:\s+it)?\s+(?:over\s+)?to|send\s+(?:an?\s+)?email|google\s+sheets?|postgresql|postgres|mysql|sqlite)\b`)
 	planProseExtractRe   = regexp.MustCompile(`(?i)\b(action\s+items?|meeting\s+notes|brainstorm|side\s+tangents?|summarize\s+(?:the\s+)?(?:notes|document|meeting|transcript))\b`)
 	planWriteCueRe       = regexp.MustCompile(`(?i)\b(save|export|write|dump|report|summary|breakdown|alert\s+me|easy\s+to\s+skim|exec\s+sync|meeting\s+doc)\b`)
 	planConsoleCueRe     = regexp.MustCompile(`(?i)\b(print|show|display|console|stdout)\b`)
-	planFileMentionRe    = regexp.MustCompile(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|json|jsonl|txt|md|log|xlsx|docx))\b`)
+	planFileMentionRe    = regexp.MustCompile(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|json|jsonl|txt|md|log|xlsx|docx|pdf|eml))\b`)
 	planMultiFileCueRe   = regexp.MustCompile(`(?i)\b(compare|reconcil|merge|join|old\s+and\s+new|against|both)\b`)
 	planGroupByCueRe     = regexp.MustCompile(`(?i)\bgroup(?:\s+(?:them|rows|items|records))?\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	planSortDescCueRe    = regexp.MustCompile(`(?i)\b(pricier|most\s+expensive|highest|largest|biggest|top\s+\d+|at\s+the\s+top|descending)\b`)
@@ -573,11 +573,16 @@ func ApplyPlanAnswers(source string, brief *PlanningBrief, answers map[string]st
 	if len(inFiles) == 1 {
 		inFile := inFiles[0]
 		ext := strings.ToLower(filepath.Ext(inFile))
-		// Text / meeting notes / Word document extraction
-		if ext == ".txt" || ext == ".md" || ext == ".docx" {
+		// Text / meeting notes / Word / PDF / Email document extraction
+		if ext == ".txt" || ext == ".md" || ext == ".docx" || ext == ".pdf" || ext == ".eml" {
 			readFmt := "text"
-			if ext == ".docx" {
+			switch ext {
+			case ".docx":
 				readFmt = "docx"
+			case ".pdf":
+				readFmt = "pdf"
+			case ".eml":
+				readFmt = "eml"
 			}
 			if strings.Contains(strings.ToLower(judgAns), "judgment") || strings.Contains(strings.ToLower(judgAns), "system one") {
 				var b strings.Builder
@@ -787,7 +792,7 @@ func discoverWorkspaceFiles(dir string) []WorkspaceFile {
 		name := e.Name()
 		ext := strings.ToLower(filepath.Ext(name))
 		switch ext {
-		case ".csv", ".json", ".jsonl", ".xlsx", ".docx", ".txt", ".md":
+		case ".csv", ".json", ".jsonl", ".xlsx", ".docx", ".pdf", ".eml", ".txt", ".md":
 			fmtName, _ := inferFileFormatAndStem(`"` + name + `"`)
 			if fmtName == "" {
 				fmtName = strings.TrimPrefix(ext, ".")
@@ -795,6 +800,8 @@ func discoverWorkspaceFiles(dir string) []WorkspaceFile {
 			var cols []string
 			if ext == ".csv" || ext == ".json" || ext == ".jsonl" || ext == ".xlsx" {
 				cols = peekLocalFileSchema(dir, `"`+name+`"`)
+			} else if ext == ".eml" {
+				cols = []string{"from", "to", "cc", "subject", "date", "body", "attachments"}
 			}
 			out = append(out, WorkspaceFile{Path: name, Format: fmtName, Columns: cols})
 		}

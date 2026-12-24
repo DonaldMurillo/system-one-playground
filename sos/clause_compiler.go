@@ -23,6 +23,11 @@ const (
 	opReadFile        clauseOpKind = "read_file"
 	opReadFolder      clauseOpKind = "read_folder"
 	opAddColumn       clauseOpKind = "add_column"
+	opPivot           clauseOpKind = "pivot"
+	opDiff            clauseOpKind = "diff"
+	opExtract         clauseOpKind = "extract"
+	opLocalClassify   clauseOpKind = "local_classify"
+	opLocalJudge      clauseOpKind = "local_judge"
 	opFilter          clauseOpKind = "filter"
 	opDedupe          clauseOpKind = "dedupe"
 	opTransform       clauseOpKind = "transform"
@@ -62,7 +67,7 @@ type clauseOp struct {
 }
 
 var (
-	ccSplitActionVerbRe = regexp.MustCompile(`(?i)^(?:then\s+|also\s+)?(?:read|load|open|fetch|get|send\s+a\s+get|make\s+an?\s+http|try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)|check|accept|filter|keep|drop|deduplicate|dedupe|remove\s+(?:any\s+|all\s+)?duplicates?|trim|lowercase|uppercase|convert|merge|combine|join|group|sort|order|rank|take|pick|select|pull|add\s+(?:a\s+)?column|add\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|apply\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|increase|raise|decrease|reduce|calculate|compute|count|sum|average|format|render|generate|append|reload|save|write|export|dump|print|show|display|if\s+(?:the\s+)?(?:web\s+)?request\s+fails|if\s+it\s+fails)\b`)
+	ccSplitActionVerbRe = regexp.MustCompile(`(?i)^(?:then\s+|also\s+)?(?:read|load|open|fetch|get|send\s+a\s+get|make\s+an?\s+http|try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)|check|accept|filter|keep|drop|deduplicate|dedupe|remove\s+(?:any\s+|all\s+)?duplicates?|trim|lowercase|uppercase|convert|merge|combine|join|group|pivot|diff|extract|classify|judge|sort|order|rank|take|pick|select|pull|add\s+(?:a\s+)?column|add\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|apply\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|increase|raise|decrease|reduce|calculate|compute|count|sum|average|format|render|generate|append|reload|save|write|export|dump|print|show|display|if\s+(?:the\s+)?(?:web\s+)?request\s+fails|if\s+it\s+fails)\b`)
 	ccEnvNamedRe        = regexp.MustCompile(`\b([A-Z][A-Z0-9_]{2,})\b`)
 	ccEnvDefaultValRe   = regexp.MustCompile(`(?i)\b(?:default(?:ing|s)?\s+to|default|falling\s+back\s+to|fall\s+back\s+to|or\s+use)\s+(?:\$STR(\d+)|["']([^"']+)["']|([A-Za-z0-9_.-]+))`)
 	ccCLIFlagAnyRe      = regexp.MustCompile(`(?i)--([A-Za-z][A-Za-z0-9_-]*)\b`)
@@ -74,12 +79,17 @@ var (
 	ccTakeCountRe       = regexp.MustCompile(`(?i)\b(?:take|pick|select|pull|keep|read|print|show|display)\b[^.!?\n]*\b(top|first|last|latest|most\s+recent)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\b`)
 	ccLastOnlyRe        = regexp.MustCompile(`(?i)\b(?:last|latest|most\s+recent)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\s+(?:run\s+)?(?:records?|entries?|runs?)\b`)
 	ccUnsafeOrExtRe     = regexp.MustCompile(`(?i)\b(?:google\s+sheets|slack|send\s+(?:an?\s+)?email|sqlite|postgres(?:ql)?|mysql|mariadb|mongodb|overwrite\b[^.!?\n]*\b(?:directly|in\s+place|without\s+(?:a\s+)?backup)|save\b[^.!?\n]*\bback\s+to\s+(?:the\s+(?:same\s+)?)?file|suspicious|sketchy|weird|broken\s+rows?)\b`)
-	ccReadFolderRe      = regexp.MustCompile(`(?i)\b(?:read|load|open|combine|collect)\s+(?:all|every)\s+(csv|tsv|json|jsonl|xlsx|excel|docx|text)\s+files?\s+(?:in|from)\s+(?:the\s+)?(?:folder\s+|directory\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))(?:\s+matching\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_*?.-]+)))?`)
+	ccReadFolderRe      = regexp.MustCompile(`(?i)\b(?:read|load|open|combine|collect)\s+(?:all|every)\s+(csv|tsv|json|jsonl|xlsx|excel|docx|pdf|eml|text)\s+files?\s+(?:in|from)\s+(?:the\s+)?(?:folder\s+|directory\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))(?:\s+matching\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_*?.-]+)))?`)
 	ccAddColumnRe       = regexp.MustCompile(`(?i)^(?:add\s+(?:a\s+)?(?:new\s+)?column\s+(?:called\s+|named\s+)?|compute\s+column\s+)([A-Za-z_][A-Za-z0-9_]*)\s+(?:as|=)\s+(.+)$`)
 	ccDateBeforeTodayRe = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:before\s+today|in\s+the\s+past|overdue)\b`)
 	ccDateAfterTodayRe  = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:after\s+today|in\s+the\s+future|upcoming)\b`)
 	ccDateWithinDaysRe  = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?within\s+(?:the\s+)?last\s+(\d+)\s+days?\b`)
 	ccMultiGroupByRe    = regexp.MustCompile(`(?i)\bgroup\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:,|\band\b)\s*([A-Za-z_][A-Za-z0-9_]*)`)
+	ccPivotRe           = regexp.MustCompile(`(?i)\bpivot\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\s+across\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:(summing|averaging)\s+([A-Za-z_][A-Za-z0-9_]*)|(counting))\b`)
+	ccDiffRe            = regexp.MustCompile(`(?i)\bdiff\b[^.!?\n]*?\bagainst\b[^.!?\n]*?\b(?:on|by)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	ccExtractRe         = regexp.MustCompile(`(?i)^extract\s+(first\s+)?(?:pattern\s+|regex\s+)?(?:"([^"]+)"|'([^']+)')`)
+	ccLocalClassifyRe   = regexp.MustCompile(`(?i)^classify\s+(?:each\s+)?(?:row|item|ticket|record|email|message)s?(?:\s+by\s+([A-Za-z_][A-Za-z0-9_]*))?\s+(?:as|into)\s+(.+)$`)
+	ccLocalJudgeRe      = regexp.MustCompile(`(?i)^judge\s+(?:whether|if)\s+(.+)$`)
 )
 
 func buildSchemaHygieneMuts(norm string, schema []string) []string {
@@ -211,7 +221,8 @@ func (g *IntentGraph) planComposableClauses(nodes *[]*semNode, dir string) {
 		if ccFeatureDomains[op.domain] {
 			features[op.domain] = true
 		}
-		if op.kind == opReadFolder || op.kind == opAddColumn {
+		if op.kind == opReadFolder || op.kind == opAddColumn || op.kind == opPivot ||
+			op.kind == opDiff || op.kind == opExtract || op.kind == opLocalClassify || op.kind == opLocalJudge {
 			hasPowerOp = true
 		}
 		if op.kind == opFilter {
@@ -759,6 +770,105 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}
 	}
 
+	// 9c. Pivot table ("pivot by department across quarter summing amount", "pivot by team across priority counting")
+	if sub := ccPivotRe.FindStringSubmatch(clause); len(sub) == 6 && ctx.activeCol != "" {
+		rowF := resolveFieldAlias(sub[1], ctx.activeSchema)
+		colF := resolveFieldAlias(sub[2], ctx.activeSchema)
+		aggOp := strings.ToLower(strings.TrimSpace(sub[3]))
+		valF := strings.TrimSpace(sub[4])
+		if sub[5] != "" {
+			aggOp = "counting"
+			valF = ""
+		} else if valF != "" {
+			valF = resolveFieldAlias(valF, ctx.activeSchema)
+		}
+		if (len(ctx.activeSchema) == 0 || (schemaHasField(ctx.activeSchema, rowF) && schemaHasField(ctx.activeSchema, colF))) &&
+			(aggOp == "counting" || valF != "") {
+			ctx.setActive("pivot_table", []string{rowF, "total"})
+			return []clauseOp{{
+				kind: opPivot, domain: "pivot", text: clause,
+				field: rowF, field2: colF, op: aggOp, value: valF,
+			}}, true
+		}
+	}
+
+	// 9d. Structured diff ("diff old_prices.csv against new_prices.csv on sku")
+	if sub := ccDiffRe.FindStringSubmatch(norm); len(sub) == 2 {
+		keyF := strings.TrimSpace(sub[1])
+		var out []clauseOp
+		var files [][4]string // [lit, fmt, stem, key]
+		for _, s := range mask.Strings {
+			f, st := inferFileFormatAndStem(s)
+			if f == "" || f == "text" || !isSafeVarName(st) {
+				continue
+			}
+			sc := peekLocalFileSchema(ctx.dir, s)
+			if len(sc) == 0 {
+				continue
+			}
+			files = append(files, [4]string{s, f, st, resolveFieldAlias(keyF, sc)})
+		}
+		if len(files) >= 2 {
+			f1, f2 := files[0], files[1]
+			ctx.seenFiles[f1[0]] = true
+			ctx.seenFiles[f2[0]] = true
+			out = append(out,
+				clauseOp{kind: opReadFile, domain: "io", fileLit: f1[0], format: f1[1], stem: f1[2]},
+				clauseOp{kind: opReadFile, domain: "io", fileLit: f2[0], format: f2[1], stem: f2[2]},
+				clauseOp{kind: opDiff, domain: "diff", text: clause, stem: f1[2], value: f2[2], field: f1[3]},
+			)
+			ctx.setActive("diff_result", []string{"added", "removed", "changed", "unchanged", "summary"})
+			return out, true
+		}
+	}
+
+	// 9e. Regex extract ("extract \"INV-[0-9]+\" from it", "extract first \"INV-[0-9]+\" from doc")
+	if sub := ccExtractRe.FindStringSubmatch(clause); len(sub) == 4 && ctx.activeCol != "" {
+		pat := sub[2]
+		if pat == "" {
+			pat = sub[3]
+		}
+		mode := "all"
+		if strings.TrimSpace(sub[1]) != "" {
+			mode = "first"
+		}
+		if pat != "" {
+			return []clauseOp{{
+				kind: opExtract, domain: "extract", text: clause, op: mode, value: pat,
+			}}, true
+		}
+	}
+
+	// 9f. Pure-English offline local System One row classification
+	// ("classify each row by urgency as critical, high, or normal")
+	if sub := ccLocalClassifyRe.FindStringSubmatch(clause); len(sub) == 3 && ctx.activeCol != "" {
+		colName := strings.TrimSpace(sub[1])
+		if colName == "" {
+			colName = "category"
+		}
+		choices := parseEnglishChoiceList(sub[2])
+		if isSafeVarName(colName) && len(choices) >= 2 {
+			if !schemaHasField(ctx.activeSchema, colName) {
+				ctx.activeSchema = append(ctx.activeSchema, colName)
+			}
+			return []clauseOp{{
+				kind: opLocalClassify, domain: "system_one", text: clause,
+				field: colName, conds: choices,
+			}}, true
+		}
+	}
+
+	// 9g. Pure-English offline local System One judgment
+	// ("judge whether it contains leadership action items")
+	if sub := ccLocalJudgeRe.FindStringSubmatch(clause); len(sub) == 2 && ctx.activeCol != "" {
+		qText := strings.TrimSpace(strings.TrimRight(sub[1], ".?!"))
+		if qText != "" {
+			return []clauseOp{{
+				kind: opLocalJudge, domain: "system_one", text: clause, value: qText,
+			}}, true
+		}
+	}
+
 	// 10. Transform: tax/discount/increase/decrease percent, duration minutes, or schema-grounded trim/lowercase hygiene
 	if sub := domPercentTaxRe.FindStringSubmatch(norm); len(sub) == 3 && ctx.activeCol != "" {
 		pctStr := resolveMaskedNumberToken(sub[1], mask)
@@ -1070,7 +1180,7 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}
 	}
 
-	// 17. Standalone read file ("Read orders.json", "Load events.csv")
+	// 17. Standalone read file ("Read orders.json", "Load events.csv", "Read meeting_notes.txt")
 	if _, hasRead := matchLexiconConcept(norm, "io.read"); hasRead {
 		if srcLit, srcFmt, srcStem, sc := findReadableSourceInMask(mask, ctx.dir); srcLit != "" {
 			ctx.setActive(srcStem, sc)
@@ -1080,6 +1190,26 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 				kind: opReadFile, domain: "io", text: clause,
 				fileLit: srcLit, format: srcFmt, stem: srcStem, matches: compactMatches(mRead),
 			}}, true
+		}
+		for _, s := range mask.Strings {
+			f, st := inferFileFormatAndStem(s)
+			if f != "text" || !isSafeVarName(st) {
+				continue
+			}
+			raw := strings.Trim(s, `"`)
+			full := raw
+			if ctx.dir != "" && !filepath.IsAbs(full) {
+				full = filepath.Join(ctx.dir, raw)
+			}
+			if _, err := os.Stat(full); err == nil {
+				ctx.setActive(st, nil)
+				ctx.seenFiles[s] = true
+				mRead, _ := matchLexiconConcept(norm, "io.read")
+				return []clauseOp{{
+					kind: opReadFile, domain: "io", text: clause,
+					fileLit: s, format: "text", stem: st, matches: compactMatches(mRead),
+				}}, true
+			}
 		}
 	}
 
@@ -1238,6 +1368,53 @@ func emitComposableOps(ops []clauseOp) ([]string, []SemanticMatch, string, bool)
 				return nil, nil, "", false
 			}
 			body = append(body, fmt.Sprintf("add column %s to %s as %s", op.field, activeCol, op.value))
+		case opPivot:
+			if activeCol == "" {
+				return nil, nil, "", false
+			}
+			if op.op == "counting" {
+				body = append(body, fmt.Sprintf("pivot %s by %s across %s counting called pivot_table", activeCol, op.field, op.field2))
+			} else {
+				body = append(body, fmt.Sprintf("pivot %s by %s across %s %s %s called pivot_table", activeCol, op.field, op.field2, op.op, op.value))
+			}
+			activeCol = "pivot_table"
+		case opDiff:
+			body = append(body, fmt.Sprintf("diff %s against %s on %s called diff_result", op.stem, op.value, op.field))
+			activeCol = "diff_result"
+		case opExtract:
+			if activeCol == "" {
+				return nil, nil, "", false
+			}
+			if op.op == "first" {
+				body = append(body, fmt.Sprintf("extract first %q from %s called extracted", op.value, activeCol))
+			} else {
+				body = append(body, fmt.Sprintf("extract %q from %s called extracted", op.value, activeCol))
+			}
+			activeCol = "extracted"
+		case opLocalClassify:
+			if activeCol == "" || len(op.conds) < 2 {
+				return nil, nil, "", false
+			}
+			qPrompt := fmt.Sprintf("Classify this item by %s", op.field)
+			body = append(body,
+				fmt.Sprintf("for each row in %s:", activeCol),
+				fmt.Sprintf("  classify row by jev %q called local_cls:", qPrompt),
+				`    model "local"`,
+			)
+			for _, ch := range op.conds {
+				body = append(body, fmt.Sprintf("    %q: %q", ch, describeChoiceForLocalS1(ch)))
+			}
+			body = append(body, fmt.Sprintf("  set %s of row to local_cls.value", op.field))
+		case opLocalJudge:
+			if activeCol == "" {
+				return nil, nil, "", false
+			}
+			qPrompt := fmt.Sprintf("Does this content satisfy: %s?", op.value)
+			body = append(body,
+				fmt.Sprintf("judge %s by jev %q called local_judgment:", activeCol, qPrompt),
+				`  model "local"`,
+			)
+			activeCol = "local_judgment"
 		case opFilter:
 			if activeCol == "" || len(op.conds) == 0 {
 				return nil, nil, "", false
@@ -1524,7 +1701,25 @@ func extractDefaultLiteral(clause string, mask NeuralMask, norm string) string {
 func findReadableSourceInMask(mask NeuralMask, dir string) (lit, format, stem string, schema []string) {
 	for _, s := range mask.Strings {
 		f, st := inferFileFormatAndStem(s)
-		if f == "" || f == "text" || !isSafeVarName(st) {
+		if f == "" || !isSafeVarName(st) {
+			continue
+		}
+		if f == "pdf" || f == "docx" || f == "eml" {
+			raw := strings.Trim(s, `"`)
+			full := raw
+			if dir != "" && !filepath.IsAbs(full) {
+				full = filepath.Join(dir, raw)
+			}
+			if _, err := os.Stat(full); err == nil {
+				var sc []string
+				if f == "eml" {
+					sc = []string{"from", "to", "cc", "subject", "date", "body", "attachments"}
+				}
+				return s, f, st, sc
+			}
+			continue
+		}
+		if f == "text" {
 			continue
 		}
 		sc := peekLocalFileSchema(dir, s)
@@ -1533,6 +1728,49 @@ func findReadableSourceInMask(mask NeuralMask, dir string) (lit, format, stem st
 		}
 	}
 	return "", "", "", nil
+}
+
+func parseEnglishChoiceList(raw string) []string {
+	s := strings.TrimSpace(strings.TrimRight(raw, ".;"))
+	// Strip optional trailing "using local System One" / "locally" qualifiers.
+	s = regexp.MustCompile(`(?i)\s+(?:using\s+local(?:\s+system\s+one)?|locally|offline)$`).ReplaceAllString(s, "")
+	repl := strings.NewReplacer(", or ", ",", " or ", ",", ", and ", ",", " and ", ",")
+	parts := strings.Split(repl.Replace(s), ",")
+	var out []string
+	seen := map[string]bool{}
+	for _, p := range parts {
+		p = strings.TrimSpace(strings.Trim(p, `"'`))
+		if p == "" || len(p) > 32 {
+			continue
+		}
+		low := strings.ToLower(p)
+		if !seen[low] {
+			seen[low] = true
+			out = append(out, low)
+		}
+	}
+	return out
+}
+
+func describeChoiceForLocalS1(label string) string {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "critical":
+		return "critical production outage, crash, security breach, or data loss"
+	case "high":
+		return "high priority urgent blocker, payment failure, or deadline"
+	case "medium":
+		return "moderate issue, bug, or follow-up item"
+	case "normal", "low":
+		return "normal standard request, question, or minor routine item"
+	case "positive":
+		return "positive happy satisfied praise or resolved feedback"
+	case "negative":
+		return "negative angry frustrated complaint or refund request"
+	case "neutral":
+		return "neutral informational inquiry or status update"
+	default:
+		return label
+	}
 }
 
 func findURLInMask(mask NeuralMask) string {
