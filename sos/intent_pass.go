@@ -1597,6 +1597,8 @@ func inferFileFormatAndStem(quotedPath string) (format string, stem string) {
 		format = "docx"
 	case ".pdf":
 		format = "pdf"
+	case ".html", ".htm":
+		format = "html"
 	case ".eml":
 		format = "eml"
 	case ".txt", ".log", ".md":

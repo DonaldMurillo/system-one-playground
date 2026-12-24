@@ -73,7 +73,7 @@ var (
 	neuralDurationTokenRe = regexp.MustCompile(`^(?:\d+(?:\.\d+)?(?:ns|us|ms|s|m|h|d))+`)
 	neuralNumberTokenRe   = regexp.MustCompile(`^-?\d+(?:\.\d+)?`)
 	neuralBareURLRe       = regexp.MustCompile(`^https?://[^\s,;"'<>()]+`)
-	neuralBareFilenameRe  = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-]+\.(?:json|jsonl|ndjson|csv|tsv|xlsx|docx|pdf|eml|txt|log|md|yaml|yml|toml|xml|sos)\b`)
+	neuralBareFilenameRe  = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-]+\.(?:json|jsonl|ndjson|csv|tsv|xlsx|docx|pdf|eml|html|htm|zip|txt|log|md|yaml|yml|toml|xml|sos)\b`)
 	neuralPlaceholderRe   = regexp.MustCompile(`\$(STR|DUR|NUM)(\d+)`)
 
 	// Unquoted natural-English enum/value patterns (applied only to unquoted
