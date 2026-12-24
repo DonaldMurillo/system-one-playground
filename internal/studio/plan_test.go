@@ -82,3 +82,34 @@ func TestStudioPlanEndpoints(t *testing.T) {
 		}
 	}
 }
+
+func TestStudioOneClickEnglishRunAndSessionLocalModel(t *testing.T) {
+	s, ts := newTestServer(t)
+	if err := os.WriteFile(filepath.Join(s.dir, "expenses.csv"), []byte("id,department,amount,status\n1,Ops,600,approved\n2,Eng,100,pending\n3,Ops,400,approved\n"), 0o644); err != nil {
+		t.Fatalf("seed expenses.csv: %v", err)
+	}
+
+	// Verify /api/session exposes localModel status cleanly.
+	res, sess, _ := get(t, ts, s.Token(), "/api/session")
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("/api/session status=%d body=%#v", res.StatusCode, sess)
+	}
+	if _, ok := sess["localModel"].(map[string]any); !ok {
+		t.Fatalf("expected localModel map in /api/session, got %#v", sess)
+	}
+
+	// Verify 1-click /api/run directly on plain English (no prior /api/analyze!) writes Excel output cleanly.
+	english := `Read "expenses.csv", keep only rows where status is approved, group by department and compute count and total amount, and save to "dept_summary.xlsx".`
+	runReq, _ := json.Marshal(map[string]any{"source": english})
+	res, ran := post(t, ts, s.Token(), "/api/run", string(runReq))
+	if res.StatusCode != http.StatusOK || ran["ok"] != true {
+		t.Fatalf("1-click English /api/run failed: status=%d body=%#v", res.StatusCode, ran)
+	}
+	if lowered, _ := ran["lowered"].(string); !strings.Contains(lowered, `save grouped_summary as xlsx in "dept_summary.xlsx"`) {
+		t.Fatalf("expected xlsx canonical lowering in response, got %q", lowered)
+	}
+	if _, err := os.Stat(filepath.Join(s.dir, "dept_summary.xlsx")); err != nil {
+		t.Fatalf("expected dept_summary.xlsx created by 1-click Studio Run: %v", err)
+	}
+}
+

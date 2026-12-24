@@ -1,9 +1,12 @@
 package studio
 
 import (
+	"context"
 	"net/http"
 	"path/filepath"
+	"strings"
 
+	"github.com/DonaldMurillo/system-one-playground/internal/sosgguf"
 	"github.com/DonaldMurillo/system-one-playground/sos"
 )
 
@@ -93,3 +96,75 @@ func (s *Server) handlePlanSplit(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"files": rel, "plan": brief})
 }
+
+// tryLocalZeroCloudLowering lowers plain-English scripts locally (Pass-1
+// deterministic IntentGraph in 0.0s, and optional local GGUF translator when
+// installed) with a strict 0-request cloud budget so Studio's Run button can
+// execute settled English in one click without ever contacting a remote API.
+func (s *Server) tryLocalZeroCloudLowering(ctx context.Context, filename, source string, modules *sos.ModuleTable, dir string) (*sos.Program, string) {
+	if strings.Contains(source, "interpretation ") && strings.Contains(source, "canonical") {
+		return nil, ""
+	}
+	cfg, err := sos.EffectiveConfig(source, dir)
+	if err != nil {
+		return nil, ""
+	}
+	cfg.Interpretation = "assisted"
+	cfg.Requests = 0
+	budget, err := sos.NewRequestBudget(0, nil)
+	if err != nil {
+		return nil, ""
+	}
+	analysis, err := sos.Analyze(ctx, source, sos.AnalyzeOptions{
+		Modules:    modules,
+		Config:     cfg,
+		Budget:     budget,
+		Bucket:     sos.BudgetRuntime,
+		Cache:      s.interpretationCache,
+		CacheScope: dir,
+		Dir:        dir,
+		Neural:     s.localNeural(),
+	})
+	if err != nil || analysis == nil || len(analysis.Decisions) == 0 || strings.TrimSpace(analysis.Canonical) == "" {
+		return nil, ""
+	}
+	prog, diags := sos.LoadProgram(filename, analysis.Canonical)
+	if prog == nil || len(diags) > 0 {
+		return nil, ""
+	}
+	return prog, analysis.Canonical
+}
+
+// localNeural returns a cached lazy GGUF translator when a local model is
+// installed or discoverable, or nil when none is present.
+func (s *Server) localNeural() sos.NeuralTranslator {
+	path := sosgguf.ResolveModelPath("")
+	if path == "" {
+		return nil
+	}
+	s.neuralMu.Lock()
+	defer s.neuralMu.Unlock()
+	if s.neuralTr != nil && s.neuralPath == path {
+		return s.neuralTr
+	}
+	s.neuralPath = path
+	s.neuralTr = sosgguf.NewLazyTranslator(path)
+	return s.neuralTr
+}
+
+func (s *Server) localModelInfo() map[string]any {
+	path := sosgguf.ResolveModelPath("")
+	if path == "" {
+		return map[string]any{
+			"installed": false,
+			"release":   sosgguf.DefaultReleaseModel.Name,
+		}
+	}
+	return map[string]any{
+		"installed": true,
+		"path":      path,
+		"name":      filepath.Base(path),
+	}
+}
+
+

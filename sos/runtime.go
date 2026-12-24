@@ -1868,6 +1868,8 @@ func (r *runtime) execute(s *Statement) error {
 			data = append(data, '\n')
 		case "csv":
 			data, e = encodeCSV(v)
+		case "xlsx":
+			data, e = encodeXLSX(v)
 		default:
 			data = []byte(display(v))
 		}
@@ -2458,6 +2460,8 @@ func readData(path, format string) (any, error) {
 		return out, nil
 	case "csv":
 		return decodeCSV(data)
+	case "xlsx":
+		return decodeXLSX(data)
 	}
 	return nil, fmt.Errorf("unknown format %s", format)
 }

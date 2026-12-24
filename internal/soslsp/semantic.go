@@ -86,6 +86,7 @@ type AnalyzeRequest struct {
 	Budget      *sos.RequestBudget
 	Saved       *sos.Analysis
 	Cache       *sos.InterpretationCache
+	Neural      sos.NeuralTranslator
 }
 
 // AnalyzeResult reports the analysis plus how it was obtained. Promoted is
@@ -204,6 +205,7 @@ func Analyze(ctx context.Context, req AnalyzeRequest) (*AnalyzeResult, error) {
 			Cache:      req.Cache,
 			CacheScope: cacheScope,
 			Dir:        req.Dir,
+			Neural:     req.Neural,
 		})
 		if err == nil {
 			res := &AnalyzeResult{Analysis: reused, Promoted: promoted, Reused: true}
@@ -226,6 +228,7 @@ func Analyze(ctx context.Context, req AnalyzeRequest) (*AnalyzeResult, error) {
 		Cache:      req.Cache,
 		CacheScope: cacheScope,
 		Dir:        req.Dir,
+		Neural:     req.Neural,
 	})
 	res := &AnalyzeResult{Analysis: analysis, Promoted: promoted}
 	populateIntentGraph(res, req.Source, program.Modules, req.Dir)

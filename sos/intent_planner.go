@@ -710,6 +710,7 @@ func findImplicitLocalSourceFile(dir, text, dstQuoted string) (quoted, format, s
 		fmt string
 	}{
 		{".csv", "csv"},
+		{".xlsx", "xlsx"},
 		{".json", "json"},
 		{".jsonl", "lines of json"},
 	}
