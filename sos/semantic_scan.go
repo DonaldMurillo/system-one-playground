@@ -33,10 +33,10 @@ var semanticForms = []struct {
 	{"collect-ref", `^collect (them|it|those|these|ones) by (.+?) called ([A-Za-z_]\w*)$`},
 	{"collect", `^collect (\w+) by (.+?) called ([A-Za-z_]\w*)$`},
 	{"group-ref", `^group (them|it|those|these|ones) by (.+?) called ([A-Za-z_]\w*)$`},
-	{"read-load", `^load ("(?:[^"\\]|\\.)*") as (json|text|lines of json) (?:called|into) ([A-Za-z_]\w*)$`},
-	{"read-into", `^read ("(?:[^"\\]|\\.)*") as (json|text|lines of json) into ([A-Za-z_]\w*)$`},
-	{"save-write", `^write (.+) as (json|text) to ("(?:[^"\\]|\\.)*")$`},
-	{"save-store", `^store (.+) as (json|text) (?:in|to) ("(?:[^"\\]|\\.)*")$`},
+	{"read-load", `^load ("(?:[^"\\]|\\.)*") as (json|text|lines of json|csv) (?:called|into) ([A-Za-z_]\w*)$`},
+	{"read-into", `^read ("(?:[^"\\]|\\.)*") as (json|text|lines of json|csv) into ([A-Za-z_]\w*)$`},
+	{"save-write", `^write (.+) as (json|text|csv) to ("(?:[^"\\]|\\.)*")$`},
+	{"save-store", `^store (.+) as (json|text|csv) (?:in|to) ("(?:[^"\\]|\\.)*")$`},
 	{"output-table", `^(?:display|emit|print) (.+ as table(?: with .+)?)$`},
 }
 
@@ -325,13 +325,9 @@ func shouldJoinEnglishParagraph(prevText, nextText string) bool {
 			return true
 		}
 	}
-	// Multi-sentence prose paragraph: consecutive sentences ending with "." that
-	// are not standalone Pass 1 straight-English single-line statements.
-	if strings.HasSuffix(p, ".") {
-		if !isPass1StraightOrDirective(p) && !isPass1StraightOrDirective(nextText) {
-			return true
-		}
-	}
+	// Keep independent "."-ending lines separate so multi-step scripts lower
+	// incrementally with live scope propagation rather than collapsing into
+	// one oversized paragraph prompt.
 	return false
 }
 
@@ -735,15 +731,26 @@ func applyCanonicalEffects(scope *semScope, n *semNode) {
 
 // isCollectionExpr recognizes value shapes that are statically lists.
 func isCollectionExpr(expr string, scope *semScope) bool {
-	if strings.HasPrefix(expr, "[") {
+	expr = strings.TrimSpace(expr)
+	if strings.HasPrefix(expr, "[") || strings.HasPrefix(expr, "unique ") {
 		return true
+	}
+	if strings.HasPrefix(expr, "copy of ") {
+		tail := strings.TrimSpace(strings.TrimPrefix(expr, "copy of "))
+		if _, ok := scope.collections[tail]; ok {
+			return true
+		}
 	}
 	if _, ok := scope.collections[expr]; ok {
 		return true
 	}
 	for _, form := range []string{"first ", "last "} {
-		if strings.HasPrefix(expr, form) && strings.Contains(expr, " items from ") {
-			tail := strings.SplitN(expr, " items from ", 2)[1]
+		if strings.HasPrefix(expr, form) && (strings.Contains(expr, " items from ") || strings.Contains(expr, " items of ")) {
+			sep := " items from "
+			if strings.Contains(expr, " items of ") {
+				sep = " items of "
+			}
+			tail := strings.SplitN(expr, sep, 2)[1]
 			if _, ok := scope.collections[strings.TrimSpace(tail)]; ok {
 				return true
 			}

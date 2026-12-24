@@ -152,6 +152,37 @@
       "file": "23_multi_action_workflow.sos",
       "title": "EDGE W2: Two composed custom actions with English return + if check",
       "expect_stdout": "exact match 200"
+    },
+    {
+      "id": "P24",
+      "file": "24_office_csv_pipeline.sos",
+      "title": "OFFICE W3: Unquoted CSV pipeline + filter + sort + export CSV + rounded sum",
+      "expect_stdout": "801.5\n3",
+      "expect_files_exist": ["paid_sales.csv"]
+    },
+    {
+      "id": "P25",
+      "file": "25_office_record_mutate_and_copy.sos",
+      "title": "OFFICE W3: Deep copy isolation + setField mutation + unique + sum",
+      "expect_stdout": "4\n1690"
+    },
+    {
+      "id": "P26",
+      "file": "26_office_loop_skip_stop.sos",
+      "title": "OFFICE W3: Loop skip on closed records + early stop loop at limit",
+      "expect_stdout": "Ada\nGrace\n2"
+    },
+    {
+      "id": "P27",
+      "file": "27_office_word_math_and_text.sos",
+      "title": "OFFICE W3: Word-number arithmetic + trim/lowercase + record has check",
+      "expect_stdout": "230\nq4 finance report\nowner ok"
+    },
+    {
+      "id": "P28",
+      "file": "28_office_safety_external_refusal.sos",
+      "title": "OFFICE W3 (Safety): Refuses unsupported external email with CSV guidance",
+      "expect_error_contains": "more information needed"
     }
   ]
 }

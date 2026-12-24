@@ -49,11 +49,11 @@ type ReleaseModelSpec struct {
 
 // DefaultReleaseModel holds the official release download coordinates.
 var DefaultReleaseModel = ReleaseModelSpec{
-	Name:        "smollm2-360m-sos-v4-q4_0",
+	Name:        "smollm2-360m-sos-v5-q4_0",
 	Filename:    DefaultQ4Filename,
-	URL:         "https://github.com/DonaldMurillo/system-one-playground/releases/download/models-v4/sos-english-q4_0.gguf",
-	SHA256:      "4806f8c09b41daa888ceee02b872d442fe04cbcedb80976e6cff7063169e3df9",
-	Description: "SmolLM2-360M-Instruct fine-tuned for SysOneScript English-to-SOS v4 (Q4_0 hybrid, 219 MB, 141/141 benchmarks)",
+	URL:         "https://github.com/DonaldMurillo/system-one-playground/releases/download/models-v5/sos-english-q4_0.gguf",
+	SHA256:      "8d2b8f554434617fec8688b40cba9e61338c8f9a2f94a9b04f78c2441cdfd4ad",
+	Description: "SmolLM2-360M-Instruct fine-tuned for SysOneScript English-to-SOS v5 Office (Q4_0 hybrid, 219 MB, 139/141 benchmarks)",
 }
 
 // Translator wraps a loaded GGUF Model and implements sos.NeuralTranslator.

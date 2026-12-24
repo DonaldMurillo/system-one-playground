@@ -293,7 +293,20 @@ func inferSemanticExprType(expr string) string {
 	if strings.HasPrefix(expr, "count of ") || strings.HasPrefix(expr, "length of ") {
 		return "integer"
 	}
-	if strings.HasPrefix(expr, "words of ") {
+	for _, prefix := range []string{"sum ", "average ", "min ", "max ", "round "} {
+		if strings.HasPrefix(expr, prefix) {
+			return "number"
+		}
+	}
+	for _, prefix := range []string{"lowercase ", "uppercase ", "trim "} {
+		if strings.HasPrefix(expr, prefix) {
+			return "text"
+		}
+	}
+	if expr == "empty record" || (strings.HasPrefix(expr, "{") && strings.HasSuffix(expr, "}")) {
+		return "record"
+	}
+	if strings.HasPrefix(expr, "words of ") || strings.HasPrefix(expr, "unique ") {
 		return "list"
 	}
 	if !strings.Contains(expr, "\"") && (strings.Contains(expr, " + ") || strings.Contains(expr, " - ") || strings.Contains(expr, " * ") || strings.Contains(expr, " / ")) {

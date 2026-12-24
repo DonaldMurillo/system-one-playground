@@ -1,0 +1,6 @@
+id,customer,region,status,total
+1,Ada,west,paid,240.5
+2,Bob,east,pending,95.0
+3,Cara,west,paid,410.25
+4,Dan,north,refunded,60.0
+5,Elena,east,paid,150.75

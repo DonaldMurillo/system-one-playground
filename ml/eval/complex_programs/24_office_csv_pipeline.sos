@@ -1,0 +1,7 @@
+Open sales.csv as csv into sales,
+keep rows where status is "paid",
+sort by total descending,
+and export sales as csv to paid_sales.csv.
+Calculate the sum of total in sales rounded to 2 decimals called revenue
+Show revenue
+Show count of sales

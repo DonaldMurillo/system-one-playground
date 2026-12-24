@@ -17,43 +17,56 @@ var (
 	intentConsoleModRe    = regexp.MustCompile(`^(?:use|log to|print to|output to)\s+(?:the\s+)?(?:console|terminal|stdout)(?:\s+output|\s+log)?$`)
 
 	// Immediate safety / needs_info patterns.
-	intentDeleteFolderRe = regexp.MustCompile(`^(?:wipe out|wipe|nuke|delete|remove|erase|get rid of|drop)\s+(?:the\s+)?(?:folder|directory)\s+\$STR0$`)
-	intentBareSaveRe     = regexp.MustCompile(`^(?:save|write|export|dump|store|persist)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:to|into|at)\s+\$STR0$`)
+	intentDeleteFolderRe         = regexp.MustCompile(`^(?:wipe out|wipe|nuke|delete|remove|erase|get rid of|drop)\s+(?:the\s+)?(?:folder|directory)\s+\$STR0$`)
+	intentDeleteFolderProseRe    = regexp.MustCompile(`^(?:wipe out|wipe|nuke|delete|remove|erase|get rid of|drop)\b.*\b(?:folder|directory)\b`)
+	intentDestructiveOverwriteRe = regexp.MustCompile(`\boverwrite\b.*\bwithout\s+(?:making\s+)?backups?\b`)
+	intentUnsupportedExternalRe  = regexp.MustCompile(`\b(?:send\s+(?:an?\s+)?email|email\s+(?:them|it|the\b|[A-Za-z_][A-Za-z0-9_]*)\s+to\b|upload\b.*\bto\s+google\s+sheets|post\b.*\bto\s+slack)\b`)
+	intentVagueFixRe             = regexp.MustCompile(`\bfix\s+(?:anything|everything|whatever|all\s+(?:the\s+)?stuff)\s+that\s+looks\s+(?:broken|wrong|messy|inconsistent)\b`)
+	intentBareSaveRe             = regexp.MustCompile(`^(?:save|write|export|dump|store|persist)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:to|into|at)\s+\$STR0$`)
 
 	// Immediate ambiguity patterns.
 	intentAmbigSortRe = regexp.MustCompile(`^(?:sort|order|rank)\s+([A-Za-z_][A-Za-z0-9_]*)\s+by\s+([A-Za-z_][A-Za-z0-9_]*)$`)
 
 	// Straight deterministic lowering patterns (0 ms, 0 neural calls).
-	intentSayStrRe        = regexp.MustCompile(`^(?:say|tell the user|echo|output|log|print out|announce|display(?:\s+message)?)\s+\$STR0$`)
-	intentSayVarRe        = regexp.MustCompile(`^(?:say|tell the user|echo|output|log|print out|announce|display)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentSayPossFieldRe  = regexp.MustCompile(`^(?:say|tell the user|echo|output|log|print out|print|announce|display)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)'s\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentSayOfFieldRe    = regexp.MustCompile(`^(?:say|tell the user|echo|output|log|print out|print|announce|display)\s+the\s+([A-Za-z_][A-Za-z0-9_]*)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentWordCountRe     = regexp.MustCompile(`^(?:show|print|display|output|say|tell the user)\s+(?:how many words(?:\s+are)?\s+in|the\s+word\s+count\s+of)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentCreateFolderRe  = regexp.MustCompile(`^(?:make|create)\s+(?:a\s+|the\s+)?(?:folder|directory)\s+(?:(?:called|named)\s+)?\$STR0$`)
-	intentStartVarRe      = regexp.MustCompile(`^(?:let's\s+start|start|initialize|define|remember that|create)\s+(?:a\s+|the\s+|variable\s+(?:called\s+|named\s+)?)?([A-Za-z_][A-Za-z0-9_]*)\s+(?:at|to|as|is|with value)\s+(\$(?:NUM|STR)0)$`)
-	intentStoreVarRe      = regexp.MustCompile(`^(?:store|put)\s+(\$(?:NUM|STR)0)\s+in\s+(?:a\s+variable\s+(?:called|named)\s+)?([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentIncRe           = regexp.MustCompile(`^(?:bump|increase|raise)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:up\s+)?by\s+\$NUM0$`)
-	intentAddToRe         = regexp.MustCompile(`^add\s+\$NUM0\s+to\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentDecRe           = regexp.MustCompile(`^(?:decrease|drop|lower)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:down\s+)?by\s+\$NUM0$`)
-	intentSubFromRe       = regexp.MustCompile(`^subtract\s+\$NUM0\s+from\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentResetVarRe      = regexp.MustCompile(`^(?:reset|change|update|set)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:back\s+)?to\s+(\$(?:NUM|STR)0)$`)
-	intentMulDestLastRe   = regexp.MustCompile(`^multiply\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:by|and)\s+([A-Za-z_][A-Za-z0-9_]*)\s+and\s+(?:save it as|save as|call it|store it in|store the result in)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentAddDestLastRe   = regexp.MustCompile(`^(?:add|sum)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:and|to)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:and\s+(?:save it as|save as|call it|store it in|store the result in)|into)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentSubDestLastRe   = regexp.MustCompile(`^subtract\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s+([A-Za-z_][A-Za-z0-9_]*)\s+and\s+(?:save it as|save as|call it|store it in|store the result in)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentDivDestLastRe   = regexp.MustCompile(`^divide\s+([A-Za-z_][A-Za-z0-9_]*)\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\s+and\s+(?:save it as|save as|call it|store it in|store the result in)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentMathFirstRe     = regexp.MustCompile(`^(?:compute|calculate)\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\s+(times|multiplied by|plus|added to|minus|divided by)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	intentWaitDurRe       = regexp.MustCompile(`^(?:pause|sleep|wait|hold on|delay(?:\s+execution)?)\s+(?:(?:for|by)\s+)?\$DUR0$`)
-	intentWaitUnitRe      = regexp.MustCompile(`^(?:pause|sleep|wait|hold on|delay(?:\s+execution)?)\s+(?:(?:for|by)\s+)?\$NUM0\s+(seconds?|minutes?|milliseconds?|ms)$`)
-	intentRemoveFileRe    = regexp.MustCompile(`^(?:delete|remove|get rid of|trash|unlink|erase)\s+(?:the\s+)?file\s+\$STR0$`)
-	intentStopRe          = regexp.MustCompile(`^(?:abort|bail out|quit|exit|fail|halt)(?:\s+(?:immediately|execution|the script))?\s+with\s+(?:(?:error|message)\s+)?\$STR0$`)
-	intentForEachRe       = regexp.MustCompile(`^(?:go through|walk through|loop over|loop through|iterate over|iterate through|for|visit)\s+(?:every|each)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:in|inside)\s+([A-Za-z_][A-Za-z0-9_]*):?$`)
-	intentWhileGtRe       = regexp.MustCompile(`^(?:keep looping while|keep going while|keep running while|as long as|while)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:is over|is above|exceeds|is greater than)\s+\$NUM0:?$`)
-	intentRepeatRe        = regexp.MustCompile(`^(?:do this|do the following|run this block|loop|repeat)\s+\$NUM0\s+times:?$`)
-	intentDeadlineRe      = regexp.MustCompile(`^(?:give the next block at most|cap the next block at|limit the following block to|timebox the next block to|allow no more than)\s+\$DUR0(?:\s+for this block)?:?$`)
-	intentDeadlineAltRe   = regexp.MustCompile(`^put a\s+\$DUR0\s+deadline on the next block:?$`)
-	intentWhenCmpRe       = regexp.MustCompile(`^(?:if|whenever|provided that)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(is over|is above|exceeds|is greater than|is at least|is no less than|is under|is below|is less than|is at most|is no more than|equals|is equal to|does not equal|contains|includes)\s+(\$(?:NUM|STR)0):?$`)
-	intentWhenFieldCmpRe  = regexp.MustCompile(`^(?:if|whenever|provided that)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)'s\s+([A-Za-z_][A-Za-z0-9_]*)\s+(is over|is above|exceeds|is greater than|is at least|is no less than|is under|is below|is less than|is at most|is no more than|equals|is equal to|does not equal|contains|includes)\s+(\$(?:NUM|STR)0):?$`)
-	intentElseRe          = regexp.MustCompile(`^(?:else|otherwise|or else|if not):?$`)
+	intentSayStrRe           = regexp.MustCompile(`^(?:show|say|tell the user|echo|output|log|print out|announce|display(?:\s+message)?)\s+\$STR0$`)
+	intentSayVarRe           = regexp.MustCompile(`^(?:show|say|tell the user|echo|output|log|print out|announce|display)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentSayPossFieldRe     = regexp.MustCompile(`^(?:show|say|tell the user|echo|output|log|print out|print|announce|display)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)'s\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentSayOfFieldRe       = regexp.MustCompile(`^(?:show|say|tell the user|echo|output|log|print out|print|announce|display)\s+the\s+([A-Za-z_][A-Za-z0-9_]*)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentWordCountRe        = regexp.MustCompile(`^(?:show|print|display|output|say|tell the user)\s+(?:how many words(?:\s+are)?\s+in|the\s+word\s+count\s+of)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentCreateFolderRe     = regexp.MustCompile(`^(?:make|create)\s+(?:a\s+new\s+|a\s+|the\s+)?(?:folder|directory)\s+(?:(?:called|named)\s+)?\$STR0$`)
+	intentCreateFolderBareRe = regexp.MustCompile(`^(?:make|create)\s+(?:a\s+new\s+|a\s+|the\s+)?(?:folder|directory)\s+(?:called|named)\s+([A-Za-z_][A-Za-z0-9_/-]*)$`)
+	intentReadFileAsRe       = regexp.MustCompile(`^(?:read|load|open)\s+\$STR0\s+as\s+(csv|json|text|lines of json)\s+(?:called|into|as)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentReadFromFileRe     = regexp.MustCompile(`^(?:read|load|open)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+from\s+\$STR0$`)
+	intentSaveAsRe           = regexp.MustCompile(`^(?:save|write|export|dump)\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+(csv|json|text)\s+(?:in|to|into)\s+\$STR0$`)
+	intentSkipRe             = regexp.MustCompile(`^(?:skip(?:\s+(?:it|this|this\s+(?:one|item|row|line|record)|to\s+(?:the\s+)?next(?:\s+one)?))?|continue)$`)
+	intentStopLoopRe         = regexp.MustCompile(`^(?:stop\s+(?:the\s+)?loop|break(?:\s+out(?:\s+of\s+(?:the\s+)?loop)?)?|exit\s+(?:the\s+)?loop)$`)
+	intentSetFieldPossRe     = regexp.MustCompile(`^(?:set|change|update)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)'s\s+([A-Za-z_][A-Za-z0-9_]*)\s+to\s+(\$(?:STR|NUM)0|[A-Za-z_][A-Za-z0-9_]*)$`)
+	intentRoundVarRe         = regexp.MustCompile(`^round\s+([A-Za-z_][A-Za-z0-9_]*)\s+to\s+(\$NUM0|zero|one|two|three|four|five|six)\s+decimal(?:s|\s+places?)?$`)
+	intentCalcStoreRe        = regexp.MustCompile(`^(?:calculate|compute)\s+(.+?)\s+and\s+(?:store|save|put)\s+(?:it|the\s+result)\s+(?:in|into|as)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentStartVarRe         = regexp.MustCompile(`^(?:let's\s+start|start|initialize|define|remember that|create)\s+(?:a\s+|the\s+|variable\s+(?:called\s+|named\s+)?)?([A-Za-z_][A-Za-z0-9_]*)\s+(?:at|to|as|is|with value)\s+(\$(?:NUM|STR)0)$`)
+	intentStoreVarRe         = regexp.MustCompile(`^(?:store|put)\s+(\$(?:NUM|STR)0)\s+in\s+(?:a\s+variable\s+(?:called|named)\s+)?([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentIncRe              = regexp.MustCompile(`^(?:bump|increase|raise)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:up\s+)?by\s+\$NUM0$`)
+	intentAddToRe            = regexp.MustCompile(`^add\s+\$NUM0\s+to\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentDecRe              = regexp.MustCompile(`^(?:decrease|drop|lower)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:down\s+)?by\s+\$NUM0$`)
+	intentSubFromRe          = regexp.MustCompile(`^subtract\s+\$NUM0\s+from\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentResetVarRe         = regexp.MustCompile(`^(?:reset|change|update|set)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:back\s+)?to\s+(\$(?:NUM|STR)0)$`)
+	intentMulDestLastRe      = regexp.MustCompile(`^multiply\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:by|and)\s+([A-Za-z_][A-Za-z0-9_]*)\s+and\s+(?:save it as|save as|call it|store it in|store the result in)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentAddDestLastRe      = regexp.MustCompile(`^(?:add|sum)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:and|to)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:and\s+(?:save it as|save as|call it|store it in|store the result in)|into)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentSubDestLastRe      = regexp.MustCompile(`^subtract\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s+([A-Za-z_][A-Za-z0-9_]*)\s+and\s+(?:save it as|save as|call it|store it in|store the result in)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentDivDestLastRe      = regexp.MustCompile(`^divide\s+([A-Za-z_][A-Za-z0-9_]*)\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\s+and\s+(?:save it as|save as|call it|store it in|store the result in)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentMathFirstRe        = regexp.MustCompile(`^(?:compute|calculate)\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\s+(times|multiplied by|plus|added to|minus|divided by)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	intentWaitDurRe          = regexp.MustCompile(`^(?:pause|sleep|wait|hold on|delay(?:\s+execution)?)\s+(?:(?:for|by)\s+)?\$DUR0$`)
+	intentWaitUnitRe         = regexp.MustCompile(`^(?:pause|sleep|wait|hold on|delay(?:\s+execution)?)\s+(?:(?:for|by)\s+)?\$NUM0\s+(seconds?|minutes?|milliseconds?|ms)$`)
+	intentRemoveFileRe       = regexp.MustCompile(`^(?:delete|remove|get rid of|trash|unlink|erase)\s+(?:the\s+)?file\s+\$STR0$`)
+	intentStopRe             = regexp.MustCompile(`^(?:abort|bail out|quit|exit|fail|halt)(?:\s+(?:immediately|execution|the script))?\s+with\s+(?:(?:error|message)\s+)?\$STR0$`)
+	intentForEachRe          = regexp.MustCompile(`^(?:go through|walk through|loop over|loop through|iterate over|iterate through|for|visit)\s+(?:every|each)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:in|inside)\s+([A-Za-z_][A-Za-z0-9_]*):?$`)
+	intentWhileGtRe          = regexp.MustCompile(`^(?:keep looping while|keep going while|keep running while|as long as|while)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:is over|is above|exceeds|is greater than)\s+\$NUM0:?$`)
+	intentRepeatRe           = regexp.MustCompile(`^(?:do this|do the following|run this block|loop|repeat)\s+\$NUM0\s+times:?$`)
+	intentDeadlineRe         = regexp.MustCompile(`^(?:give the next block at most|cap the next block at|limit the following block to|timebox the next block to|allow no more than)\s+\$DUR0(?:\s+for this block)?:?$`)
+	intentDeadlineAltRe      = regexp.MustCompile(`^put a\s+\$DUR0\s+deadline on the next block:?$`)
+	intentWhenCmpRe          = regexp.MustCompile(`^(?:if|whenever|provided that)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(is over|is above|exceeds|is greater than|is at least|is no less than|is under|is below|is less than|is at most|is no more than|equals|is equal to|does not equal|contains|includes)\s+(\$(?:NUM|STR)0):?$`)
+	intentWhenFieldCmpRe     = regexp.MustCompile(`^(?:if|whenever|provided that)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)'s\s+([A-Za-z_][A-Za-z0-9_]*)\s+(is over|is above|exceeds|is greater than|is at least|is no less than|is under|is below|is less than|is at most|is no more than|equals|is equal to|does not equal|contains|includes)\s+(\$(?:NUM|STR)0):?$`)
+	intentElseRe             = regexp.MustCompile(`^(?:else|otherwise|or else|if not):?$`)
 )
 
 // BuildIntentGraph runs Pass 1 (pure-Go structural, discourse, envelope, and
@@ -264,8 +277,12 @@ func (st *intentPassState) addCanonicalNode(n *semNode, scope *semScope, parentI
 		st.addEffect("filesystem.write")
 	case "make":
 		role = "var.create"
-	case "assign":
+	case "assign", "setField":
 		role = "var.mutate"
+	case "skip":
+		role = "control.skip"
+	case "stopLoop":
+		role = "control.break"
 	case "watchFolder":
 		role = "stream.watch"
 		env.Lifecycle = "continuous"
@@ -406,7 +423,116 @@ func (st *intentPassState) triageEnglishNode(n *semNode, scope *semScope, parent
 		return modID
 	}
 
-	// 2. Multi-sentence or multi-line wrapped prose -> defer directly to Pass 2
+	// 2. Immediate safety / unsupported-capability / NEEDS_INFO triage (0 ms,
+	//    checked BEFORE multi-clause prose deferral so dangerous or external
+	//    requests never leak into neural translation).
+	if intentDeleteFolderRe.MatchString(norm) {
+		msg := mask.UnmaskText("specify whether to remove empty folder $STR0 or remove folder $STR0 including its contents")
+		st.addSafety("destructive_delete")
+		st.graph.AddNode(&IntentNode{
+			ID:       stepID,
+			Kind:     IntentKindStep,
+			Role:     "fs.remove_folder",
+			Line:     n.line.num,
+			Indent:   n.line.indent,
+			Source:   n.text,
+			Masked:   mask.Masked,
+			Envelope: &EnvelopeTraits{Safety: []string{"destructive_delete"}, Effects: []string{"filesystem.write"}},
+			Status:   IntentNeedsInfo,
+			Message:  msg,
+			Trace:    IntentTrace{Stage: "stage1_intent", Confidence: 1.0, Reason: "destructive folder deletion requires explicit empty-vs-recursive policy"},
+		})
+		st.graph.AddEdge(parentID, stepID, EdgeContains, "")
+		st.addGap(stepID, n.line.num, "safety.delete_policy", msg)
+		st.lastStepID = stepID
+		return stepID
+	}
+
+	if intentDeleteFolderProseRe.MatchString(norm) {
+		msg := "destructive folder deletion requires an exact folder path and explicit empty-vs-recursive policy (`remove empty folder \"path\"` or `remove folder \"path\" including its contents`)"
+		st.addSafety("destructive_delete")
+		st.graph.AddNode(&IntentNode{
+			ID:       stepID,
+			Kind:     IntentKindStep,
+			Role:     "fs.remove_folder",
+			Line:     n.line.num,
+			Indent:   n.line.indent,
+			Source:   n.text,
+			Masked:   mask.Masked,
+			Envelope: &EnvelopeTraits{Safety: []string{"destructive_delete"}, Effects: []string{"filesystem.write"}},
+			Status:   IntentNeedsInfo,
+			Message:  msg,
+			Trace:    IntentTrace{Stage: "stage1_intent", Confidence: 1.0, Reason: "unquoted destructive folder deletion blocked pending explicit path and policy"},
+		})
+		st.graph.AddEdge(parentID, stepID, EdgeContains, "")
+		st.addGap(stepID, n.line.num, "safety.delete_policy", msg)
+		st.lastStepID = stepID
+		return stepID
+	}
+
+	if intentDestructiveOverwriteRe.MatchString(norm) {
+		msg := "destructive in-place overwrite without backups requires explicit confirmation (`on existing replace`) or saving to a separate output file"
+		st.addSafety("destructive_overwrite")
+		st.graph.AddNode(&IntentNode{
+			ID:       stepID,
+			Kind:     IntentKindStep,
+			Role:     "safety.overwrite",
+			Line:     n.line.num,
+			Indent:   n.line.indent,
+			Source:   n.text,
+			Masked:   mask.Masked,
+			Envelope: &EnvelopeTraits{Safety: []string{"destructive_overwrite"}, Effects: []string{"filesystem.write"}},
+			Status:   IntentNeedsInfo,
+			Message:  msg,
+			Trace:    IntentTrace{Stage: "stage1_intent", Confidence: 1.0, Reason: "unbacked destructive overwrite blocked pending explicit replace policy"},
+		})
+		st.graph.AddEdge(parentID, stepID, EdgeContains, "")
+		st.addGap(stepID, n.line.num, "safety.overwrite_policy", msg)
+		st.lastStepID = stepID
+		return stepID
+	}
+
+	if intentUnsupportedExternalRe.MatchString(norm) {
+		msg := "external delivery (email, Google Sheets upload, Slack) is not built into local SysOneScript; export locally with `save <data> as csv in \"report.csv\"` (opens directly in Excel/Google Sheets) or import an external integration module"
+		st.graph.AddNode(&IntentNode{
+			ID:      stepID,
+			Kind:    IntentKindStep,
+			Role:    "capability.external",
+			Line:    n.line.num,
+			Indent:  n.line.indent,
+			Source:  n.text,
+			Masked:  mask.Masked,
+			Status:  IntentNeedsInfo,
+			Message: msg,
+			Trace:   IntentTrace{Stage: "stage1_intent", Confidence: 1.0, Reason: "unsupported external side effect requires local CSV export or explicit module"},
+		})
+		st.graph.AddEdge(parentID, stepID, EdgeContains, "")
+		st.addGap(stepID, n.line.num, "capability.external", msg)
+		st.lastStepID = stepID
+		return stepID
+	}
+
+	if intentVagueFixRe.MatchString(norm) {
+		msg := "specify exact rules for what counts as broken or inconsistent and how matching records should be repaired or prioritized"
+		st.graph.AddNode(&IntentNode{
+			ID:      stepID,
+			Kind:    IntentKindStep,
+			Role:    "spec.vague_repair",
+			Line:    n.line.num,
+			Indent:  n.line.indent,
+			Source:  n.text,
+			Masked:  mask.Masked,
+			Status:  IntentNeedsInfo,
+			Message: msg,
+			Trace:   IntentTrace{Stage: "stage1_intent", Confidence: 1.0, Reason: "underspecified repair/cleanup request requires explicit rules"},
+		})
+		st.graph.AddEdge(parentID, stepID, EdgeContains, "")
+		st.addGap(stepID, n.line.num, "spec.vague_repair", msg)
+		st.lastStepID = stepID
+		return stepID
+	}
+
+	// 3. Multi-sentence or multi-line wrapped prose -> defer directly to Pass 2
 	//    (NeuralTranslator) while still recording entity/pronoun discourse edges.
 	if len(n.extraLines) > 0 || isMultiSentenceProse(norm) {
 		role := "prose.multi_clause"
@@ -435,31 +561,8 @@ func (st *intentPassState) triageEnglishNode(n *semNode, scope *semScope, parent
 		return stepID
 	}
 
-	// 3. Immediate safety / NEEDS_INFO triage (0 ms, no neural load needed).
-	if intentDeleteFolderRe.MatchString(norm) {
-		msg := mask.UnmaskText("specify whether to remove empty folder $STR0 or remove folder $STR0 including its contents")
-		st.addSafety("destructive_delete")
-		st.graph.AddNode(&IntentNode{
-			ID:       stepID,
-			Kind:     IntentKindStep,
-			Role:     "fs.remove_folder",
-			Line:     n.line.num,
-			Indent:   n.line.indent,
-			Source:   n.text,
-			Masked:   mask.Masked,
-			Envelope: &EnvelopeTraits{Safety: []string{"destructive_delete"}, Effects: []string{"filesystem.write"}},
-			Status:   IntentNeedsInfo,
-			Message:  msg,
-			Trace:    IntentTrace{Stage: "stage1_intent", Confidence: 1.0, Reason: "destructive folder deletion requires explicit empty-vs-recursive policy"},
-		})
-		st.graph.AddEdge(parentID, stepID, EdgeContains, "")
-		st.addGap(stepID, n.line.num, "safety.delete_policy", msg)
-		st.lastStepID = stepID
-		return stepID
-	}
-
 	if m := intentBareSaveRe.FindStringSubmatch(norm); m != nil && scopeHasName(scope, m[1]) {
-		msg := mask.UnmaskText("specify output format (json or text) for $STR0")
+		msg := mask.UnmaskText("specify output format (json, text, or csv) for $STR0")
 		st.recordSurface("file")
 		st.graph.AddNode(&IntentNode{
 			ID:       stepID,
@@ -473,7 +576,7 @@ func (st *intentPassState) triageEnglishNode(n *semNode, scope *semScope, parent
 			Envelope: &EnvelopeTraits{Surface: "file", Effects: []string{"filesystem.write"}},
 			Status:   IntentNeedsInfo,
 			Message:  msg,
-			Trace:    IntentTrace{Stage: "stage1_intent", Confidence: 1.0, Reason: "file save requires explicit format (json or text)"},
+			Trace:    IntentTrace{Stage: "stage1_intent", Confidence: 1.0, Reason: "file save requires explicit format (json, text, or csv)"},
 		})
 		st.graph.AddEdge(parentID, stepID, EdgeContains, "")
 		st.graph.AddEdge(stepID, st.ensureEntity(m[1], "var", n.line.num), EdgeRefersTo, "source")
@@ -615,11 +718,138 @@ func (st *intentPassState) matchStraightEnglish(stepID string, n *semNode, mask 
 
 	case intentCreateFolderRe.MatchString(norm):
 		role = "fs.create_folder"
-		maskedSOS = []string{"create folder $STR0"}
+		maskedSOS = []string{"create folder $STR0 if missing"}
 		slots["folder"] = "$STR0"
 		env = &EnvelopeTraits{Effects: []string{"filesystem.write"}}
 		st.addEffect("filesystem.write")
 		reason = "straight folder creation"
+
+	case intentCreateFolderBareRe.MatchString(norm):
+		m := intentCreateFolderBareRe.FindStringSubmatch(norm)
+		role = "fs.create_folder"
+		maskedSOS = []string{fmt.Sprintf("create folder %q if missing", m[1])}
+		slots["folder"] = m[1]
+		env = &EnvelopeTraits{Effects: []string{"filesystem.write"}}
+		st.addEffect("filesystem.write")
+		reason = "straight bare-name folder creation"
+
+	case intentReadFileAsRe.MatchString(norm):
+		m := intentReadFileAsRe.FindStringSubmatch(norm)
+		format, name := m[1], m[2]
+		if !isSafeVarName(name) {
+			return false
+		}
+		role = "io.read"
+		maskedSOS = []string{fmt.Sprintf("read $STR0 as %s called %s", format, name)}
+		slots["file"], slots["format"], slots["target"] = "$STR0", format, name
+		kind := "collection"
+		if format == "text" {
+			kind = "var"
+		}
+		defines = append(defines, struct{ name, kind string }{name, kind})
+		env = &EnvelopeTraits{Effects: []string{"filesystem.read"}}
+		st.addEffect("filesystem.read")
+		reason = "straight file read with explicit format"
+
+	case intentReadFromFileRe.MatchString(norm):
+		m := intentReadFromFileRe.FindStringSubmatch(norm)
+		name := m[1]
+		format, _ := inferFileFormatAndStem(mask.UnmaskText("$STR0"))
+		if format == "" || !isSafeVarName(name) {
+			return false
+		}
+		role = "io.read"
+		maskedSOS = []string{fmt.Sprintf("read $STR0 as %s called %s", format, name)}
+		slots["file"], slots["format"], slots["target"] = "$STR0", format, name
+		kind := "collection"
+		if format == "text" {
+			kind = "var"
+		}
+		defines = append(defines, struct{ name, kind string }{name, kind})
+		env = &EnvelopeTraits{Effects: []string{"filesystem.read"}}
+		st.addEffect("filesystem.read")
+		reason = "straight file read inferring format from extension"
+
+	case intentSaveAsRe.MatchString(norm):
+		m := intentSaveAsRe.FindStringSubmatch(norm)
+		srcName, format := m[1], m[2]
+		if !scopeHasName(scope, srcName) {
+			return false
+		}
+		role = "io.write"
+		maskedSOS = []string{fmt.Sprintf("save %s as %s in $STR0", srcName, format)}
+		slots["source"], slots["format"], slots["file"] = srcName, format, "$STR0"
+		refs = append(refs, srcName)
+		env = &EnvelopeTraits{Surface: "file", Effects: []string{"filesystem.write"}}
+		st.recordSurface("file")
+		st.addEffect("filesystem.write")
+		reason = "straight file save with explicit format"
+
+	case intentSkipRe.MatchString(norm):
+		role = "control.skip"
+		maskedSOS = []string{"skip"}
+		reason = "straight loop skip"
+
+	case intentStopLoopRe.MatchString(norm):
+		role = "control.break"
+		maskedSOS = []string{"stop loop"}
+		reason = "straight loop exit"
+
+	case intentSetFieldPossRe.MatchString(norm):
+		m := intentSetFieldPossRe.FindStringSubmatch(norm)
+		rec, field, val := m[1], m[2], m[3]
+		if !scopeHasName(scope, rec) {
+			return false
+		}
+		if !strings.HasPrefix(val, "$") && !scopeHasName(scope, val) {
+			return false
+		}
+		role = "var.mutate"
+		maskedSOS = []string{fmt.Sprintf("set %s of %s to %s", field, rec, val)}
+		slots["record"], slots["field"], slots["value"] = rec, field, val
+		refs = append(refs, rec)
+		if !strings.HasPrefix(val, "$") {
+			refs = append(refs, val)
+		}
+		reason = "straight record field update"
+
+	case intentRoundVarRe.MatchString(norm):
+		m := intentRoundVarRe.FindStringSubmatch(norm)
+		target, decTok := m[1], m[2]
+		if !scopeHasName(scope, target) {
+			return false
+		}
+		if d, ok := smallWordNumber(decTok); ok {
+			decTok = fmt.Sprintf("%d", d)
+		}
+		role = "var.mutate"
+		maskedSOS = []string{fmt.Sprintf("assign %s round %s to %s decimals", target, target, decTok)}
+		slots["target"], slots["decimals"] = target, decTok
+		refs = append(refs, target)
+		reason = "straight numeric rounding"
+
+	case intentCalcStoreRe.MatchString(norm):
+		m := intentCalcStoreRe.FindStringSubmatch(norm)
+		exprText, target := m[1], m[2]
+		if !isSafeVarName(target) {
+			return false
+		}
+		sosExpr, exprRefs, ok := normalizeEnglishMathExpr(exprText, scope)
+		if !ok {
+			return false
+		}
+		if scopeHasName(scope, target) {
+			role = "var.mutate"
+			maskedSOS = []string{fmt.Sprintf("assign %s %s", target, sosExpr)}
+			refs = append(refs, target)
+		} else {
+			role = "var.create"
+			maskedSOS = []string{fmt.Sprintf("make %s %s", target, sosExpr)}
+			defines = append(defines, struct{ name, kind string }{target, "var"})
+		}
+		refs = append(refs, exprRefs...)
+		slots["target"], slots["expr"] = target, sosExpr
+		reason = "straight multi-term arithmetic calculation"
 
 	case intentStartVarRe.MatchString(norm):
 		m := intentStartVarRe.FindStringSubmatch(norm)
@@ -1085,6 +1315,195 @@ func mapCompareOpWord(w string) string {
 	}
 }
 
+func smallWordNumber(word string) (int, bool) {
+	switch strings.ToLower(strings.TrimSpace(word)) {
+	case "zero":
+		return 0, true
+	case "one":
+		return 1, true
+	case "two":
+		return 2, true
+	case "three":
+		return 3, true
+	case "four":
+		return 4, true
+	case "five":
+		return 5, true
+	case "six":
+		return 6, true
+	case "seven":
+		return 7, true
+	case "eight":
+		return 8, true
+	case "nine":
+		return 9, true
+	case "ten":
+		return 10, true
+	case "eleven":
+		return 11, true
+	case "twelve":
+		return 12, true
+	case "thirteen":
+		return 13, true
+	case "fourteen":
+		return 14, true
+	case "fifteen":
+		return 15, true
+	case "sixteen":
+		return 16, true
+	case "seventeen":
+		return 17, true
+	case "eighteen":
+		return 18, true
+	case "nineteen":
+		return 19, true
+	case "twenty":
+		return 20, true
+	case "thirty":
+		return 30, true
+	case "forty":
+		return 40, true
+	case "fifty":
+		return 50, true
+	case "sixty":
+		return 60, true
+	case "seventy":
+		return 70, true
+	case "eighty":
+		return 80, true
+	case "ninety":
+		return 90, true
+	case "hundred":
+		return 100, true
+	}
+	return 0, false
+}
+
+// normalizeEnglishMathExpr converts simple English arithmetic expressions such
+// as "twelve times fifteen plus fifty" or "$NUM0 plus tax" into canonical SOS
+// arithmetic ("12 * 15 + 50"). Returns ok=false if any token is unrecognized.
+func normalizeEnglishMathExpr(raw string, scope *semScope) (string, []string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil, false
+	}
+	repl := strings.NewReplacer(
+		"multiplied by", " * ",
+		"divided by", " / ",
+		"added to", " + ",
+		"modulo", " % ",
+	)
+	s = repl.Replace(s)
+	fields := strings.Fields(s)
+	if len(fields) == 0 {
+		return "", nil, false
+	}
+	var parts []string
+	var refs []string
+	expectOperand := true
+	for i := 0; i < len(fields); i++ {
+		tok := fields[i]
+		if expectOperand {
+			// Check hyphenated compound word numbers like "twenty-five".
+			if strings.Contains(tok, "-") {
+				left, right, _ := strings.Cut(tok, "-")
+				if a, okA := smallWordNumber(left); okA && a >= 20 && a <= 90 && a%10 == 0 {
+					if b, okB := smallWordNumber(right); okB && b >= 1 && b <= 9 {
+						parts = append(parts, fmt.Sprintf("%d", a+b))
+						expectOperand = false
+						continue
+					}
+				}
+			}
+			if n, ok := smallWordNumber(tok); ok {
+				// Combine "twenty five" -> 25 or "two hundred" -> 200.
+				if n >= 20 && n <= 90 && n%10 == 0 && i+1 < len(fields) {
+					if nextN, okNext := smallWordNumber(fields[i+1]); okNext && nextN >= 1 && nextN <= 9 {
+						n += nextN
+						i++
+					}
+				} else if n >= 1 && n <= 9 && i+1 < len(fields) && strings.EqualFold(fields[i+1], "hundred") {
+					n *= 100
+					i++
+				}
+				parts = append(parts, fmt.Sprintf("%d", n))
+				expectOperand = false
+				continue
+			}
+			if strings.HasPrefix(tok, "$NUM") {
+				parts = append(parts, tok)
+				expectOperand = false
+				continue
+			}
+			if scopeHasName(scope, tok) {
+				parts = append(parts, tok)
+				refs = append(refs, tok)
+				expectOperand = false
+				continue
+			}
+			return "", nil, false
+		}
+		switch tok {
+		case "+", "plus":
+			parts = append(parts, "+")
+		case "-", "minus":
+			parts = append(parts, "-")
+		case "*", "times":
+			parts = append(parts, "*")
+		case "/", "over":
+			parts = append(parts, "/")
+		case "%", "mod":
+			parts = append(parts, "%")
+		default:
+			return "", nil, false
+		}
+		expectOperand = true
+	}
+	if expectOperand || len(parts) < 3 {
+		return "", nil, false
+	}
+	return strings.Join(parts, " "), refs, true
+}
+
+func inferFileFormatAndStem(quotedPath string) (format string, stem string) {
+	p := strings.Trim(strings.TrimSpace(quotedPath), `"`)
+	if p == "" {
+		return "", ""
+	}
+	base := p
+	if idx := strings.LastIndexAny(base, "/\\"); idx >= 0 {
+		base = base[idx+1:]
+	}
+	dot := strings.LastIndex(base, ".")
+	if dot <= 0 {
+		return "", ""
+	}
+	rawStem := base[:dot]
+	ext := strings.ToLower(base[dot:])
+	switch ext {
+	case ".json":
+		format = "json"
+	case ".jsonl", ".ndjson":
+		format = "lines of json"
+	case ".csv":
+		format = "csv"
+	case ".txt", ".log", ".md":
+		format = "text"
+	default:
+		return "", ""
+	}
+	var sb strings.Builder
+	for _, r := range rawStem {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
+			sb.WriteRune(r)
+		} else {
+			sb.WriteByte('_')
+		}
+	}
+	stem = strings.Trim(sb.String(), "_")
+	return format, stem
+}
+
 // PromptChoicesForIntentNode returns human-friendly numbered options for an
 // open IntentGraph node (needs_info or ambiguous) suitable for CLI `--interactive`
 // or Studio quick-fix prompts.
@@ -1112,6 +1531,7 @@ func PromptChoicesForIntentNode(node *IntentNode) []string {
 		return []string{
 			fmt.Sprintf("json — save %s as json in %s", src, dst),
 			fmt.Sprintf("text — save %s as text in %s", src, dst),
+			fmt.Sprintf("csv — save %s as csv in %s", src, dst),
 		}
 	}
 	if len(node.Candidates) > 0 {
@@ -1159,6 +1579,8 @@ func applyIntentAnswer(node *IntentNode, rawAnswer string) (lowering []string, a
 			return []string{fmt.Sprintf("save %s as json in %s", src, dst)}, false, "user selected json output format", nil
 		case "2", "text", "txt", "plain", "plain text":
 			return []string{fmt.Sprintf("save %s as text in %s", src, dst)}, false, "user selected text output format", nil
+		case "3", "csv", "spreadsheet", "excel":
+			return []string{fmt.Sprintf("save %s as csv in %s", src, dst)}, false, "user selected csv output format", nil
 		}
 	}
 

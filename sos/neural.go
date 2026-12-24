@@ -72,6 +72,7 @@ type NeuralTranslator interface {
 var (
 	neuralDurationTokenRe = regexp.MustCompile(`^(?:\d+(?:\.\d+)?(?:ns|us|ms|s|m|h|d))+`)
 	neuralNumberTokenRe   = regexp.MustCompile(`^-?\d+(?:\.\d+)?`)
+	neuralBareFilenameRe  = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-]+\.(?:json|jsonl|ndjson|csv|tsv|txt|log|md|yaml|yml|toml|xml|sos)\b`)
 	neuralPlaceholderRe   = regexp.MustCompile(`\$(STR|DUR|NUM)(\d+)`)
 )
 
@@ -81,8 +82,8 @@ func isMaskWordByte(b byte) bool {
 
 // MaskEnglishLiterals deterministically replaces double-quoted strings,
 // standalone single-quoted literals (excluding contractions like don't / it's),
-// duration literals, and numeric literals with typed placeholders ($STRk,
-// $DURk, $NUMk).
+// bare filenames with common data/text extensions, duration literals, and
+// numeric literals with typed placeholders ($STRk, $DURk, $NUMk).
 func MaskEnglishLiterals(text string) NeuralMask {
 	var m NeuralMask
 	var out strings.Builder
@@ -152,6 +153,24 @@ func MaskEnglishLiterals(text string) NeuralMask {
 				fmt.Fprintf(&out, "$STR%d", idx)
 				i = j
 				continue
+			}
+		}
+
+		// 2.5 Bare unquoted filenames with common data/text extensions
+		// (e.g. orders.json, events.jsonl, reports/summary.txt, top_customers.csv).
+		prevFileOK := i == 0 || (!isMaskWordByte(text[i-1]) && text[i-1] != '.' && text[i-1] != '/' && text[i-1] != '$')
+		if prevFileOK && (isMaskWordByte(ch) || ch == '.') {
+			if loc := neuralBareFilenameRe.FindStringIndex(text[i:]); loc != nil {
+				end := i + loc[1]
+				nextContinuesPath := end < n && (isMaskWordByte(text[end]) || text[end] == '/' || (text[end] == '.' && end+1 < n && isMaskWordByte(text[end+1])))
+				if !nextContinuesPath {
+					quoted, _ := json.Marshal(text[i:end])
+					idx := len(m.Strings)
+					m.Strings = append(m.Strings, string(quoted))
+					fmt.Fprintf(&out, "$STR%d", idx)
+					i = end
+					continue
+				}
 			}
 		}
 

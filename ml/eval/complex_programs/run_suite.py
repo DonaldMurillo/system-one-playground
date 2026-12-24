@@ -21,7 +21,7 @@ from pathlib import Path
 SUITE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SUITE_DIR.parents[2]
 FIXTURES_DIR = SUITE_DIR / "fixtures"
-DEFAULT_MODEL = REPO_ROOT / "ml/artifacts/smollm2-360m-sos-v4/sos-english-q4_0.gguf"
+DEFAULT_MODEL = REPO_ROOT / "ml/artifacts/smollm2-360m-sos-v5/sos-english-q4_0.gguf"
 
 
 def build_sos_binary(out_path: Path) -> None:

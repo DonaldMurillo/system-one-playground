@@ -2,7 +2,9 @@ package sos
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,9 +62,16 @@ type recoveryValue struct {
 	hasValue bool
 }
 
+type loopSkipValue struct{}
+type loopBreakValue struct{}
+
 func (recoveryValue) Error() string { return "recover" }
 
 func (r returnValue) Error() string { return "return outside action" }
+
+func (loopSkipValue) Error() string { return "skip outside loop" }
+
+func (loopBreakValue) Error() string { return "stop loop outside loop" }
 
 // Run resolves permitted source constructions, validates the entire lowered
 // program, and executes it with a shared interpretation/runtime request budget.
@@ -334,6 +343,8 @@ func (r *runtime) block(sts []*Statement) error {
 		if err != nil {
 			var ret returnValue
 			var stopReading stopReadingValue
+			var loopSkip loopSkipValue
+			var loopBreak loopBreakValue
 			var exit interface{ ExitCode() int }
 			var replayErr *ReplayIntegrityError
 			var recovered recoveryValue
@@ -343,7 +354,7 @@ func (r *runtime) block(sts []*Statement) error {
 			if fatalParallel(err) {
 				return err
 			}
-			if errors.As(err, &ret) || errors.As(err, &recovered) || errors.As(err, &stopReading) {
+			if errors.As(err, &ret) || errors.As(err, &recovered) || errors.As(err, &stopReading) || errors.As(err, &loopSkip) || errors.As(err, &loopBreak) {
 				return err
 			}
 			if r.ctx.Err() != nil {
@@ -1186,6 +1197,28 @@ func (r *runtime) execute(s *Statement) error {
 		return stream.closeWithReason(r.ctx, "close stream")
 	case "stopReading":
 		return stopReadingValue{}
+	case "skip":
+		return loopSkipValue{}
+	case "stopLoop":
+		return loopBreakValue{}
+	case "setField":
+		target, ok := r.env[m[2]]
+		if !ok {
+			return fmt.Errorf("unknown name %q", m[2])
+		}
+		rec, ok := target.(map[string]any)
+		if !ok {
+			return fmt.Errorf("%s must be a record", m[2])
+		}
+		v, e := r.eval(m[3], nil)
+		if e != nil {
+			return e
+		}
+		if containsStreamHandle(v) {
+			return fmt.Errorf("cannot copy a stream with set")
+		}
+		rec[m[1]] = v
+		return nil
 	case "streamFor":
 		name := strings.TrimSpace(m[2])
 		stream, ok := r.env[name].(*streamHandle)
@@ -1226,6 +1259,14 @@ func (r *runtime) execute(s *Statement) error {
 				var stopped stopReadingValue
 				if errors.As(e, &stopped) {
 					return false, stream.closeWithReason(parentCtx, "stop reading")
+				}
+				var loopSkip loopSkipValue
+				if errors.As(e, &loopSkip) {
+					return true, nil
+				}
+				var loopBreak loopBreakValue
+				if errors.As(e, &loopBreak) {
+					return false, stream.closeWithReason(parentCtx, "stop loop")
 				}
 				if e != nil && requestCtx != nil && requestCtx.Err() != nil && parentCtx.Err() == nil {
 					// The response deadline/disconnect already settled this request.
@@ -1590,6 +1631,14 @@ func (r *runtime) execute(s *Statement) error {
 			r.env[m[1]] = v
 			r.env["number"] = float64(start + i)
 			if e = r.block(s.Body); e != nil {
+				var skip loopSkipValue
+				if errors.As(e, &skip) {
+					continue
+				}
+				var brk loopBreakValue
+				if errors.As(e, &brk) {
+					break
+				}
 				return e
 			}
 		}
@@ -1625,6 +1674,14 @@ func (r *runtime) execute(s *Statement) error {
 				return nil
 			}
 			if e = r.block(s.Body); e != nil {
+				var skip loopSkipValue
+				if errors.As(e, &skip) {
+					continue
+				}
+				var brk loopBreakValue
+				if errors.As(e, &brk) {
+					return nil
+				}
 				return e
 			}
 		}
@@ -1642,6 +1699,14 @@ func (r *runtime) execute(s *Statement) error {
 				return e
 			}
 			if e = r.block(s.Body); e != nil {
+				var skip loopSkipValue
+				if errors.As(e, &skip) {
+					continue
+				}
+				var brk loopBreakValue
+				if errors.As(e, &brk) {
+					break
+				}
 				return e
 			}
 		}
@@ -1707,10 +1772,13 @@ func (r *runtime) execute(s *Statement) error {
 			return e
 		}
 		var data []byte
-		if m[2] == "json" {
+		switch m[2] {
+		case "json":
 			data, e = json.MarshalIndent(v, "", "  ")
 			data = append(data, '\n')
-		} else {
+		case "csv":
+			data, e = encodeCSV(v)
+		default:
 			data = []byte(display(v))
 		}
 		if e != nil {
@@ -2298,8 +2366,160 @@ func readData(path, format string) (any, error) {
 			out = append(out, v)
 		}
 		return out, nil
+	case "csv":
+		return decodeCSV(data)
 	}
 	return nil, fmt.Errorf("unknown format %s", format)
+}
+
+func decodeCSV(data []byte) ([]any, error) {
+	// Strip UTF-8 BOM commonly written by Excel and Google Sheets exports.
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+	reader := csv.NewReader(bytes.NewReader(data))
+	reader.FieldsPerRecord = -1
+	rows, err := reader.ReadAll()
+	if err != nil {
+		return nil, fmt.Errorf("invalid csv: %w", err)
+	}
+	if len(rows) == 0 {
+		return []any{}, nil
+	}
+	headers := make([]string, len(rows[0]))
+	for i, h := range rows[0] {
+		headers[i] = strings.TrimSpace(h)
+	}
+	out := make([]any, 0, len(rows)-1)
+	for _, row := range rows[1:] {
+		allEmpty := true
+		for _, cell := range row {
+			if strings.TrimSpace(cell) != "" {
+				allEmpty = false
+				break
+			}
+		}
+		if allEmpty {
+			continue
+		}
+		rec := make(map[string]any, len(headers))
+		for j, header := range headers {
+			if header == "" {
+				continue
+			}
+			raw := ""
+			if j < len(row) {
+				raw = row[j]
+			}
+			rec[header] = parseCSVCell(raw)
+		}
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+func parseCSVCell(raw string) any {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	// Preserve leading-zero identifiers (ZIP codes, IDs like "00123") as text.
+	if len(trimmed) > 1 && trimmed[0] == '0' && trimmed[1] >= '0' && trimmed[1] <= '9' {
+		return raw
+	}
+	if trimmed[0] == '+' {
+		return raw
+	}
+	if n, err := strconv.ParseFloat(trimmed, 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
+		return n
+	}
+	return raw
+}
+
+func encodeCSV(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	w := csv.NewWriter(&buf)
+	switch x := v.(type) {
+	case []any:
+		if len(x) == 0 {
+			return []byte{}, nil
+		}
+		allRecords := true
+		keySet := map[string]bool{}
+		for _, item := range x {
+			rec, ok := item.(map[string]any)
+			if !ok {
+				allRecords = false
+				break
+			}
+			for k := range rec {
+				keySet[k] = true
+			}
+		}
+		if allRecords {
+			headers := make([]string, 0, len(keySet))
+			for k := range keySet {
+				headers = append(headers, k)
+			}
+			sort.Strings(headers)
+			if err := w.Write(headers); err != nil {
+				return nil, err
+			}
+			row := make([]string, len(headers))
+			for _, item := range x {
+				rec := item.(map[string]any)
+				for i, h := range headers {
+					row[i] = csvCellString(rec[h])
+				}
+				if err := w.Write(row); err != nil {
+					return nil, err
+				}
+			}
+		} else {
+			if err := w.Write([]string{"value"}); err != nil {
+				return nil, err
+			}
+			for _, item := range x {
+				if err := w.Write([]string{csvCellString(item)}); err != nil {
+					return nil, err
+				}
+			}
+		}
+	case map[string]any:
+		if err := w.Write([]string{"key", "value"}); err != nil {
+			return nil, err
+		}
+		for _, k := range sortedKeys(x) {
+			if err := w.Write([]string{k, csvCellString(x[k])}); err != nil {
+				return nil, err
+			}
+		}
+	default:
+		return nil, fmt.Errorf("csv save requires a list or record")
+	}
+	w.Flush()
+	if err := w.Error(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func csvCellString(v any) string {
+	if v == nil {
+		return ""
+	}
+	switch x := v.(type) {
+	case string:
+		return x
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case int:
+		return strconv.Itoa(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case bool:
+		return strconv.FormatBool(x)
+	default:
+		return display(v)
+	}
 }
 func typeMatches(v any, t string) bool {
 	switch t {

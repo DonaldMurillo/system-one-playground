@@ -1,0 +1,8 @@
+Load orders from orders.json.
+make found 0
+for each o in orders:
+  If o's status is "closed", skip it and move on to the next one
+  bump found up by 1
+  Show o's customer
+  As soon as found reaches 2, stop the loop
+Show found

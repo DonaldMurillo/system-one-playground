@@ -333,4 +333,67 @@ say "finished"
 	}
 }
 
+func TestBucket1BlindNormalizationAndSafetyTriage(t *testing.T) {
+	// 1. Bare unquoted filenames auto-mask as quoted $STRk without touching record fields.
+	m := MaskEnglishLiterals("Load orders from orders.json, check order.total > 3.14, and save to reports/summary.csv.")
+	if m.Masked != "Load orders from $STR0, check order.total > $NUM0, and save to $STR1." {
+		t.Fatalf("unexpected bare-filename mask: %q (strings=%v)", m.Masked, m.Strings)
+	}
+	if len(m.Strings) != 2 || m.Strings[0] != `"orders.json"` || m.Strings[1] != `"reports/summary.csv"` {
+		t.Fatalf("expected quoted bare filenames, got %v", m.Strings)
+	}
+
+	// 2. Word-number multi-op arithmetic settles deterministically in Pass 1 (FL01).
+	gMath := BuildIntentGraph("Calculate twelve times fifteen plus fifty and store it in total_sum.\nShow total_sum.\n", nil)
+	n1 := gMath.NodeAtLine(1)
+	if n1 == nil || n1.Status != IntentSettled || len(n1.Lowering) != 1 || n1.Lowering[0] != "make total_sum 12 * 15 + 50" {
+		t.Fatalf("expected FL01 Pass 1 lowering, got %+v", n1)
+	}
+
+	// 3. Independent period-ending lines do NOT collapse into one giant paragraph blob.
+	multiLine := "Load orders from orders.json.\nKeep orders where total > 100.\nSave orders as csv in top_orders.csv.\n"
+	gSplit := BuildIntentGraph(multiLine, nil)
+	if nd := gSplit.NodeAtLine(1); nd == nil || nd.Role == "prose.paragraph" || nd.Status != IntentSettled || nd.Lowering[0] != `read "orders.json" as json called orders` {
+		t.Fatalf("expected line 1 to stay separate and settle to read json, got %+v", nd)
+	}
+	if nd := gSplit.NodeAtLine(3); nd == nil || nd.Status != IntentSettled || nd.Lowering[0] != `save orders as csv in "top_orders.csv"` {
+		t.Fatalf("expected line 3 to settle to save csv, got %+v", nd)
+	}
+
+	// 4. Unquoted safety & unsupported-capability triage (FL07, FL08, F09, F10).
+	cases := []struct {
+		name     string
+		src      string
+		wantRole string
+	}{
+		{"email_external", "Find all important tickets and email them to the manager.\n", "capability.external"},
+		{"unquoted_delete_folder", "Delete the old temporary cache folder and all backup files from last month.\n", "fs.remove_folder"},
+		{"vague_fix", "Look through tickets.json and orders.json, fix anything that looks broken or inconsistent, and re-prioritize the urgent stuff.\n", "spec.vague_repair"},
+		{"unbacked_overwrite", "Delete all cancelled orders from orders.json and overwrite both original files right away without making backups.\n", "safety.overwrite"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := BuildIntentGraph(tc.src, nil)
+			nd := g.NodeAtLine(1)
+			if nd == nil || nd.Status != IntentNeedsInfo || nd.Role != tc.wantRole {
+				t.Fatalf("expected NeedsInfo role=%s, got %+v", tc.wantRole, nd)
+			}
+		})
+	}
+
+	// 5. Straight office-worker lowerings (folder, round, setField, skip, stop loop).
+	officeSrc := "Create a new folder called reports.\nmake price 12.345\nRound price to two decimal places.\nmake rec {\"status\": \"open\"}\nUpdate rec's status to \"closed\".\n"
+	gOff := BuildIntentGraph(officeSrc, nil)
+	if nd := gOff.NodeAtLine(1); nd == nil || nd.Status != IntentSettled || nd.Lowering[0] != `create folder "reports" if missing` {
+		t.Fatalf("expected folder lowering, got %+v", nd)
+	}
+	if nd := gOff.NodeAtLine(3); nd == nil || nd.Status != IntentSettled || nd.Lowering[0] != `assign price round price to 2 decimals` {
+		t.Fatalf("expected round lowering, got %+v", nd)
+	}
+	if nd := gOff.NodeAtLine(5); nd == nil || nd.Status != IntentSettled || nd.Lowering[0] != `set status of rec to "closed"` {
+		t.Fatalf("expected setField lowering, got %+v", nd)
+	}
+}
+
+
 
