@@ -104,6 +104,8 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		return cmdBuild(rest, stdout, stderr)
 	case "module":
 		return cmdModule(rest, stdout, stderr)
+	case "connector":
+		return cmdConnector(rest, stdout, stderr)
 	case "model":
 		return cmdModel(rest, stdout, stderr)
 	case "capabilities":

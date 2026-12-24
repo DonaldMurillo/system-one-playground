@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -279,7 +280,13 @@ func Analyze(ctx context.Context, source string, opts AnalyzeOptions) (*Analysis
 		return out, firstDiagnosticError(out.Diagnostics, a.failureCause)
 	}
 	canonical, sourceMap := a.assemble()
-	ds := checkSource(canonical, opts.Modules)
+	checkMods := opts.Modules
+	if opts.Dir != "" && strings.Contains(canonical, `import "connectors/`) {
+		if lp, _ := LoadProgram(filepath.Join(opts.Dir, "script.sos"), canonical); lp != nil && lp.Modules != nil && len(lp.Modules.Aliases) > 0 {
+			checkMods = lp.Modules
+		}
+	}
+	ds := checkSource(canonical, checkMods)
 	if len(ds) > 0 {
 		out.Diagnostics = append(out.Diagnostics, remapDiagnostics(ds, sourceMap)...)
 		sortSemanticDiagnostics(out.Diagnostics)

@@ -238,6 +238,38 @@ func (g *IntentGraph) planComposableClauses(nodes *[]*semNode, dir string) {
 		}
 	}
 
+	if oaLines, oaReason, ok := compileOpenAPIEnglish(joined, dir); ok {
+		if _, err := validateNeuralLoweringLines(oaLines); err == nil {
+			head := list[0]
+			if headNd := g.NodeAtLine(head.line.num); headNd != nil {
+				headNd.Role = "pipeline.openapi"
+				headNd.Status = IntentSettled
+				headNd.Lowering = oaLines
+				headNd.Trace = IntentTrace{
+					Stage:      "openapi_connector",
+					Confidence: 1.0,
+					Reason:     oaReason,
+				}
+				for _, tail := range list[1:] {
+					head.extraLines = append(head.extraLines, tail.line.num)
+					if tnd := g.NodeAtLine(tail.line.num); tnd != nil {
+						tnd.Role = "workflow.step"
+						tnd.Status = IntentSettled
+						tnd.Lowering = nil
+						tnd.Trace = IntentTrace{
+							Stage:      "openapi_connector",
+							Confidence: 1.0,
+							Reason:     fmt.Sprintf("composed into OpenAPI connector pipeline at line %d", head.line.num),
+						}
+						g.AddEdge(tnd.ID, headNd.ID, EdgeFlowsTo, "openapi_step")
+					}
+				}
+				*nodes = []*semNode{head}
+				return
+			}
+		}
+	}
+
 	clauses := splitEnglishIntoClauses(joined)
 	if len(clauses) < 2 {
 		return

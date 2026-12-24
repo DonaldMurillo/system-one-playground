@@ -1171,7 +1171,23 @@ func (l *fsLoader) resolve(ref, importerDir string, depth int, line int) (*Modul
 		l.diag(line, "network imports are not supported: %q", ref)
 		return nil, false
 	}
-	if definitionPath, ok := l.external[ref]; ok {
+	definitionPath, ok := l.external[ref]
+	if !ok && strings.HasPrefix(ref, "connectors/") {
+		connName := strings.TrimPrefix(ref, "connectors/")
+		if connName != "" && !strings.Contains(connName, "/") && !strings.Contains(connName, "..") {
+			for _, baseDir := range []string{importerDir, l.root} {
+				if baseDir == "" {
+					continue
+				}
+				cand := filepath.Join(baseDir, "sos_modules", connName, "module.toml")
+				if info, statErr := os.Stat(cand); statErr == nil && !info.IsDir() {
+					definitionPath, ok = cand, true
+					break
+				}
+			}
+		}
+	}
+	if ok {
 		if _, standard := stdModule(ref); standard {
 			l.diag(line, "import %q conflicts with a registered external module and a standard module", ref)
 			return nil, false
