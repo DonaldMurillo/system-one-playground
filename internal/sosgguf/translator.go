@@ -205,7 +205,7 @@ func ResolveModelPath(explicit string) string {
 		}
 	}
 	if wd, err := os.Getwd(); err == nil {
-		for _, sub := range []string{"ml/artifacts/smollm2-360m-sos-v7", "ml/artifacts/smollm2-360m-sos-v6"} {
+		for _, sub := range []string{"ml/artifacts/smollm2-360m-sos-v8", "ml/artifacts/smollm2-360m-sos-v7", "ml/artifacts/smollm2-360m-sos-v6"} {
 			for _, fn := range DefaultModelFilenames {
 				p := filepath.Join(wd, filepath.FromSlash(sub), fn)
 				if fileExists(p) {

@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 BASE_MODEL = os.environ.get("SOS_BASE_MODEL", "HuggingFaceTB/SmolLM2-360M-Instruct")
-RUN_NAME = os.environ.get("SOS_RUN_NAME", "smollm2-360m-sos-v7")
+RUN_NAME = os.environ.get("SOS_RUN_NAME", "smollm2-360m-sos-v8")
 EPOCHS = int(os.environ.get("SOS_EPOCHS", "3"))
 LR = float(os.environ.get("SOS_LR", "2e-4"))
 BATCH_SIZE = int(os.environ.get("SOS_BATCH_SIZE", "32"))
