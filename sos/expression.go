@@ -460,6 +460,18 @@ func (p *exprParser) atom() (any, error) {
 		}
 		p.lastType = TypeRef{Name: "text"}
 		return formatMarkdownTable(v)
+	case "json":
+		p.eat("of")
+		v, e := p.atom()
+		if e != nil {
+			return nil, e
+		}
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return nil, fmt.Errorf("json encoding failed: %w", err)
+		}
+		p.lastType = TypeRef{Name: "text"}
+		return string(raw), nil
 	}
 	if n, e := strconv.ParseFloat(t.text, 64); e == nil {
 		if math.IsNaN(n) || math.IsInf(n, 0) {

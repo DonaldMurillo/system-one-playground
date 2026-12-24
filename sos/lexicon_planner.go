@@ -8,10 +8,11 @@ import (
 )
 
 var (
-	lexDisqualComplexRe = regexp.MustCompile(`(?i)\b(?:or|nor|neither|unless|except|excluding|overwrite|delete|wipe|nuke|email|slack|google\s+sheets|trim|uppercase|lowercase|title\s+case|running\s+sum|earliest|latest|untouched|unchanged|separately|both|for\s+any\s+row|update\s+the|command\s+line|ask\s+the\s+user|interactively|prompt|watch\s+the|sqlite|database|https?://|environment\s+variable|disk\s+space|markdown|summary\s+table|reconcile|discrepancies|tax\s+rate|percent|streamlined|template)\b`)
+	lexDisqualComplexRe = regexp.MustCompile(`(?i)\b(?:or|nor|neither|unless|except|excluding|overwrite|delete|wipe|nuke|email|slack|google\s+sheets|trim|uppercase|lowercase|title\s+case|running\s+sum|earliest|latest|untouched|unchanged|separately|both|for\s+any\s+row|update\s+the|command[\s-]+line|ask\s+the\s+user|interactively|prompt|watch\s+the|sqlite|postgres(?:ql)?|database|https?://|environment\s+variable|disk\s+space|markdown|summary\s+table|reconcile|discrepancies|tax\s+rate|percent|discount|streamlined|template|run_history|append\s+a\s+json|last\s+\d+\s+run|deduplicate)\b`)
 	lexRoundDecimalsRe  = regexp.MustCompile(`(?i)\b(?:to\s+)?(\$NUM\d+|zero|one|two|three|four|five|six)\s+decimal(?:\s+places?|s)?\b`)
 	lexByFieldRe        = regexp.MustCompile(`(?i)\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	lexFieldEqStrRe     = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|equals?|is\s+equal\s+to|matches)\s+\$STR(\d+)\b`)
+	lexFieldEqEnumRe    = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|equals?|set\s+to)\s+(high|medium|low|critical|urgent|error|warn|warning|info|debug|paid|unpaid|open|closed|pending|completed|refunded|active|north|south|east|west)\b`)
 	lexHaveStatusStrRe  = regexp.MustCompile(`(?i)\b(?:have|has|with)\s+(?:the\s+)?(status|priority|region|level|tier|state)\s+\$STR(\d+)\b`)
 	lexAssignedStrRe    = regexp.MustCompile(`(?i)\b(?:assigned\s+to|owned\s+by)\s+\$STR(\d+)\b`)
 	lexContainsStrRe    = regexp.MustCompile(`(?i)\b(?:containing|contains|mentioning|mentions|including|includes|with\s+the\s+word|that\s+mention)\s+\$STR(\d+)\b`)
@@ -177,6 +178,9 @@ func (ctx *lexiconPlanCtx) tryComposeNode(text string) (role string, lines []str
 			if r, l, ms, rsn, ok := ctx.tryLexiconSave(text, mask, norm); ok {
 				return r, l, ms, rsn, true
 			}
+		}
+		if r, l, ms, rsn, ok := ctx.tryLexiconReadAndFilter(text, mask, norm); ok {
+			return r, l, ms, rsn, true
 		}
 		return "", nil, nil, "", false
 	}
@@ -575,9 +579,9 @@ func (ctx *lexiconPlanCtx) tryLexiconFilterCount(text string, mask NeuralMask, n
 }
 
 func (ctx *lexiconPlanCtx) tryLexiconReadAndFilter(text string, mask NeuralMask, norm string) (string, []string, []SemanticMatch, string, bool) {
-	mRead, okRead := matchLexiconConcept(norm, "io.read")
+	mRead, _ := matchLexiconConcept(norm, "io.read")
 	mKeep, okKeep := matchLexiconConcept(norm, "collection.filter_keep")
-	if !okRead || !okKeep {
+	if !okKeep {
 		return "", nil, nil, "", false
 	}
 	if _, hasOther := matchAnyLexiconConcept(norm, "aggregate.max", "aggregate.min", "aggregate.average", "aggregate.sum", "aggregate.count", "collection.unique", "collection.sort_asc", "collection.sort_desc", "collection.group", "collection.copy", "control.loop_skip", "control.loop_stop"); hasOther {
@@ -593,10 +597,30 @@ func (ctx *lexiconPlanCtx) tryLexiconReadAndFilter(text string, mask NeuralMask,
 		return "", nil, nil, "", false
 	}
 
-	matches := append([]SemanticMatch{mRead, mKeep}, condMatches...)
+	matches := append(compactMatches(mRead, mKeep), condMatches...)
 	lines := []string{
 		fmt.Sprintf("read %s as %s called %s", fileLit, fileFmt, colName),
 		fmt.Sprintf("keep %s where %s", colName, strings.Join(conds, " and ")),
+	}
+	if mSave, hasSave := matchLexiconConcept(norm, "io.save"); hasSave {
+		dstFile, dstFmt := "", ""
+		for _, lit := range mask.Strings {
+			if lit == fileLit {
+				continue
+			}
+			if f, _ := inferFileFormatAndStem(lit); f != "" {
+				dstFile, dstFmt = lit, f
+				break
+			}
+		}
+		if dstFile == "" {
+			return "", nil, nil, "", false
+		}
+		if dstFmt == "lines of json" {
+			dstFmt = "json"
+		}
+		matches = append(matches, mSave)
+		lines = append(lines, fmt.Sprintf("save %s as %s in %s", colName, dstFmt, dstFile))
 	}
 	return "lexicon.read_filter", lines, matches,
 		fmt.Sprintf("lexicon composed read %s + filter (%s)", colName, strings.Join(conds, " and ")),
@@ -636,7 +660,7 @@ func extractGroundedFilterConditions(norm string, mask NeuralMask, schema []stri
 		}
 	}
 
-	// 2. Explicit `<field> is $STRk` or `have the <field> $STRk`.
+	// 2. Explicit `<field> is $STRk`, `<field> set to <enum>`, or `have the <field> $STRk`.
 	for _, sub := range lexFieldEqStrRe.FindAllStringSubmatch(norm, -1) {
 		idx, err := strconv.Atoi(sub[2])
 		if err != nil || idx < 0 || idx >= len(mask.Strings) {
@@ -646,6 +670,13 @@ func extractGroundedFilterConditions(norm string, mask NeuralMask, schema []stri
 		if schemaHasField(schema, field) {
 			mEq, _ := matchLexiconConcept(norm, "comparison.equal")
 			add(fmt.Sprintf("%s is %s", field, mask.Strings[idx]), mEq)
+		}
+	}
+	for _, sub := range lexFieldEqEnumRe.FindAllStringSubmatch(norm, -1) {
+		field := resolveFieldAlias(sub[1], schema)
+		if schemaHasField(schema, field) {
+			mEq, _ := matchLexiconConcept(norm, "comparison.equal")
+			add(fmt.Sprintf("%s is %q", field, strings.ToLower(sub[2])), mEq)
 		}
 	}
 	for _, sub := range lexHaveStatusStrRe.FindAllStringSubmatch(norm, -1) {

@@ -349,7 +349,13 @@ button:focus-visible,select:focus-visible,input:focus-visible { outline:2px soli
 .ig-badge-needs-info { background: #3d1d24; color: #f28b9c; border: 1px solid #753040; }
 .ig-badge-subjective { background: #2f1f3d; color: #d3a6f8; border: 1px solid #593875; }
 .ig-badge-muted { background: var(--panel); color: var(--text-dim); border: 1px solid var(--border); }
-.ig-stage { font-family: var(--mono); font-size: 10px; color: var(--text-faint); margin-left: auto; }
+.ig-stage { font-family: var(--mono); font-size: 10px; color: var(--text-faint); margin-left: auto; padding: 1px 6px; border-radius: 4px; border: 1px solid transparent; }
+.ig-stage-lexicon { background: #1a2d2f; color: #7ad7e0; border-color: #2c5559; }
+.ig-stage-domain { background: #232a3e; color: #9db8f8; border-color: #36456b; }
+.ig-stage-multiline { background: #2a213b; color: #c7a6f8; border-color: #4b396c; }
+.ig-stage-graph, .ig-stage-pass1 { background: #193226; color: #7cd6a3; border-color: #2b5a42; }
+.ig-matches { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.ig-match { font-family: var(--mono); font-size: 10px; padding: 1px 6px; border-radius: 999px; background: #192a2e; color: #8ad6dd; border: 1px solid #2b4c53; }
 .ig-src { font-family: var(--mono); font-size: 12px; color: var(--text); margin: 3px 0; white-space: pre-wrap; }
 .ig-lowering { font-family: var(--mono); font-size: 11px; color: #9dc197; background: var(--panel); border-left: 2px solid #4e8a62; padding: 4px 8px; margin: 4px 0 0; white-space: pre-wrap; }
 .ig-msg { font-size: 11px; color: #f5c36c; margin: 4px 0 0; }

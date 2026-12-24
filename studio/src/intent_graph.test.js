@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeIntentPayload, intentGraphSteps, intentGraphEntities, intentNodeRelations, intentStatusBadge } from './intent_graph.js'
+import { normalizeIntentPayload, intentGraphSteps, intentGraphEntities, intentNodeRelations, intentNodeMatches, intentPlannerBadge, intentStatusBadge } from './intent_graph.js'
 
 test('normalizeIntentPayload extracts graph, summary, steps, entities, and relations', () => {
   const sample = {
@@ -33,4 +33,37 @@ test('normalizeIntentPayload extracts graph, summary, steps, entities, and relat
   assert.deepEqual(rels, [{ kind: 'flows_to', label: 'defines:budget' }])
   assert.equal(intentStatusBadge('needs_info').label, 'needs info')
   assert.equal(intentStatusBadge('unparsed').label, 'neural')
+})
+
+test('intentNodeMatches and intentPlannerBadge project Lexicon v3 provenance and zero-GGUF stages', () => {
+  const sample = {
+    intentGraph: {
+      version: 'intent-graph-v1',
+      nodes: [
+        {
+          id: 'step:1',
+          kind: 'step',
+          role: 'format.markdown_report',
+          line: 1,
+          status: 'settled',
+          trace: { stage: 'domain_planner', confidence: 1 },
+          matches: [
+            { concept: 'format.markdown_table', phrase: 'markdown table', definition: 'expr.markdown_table' },
+            { concept: 'collection.group', phrase: 'group', definition: 'stmt.group' },
+          ],
+        },
+      ],
+    },
+  }
+  const norm = normalizeIntentPayload(sample)
+  assert.equal(norm.summary.lexicon_matches, 2)
+  assert.equal(norm.summary.zero_neural, true)
+  const step = intentGraphSteps(norm.graph)[0]
+  assert.deepEqual(intentNodeMatches(step), [
+    { concept: 'format.markdown_table', phrase: 'markdown table', definition: 'expr.markdown_table' },
+    { concept: 'collection.group', phrase: 'group', definition: 'stmt.group' },
+  ])
+  assert.deepEqual(intentPlannerBadge(step.trace), { label: 'domain · 0s', cls: 'ig-stage-domain' })
+  assert.deepEqual(intentPlannerBadge({ stage: 'lexicon_planner' }), { label: 'lexicon · 0s', cls: 'ig-stage-lexicon' })
+  assert.deepEqual(intentPlannerBadge({ stage: 'multiline_planner' }), { label: 'multi-line · 0s', cls: 'ig-stage-multiline' })
 })

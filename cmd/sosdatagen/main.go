@@ -107,6 +107,7 @@ func generateDataset(outDir, benchPath string, trainCount, valCount int, seed in
 		{9, genV2MiniParagraph},
 		{18, genV5Office},
 		{25, genV6BlindOffice},
+		{28, genV7DomainWorkflows},
 	}
 	totalWeight := 0
 	for _, g := range generators {
@@ -2826,5 +2827,354 @@ func genV6BlindOffice(rng *rand.Rand) rawExample {
 		}
 	}
 }
+
+func genV7DomainWorkflows(rng *rand.Rand) rawExample {
+	switch rng.Intn(12) {
+	case 0: // env "<NAME>" default "<FALLBACK>"
+		envName := pick(rng, []string{"APP_ENV", "NODE_ENV", "LOG_LEVEL", "DEPLOY_ENV", "REGION_CODE"})
+		defVal := pick(rng, []string{"development", "staging", "info", "production", "us-west"})
+		varName := strings.ToLower(envName)
+		outFile := pick(rng, []string{"env_check.txt", "runtime_env.txt", "config_state.txt"})
+		if rng.Intn(2) == 0 {
+			tmpl := pick(rng, []string{
+				"Read the %s environment variable, defaulting to %s if unset, and print its value.",
+				"Check whether the %s environment variable is set (default %s) and display it.",
+			})
+			return rawExample{
+				tier: "v7_domain", category: "env_var_show",
+				english: fmt.Sprintf(tmpl, quoteLit(rng, envName), quoteLit(rng, defVal)),
+				kind:    "lower",
+				maskedSOS: []string{
+					fmt.Sprintf("make %s env $STR0 default $STR1", varName),
+					fmt.Sprintf("show %s", varName),
+				},
+			}
+		}
+		tmpl := pick(rng, []string{
+			"Check the %s environment variable with default %s and save it to %s.",
+			"Read environment variable %s defaulting to %s, then write it to %s.",
+		})
+		return rawExample{
+			tier: "v7_domain", category: "env_var_save",
+			english: fmt.Sprintf(tmpl, quoteLit(rng, envName), quoteLit(rng, defVal), quoteOrBareFile(rng, outFile)),
+			kind:    "lower",
+			maskedSOS: []string{
+				fmt.Sprintf("make %s env $STR0 default $STR1", varName),
+				fmt.Sprintf("save %s as text in $STR2", varName),
+			},
+		}
+
+	case 1: // markdown table of <expr> (grouped or flat)
+		inFile := pick(rng, csvFiles)
+		outFile := pick(rng, []string{"summary.md", "sales_report.md", "regional_summary.md", "overview.md"})
+		col := pick(rng, []string{"sales", "orders", "invoices"})
+		grpField := pick(rng, []string{"region", "status", "department"})
+		recs := map[string][]string{col: {"id", "customer", grpField, "total"}}
+		if rng.Intn(2) == 0 {
+			tmpl := pick(rng, []string{
+				"Read %s, group by %s, render a Markdown summary table, and save it to %s.",
+				"Load %s, group records by %s, format as a Markdown table, and write to %s.",
+			})
+			return rawExample{
+				tier: "v7_domain", category: "markdown_grouped", records: recs,
+				english: fmt.Sprintf(tmpl, quoteOrBareFile(rng, inFile), grpField, quoteOrBareFile(rng, outFile)),
+				kind:    "lower",
+				maskedSOS: []string{
+					"read $STR0 as csv called " + col,
+					fmt.Sprintf("group %s by %s called grouped", col, grpField),
+					"make md_table markdown table of grouped",
+					"save md_table as text in $STR1",
+				},
+			}
+		}
+		tmpl := pick(rng, []string{
+			"Generate a Markdown table from %s sorted by total descending and save it to %s.",
+			"Read %s, sort by total highest first, render a Markdown table, and write it to %s.",
+		})
+		return rawExample{
+			tier: "v7_domain", category: "markdown_flat", records: recs,
+			english: fmt.Sprintf(tmpl, quoteOrBareFile(rng, inFile), quoteOrBareFile(rng, outFile)),
+			kind:    "lower",
+			maskedSOS: []string{
+				"read $STR0 as csv called " + col,
+				"sort " + col + " by total descending",
+				"make md_table markdown table of " + col,
+				"save md_table as text in $STR1",
+			},
+		}
+
+	case 2: // merge <left> with <right> on <field> called <dst>
+		leftFile := pick(rng, jsonFiles)
+		rightFile := pick(rng, csvFiles)
+		outFile := pick(rng, []string{"reconciliation.json", "merged_records.json", "joined_output.json"})
+		keyField := pick(rng, []string{"id", "customer", "email"})
+		recs := map[string][]string{
+			"left_rows":  {keyField, "status", "total"},
+			"right_rows": {keyField, "status", "total"},
+		}
+		tmpl := pick(rng, []string{
+			"Read %s and %s, merge them on %s, and save the merged result to %s.",
+			"Compare %s with %s by matching records on %s and write the joined dataset to %s.",
+		})
+		return rawExample{
+			tier: "v7_domain", category: "merge_reconcile", records: recs,
+			english: fmt.Sprintf(tmpl, quoteOrBareFile(rng, leftFile), quoteOrBareFile(rng, rightFile), keyField, quoteOrBareFile(rng, outFile)),
+			kind:    "lower",
+			maskedSOS: []string{
+				"read $STR0 as json called left_rows",
+				"read $STR1 as csv called right_rows",
+				fmt.Sprintf("merge left_rows with right_rows on %s called merged", keyField),
+				"save merged as json in $STR2",
+			},
+		}
+
+	case 3: // unique by <field> in <list> record deduplication
+		inFile := pick(rng, jsonFiles)
+		outFile := pick(rng, []string{"clean_orders.json", "deduped.json", "unique_records.json"})
+		col := pick(rng, []string{"orders", "records", "tickets"})
+		keyField := pick(rng, []string{"id", "customer", "email"})
+		recs := map[string][]string{col: {keyField, "status", "total"}}
+		tmpl := pick(rng, []string{
+			"Read %s, deduplicate records by %s keeping the first occurrence, save to %s, and print how many duplicates were removed.",
+			"Load %s and remove duplicate entries sharing the same %s, write clean records to %s, and show the removed count.",
+		})
+		return rawExample{
+			tier: "v7_domain", category: "dedupe_unique_by", records: recs,
+			english: fmt.Sprintf(tmpl, quoteOrBareFile(rng, inFile), keyField, quoteOrBareFile(rng, outFile)),
+			kind:    "lower",
+			maskedSOS: []string{
+				"read $STR0 as json called " + col,
+				"make orig_count count of " + col,
+				fmt.Sprintf("assign %s unique by %s in %s", col, keyField, col),
+				"make removed orig_count - count of " + col,
+				"save " + col + " as json in $STR1",
+				"show removed",
+			},
+		}
+
+	case 4: // Timestamp window + duration arithmetic (`minutes of (end_ts minus start_ts)`)
+		inFile := pick(rng, []string{"events.csv", "sessions.csv", "jobs.csv"})
+		outFile := pick(rng, []string{"recent_durations.csv", "event_minutes.csv", "durations.csv"})
+		days := pick(rng, []int{7, 14, 30, 60})
+		recs := map[string][]string{"events": {"id", "name", "start", "end"}}
+		tmpl := pick(rng, []string{
+			"Read %s, keep events starting within the last %d days, compute each event's duration in minutes, sort longest first, and save to %s.",
+			"Load %s, filter to start timestamps in the last %d days, calculate duration in minutes from start to end, sort descending, and write to %s.",
+		})
+		return rawExample{
+			tier: "v7_domain", category: "timestamp_duration", records: recs,
+			english: fmt.Sprintf(tmpl, quoteOrBareFile(rng, inFile), days, quoteOrBareFile(rng, outFile)),
+			kind:    "lower",
+			maskedSOS: []string{
+				"read $STR0 as csv called events",
+				"keep events where start >= now minus $NUM0 days",
+				"for each row in events:",
+				"  read timestamp from start of row as RFC3339 called start_ts",
+				"  read timestamp from end of row as RFC3339 called end_ts",
+				"  set duration_minutes of row to round (minutes of (end_ts minus start_ts)) to 2 decimals",
+				"sort events by duration_minutes descending",
+				"save events as csv in $STR1",
+			},
+		}
+
+	case 5: // HTTP GET JSON + on failure recovery
+		url := pick(rng, []string{"https://jsonplaceholder.typicode.com/users", "https://api.example.com/v1/items", "https://api.github.com/repos/octocat/Hello-World"})
+		outFile := pick(rng, []string{"api_data.json", "users.json", "repo_meta.json"})
+		errFile := pick(rng, []string{"api_errors.log", "fetch_errors.log", "http_errors.txt"})
+		tmpl := pick(rng, []string{
+			"Fetch JSON from %s and save it to %s. If the request fails, log an error message to %s instead.",
+			"Make an HTTP GET JSON request to %s and write the response to %s, falling back to writing an error log in %s on failure.",
+		})
+		return rawExample{
+			tier: "v7_domain", category: "http_get_recover",
+			english: fmt.Sprintf(tmpl, url, quoteOrBareFile(rng, outFile), quoteOrBareFile(rng, errFile)),
+			kind:    "lower",
+			maskedSOS: []string{
+				"make api_data empty list",
+				"get JSON from $STR0 called api_data",
+				"  on failure:",
+				`    save "HTTP request failed" as text in $STR2`,
+				"    recover with empty list",
+				"save api_data as json in $STR1",
+			},
+		}
+
+	case 6: // Bounded folder watch + append log
+		folder := pick(rng, []string{"incoming", "inbox_drops", "uploads", "watch_dir"})
+		secs := pick(rng, []int{5, 10, 15, 30})
+		logFile := pick(rng, []string{"watch.log", "incoming_files.log", "drops.log"})
+		tmpl := pick(rng, []string{
+			"Watch folder %s for new files for %d seconds and append each file path to %s.",
+			"Monitor the %s directory for %d seconds and log every new file path to %s.",
+		})
+		return rawExample{
+			tier: "v7_domain", category: "watch_folder",
+			english: fmt.Sprintf(tmpl, quoteLit(rng, folder), secs, quoteOrBareFile(rng, logFile)),
+			kind:    "lower",
+			maskedSOS: []string{
+				"create folder $STR0 if missing",
+				"watch folder $STR0 called raw_changes",
+				"  without following symbolic links",
+				"listen to raw_changes for at most $NUM0 seconds then stop normally called changes",
+				"for each change from changes:",
+				`  make entry "{change.path}"`,
+				"  append entry to file $STR1",
+			},
+		}
+
+	case 7: // Timed file polling with wait for + stop loop
+		flagFile := pick(rng, []string{"status_flag.txt", "ready_flag.txt", "done.log"})
+		interval := pick(rng, []int{1, 2, 5})
+		timeout := pick(rng, []int{10, 20, 30})
+		tmpl := pick(rng, []string{
+			"Check whether file %s exists every %d seconds, stopping after %d seconds if it does not appear; when found read and show it.",
+			"Poll for %s every %d seconds with a %d second timeout, printing its contents once it appears.",
+		})
+		return rawExample{
+			tier: "v7_domain", category: "file_poll_wait",
+			english: fmt.Sprintf(tmpl, quoteOrBareFile(rng, flagFile), interval, timeout),
+			kind:    "lower",
+			maskedSOS: []string{
+				"make found false",
+				"make elapsed 0",
+				"while not found and elapsed < $NUM1:",
+				"  check whether file $STR0 exists called found",
+				"  when found:",
+				"    read $STR0 as text called contents",
+				"    show contents",
+				"    stop loop",
+				"  wait for $NUM0 seconds",
+				"  assign elapsed elapsed + $NUM0",
+			},
+		}
+
+	case 8: // CLI command/option script
+		flag := pick(rng, []string{"region", "status", "owner"})
+		defVal := pick(rng, []string{"west", "paid", "alice"})
+		inFile := pick(rng, csvFiles)
+		outFile := pick(rng, []string{"filtered.csv", "region_sales.csv", "cli_out.csv"})
+		recs := map[string][]string{"rows": {"id", "customer", flag, "total"}}
+		tmpl := pick(rng, []string{
+			"Accept a --%s command-line option defaulting to %s, filter %s to rows matching it, show the count, and save to %s.",
+			"Build a CLI command with option --%s default %s that filters %s by %s, prints the count, and saves to %s.",
+		})
+		var eng string
+		if strings.Count(tmpl, "%s") == 4 {
+			eng = fmt.Sprintf(tmpl, flag, quoteLit(rng, defVal), quoteOrBareFile(rng, inFile), quoteOrBareFile(rng, outFile))
+		} else {
+			eng = fmt.Sprintf(tmpl, flag, quoteLit(rng, defVal), quoteOrBareFile(rng, inFile), flag, quoteOrBareFile(rng, outFile))
+		}
+		return rawExample{
+			tier: "v7_domain", category: "cli_option_command", records: recs,
+			english: eng,
+			kind:    "lower",
+			maskedSOS: []string{
+				"command run:",
+				fmt.Sprintf("  option %s as text default $STR0", flag),
+				fmt.Sprintf("  make filter_%s %s", flag, flag),
+				"  read $STR1 as csv called rows",
+				fmt.Sprintf("  keep rows where item.%s is filter_%s", flag, flag),
+				"  show count of rows",
+				"  save rows as csv in $STR2",
+			},
+		}
+
+	case 9: // Local persistent JSONL state / run history (`json of {...}` + `take last N`)
+		inFile := pick(rng, jsonFiles)
+		histFile := pick(rng, []string{"run_history.jsonl", "job_runs.jsonl", "audit_runs.jsonl"})
+		stVal := pick(rng, []string{"open", "paid", "pending"})
+		lastN := pick(rng, []int{3, 5, 10})
+		recs := map[string][]string{"items": {"id", "status", "total"}}
+		tmpl := pick(rng, []string{
+			"Count records in %s with status %s, append a JSON line with timestamp and count to %s, then read it and show the last %d runs.",
+			"Read %s, count status %s rows, append a timestamped JSON record to %s, and print the latest %d entries.",
+		})
+		return rawExample{
+			tier: "v7_domain", category: "jsonl_run_history", records: recs,
+			english: fmt.Sprintf(tmpl, quoteOrBareFile(rng, inFile), quoteLit(rng, stVal), quoteOrBareFile(rng, histFile), lastN),
+			kind:    "lower",
+			maskedSOS: []string{
+				"read $STR0 as json called items",
+				"keep items where status is $STR1",
+				"make item_count count of items",
+				"format now as RFC3339 called run_ts",
+				`make run_entry json of {"timestamp": run_ts, "status": "ok", "count": item_count}`,
+				`append run_entry + "\n" to file $STR2`,
+				"read $STR2 as lines of json called history",
+				"take last $NUM0 items from history called recent_runs",
+				"show recent_runs",
+			},
+		}
+
+	case 10: // Batch percentage tax or discount with rounding
+		inFile := pick(rng, csvFiles)
+		recs := map[string][]string{"sales": {"id", "customer", "total"}}
+		if rng.Intn(2) == 0 {
+			pct := pick(rng, []int{5, 8, 10})
+			factor := 1.0 + float64(pct)/100.0
+			return rawExample{
+				tier: "v7_domain", category: "batch_tax", records: recs,
+				english: fmt.Sprintf("Take total amounts from %s, add a %d percent tax to each record, and round to 2 decimal places.", quoteOrBareFile(rng, inFile), pct),
+				kind:    "lower",
+				maskedSOS: []string{
+					"read $STR0 as csv called sales",
+					"for each row in sales:",
+					fmt.Sprintf("  set total of row to round (total of row * %g) to $NUM1 decimals", factor),
+					"show sales",
+				},
+			}
+		}
+		pct := pick(rng, []int{10, 15, 20})
+		factor := 1.0 - float64(pct)/100.0
+		return rawExample{
+			tier: "v7_domain", category: "batch_discount", records: recs,
+			english: fmt.Sprintf("Take the totals in %s, apply a %d percent discount to each, and round to 2 decimal places.", quoteOrBareFile(rng, inFile), pct),
+			kind:    "lower",
+			maskedSOS: []string{
+				"read $STR0 as csv called sales",
+				"for each row in sales:",
+				fmt.Sprintf("  set total of row to round (total of row * %g) to $NUM1 decimals", factor),
+				"show sales",
+			},
+		}
+
+	default: // Honest capability / safety / System One boundary cases
+		switch rng.Intn(4) {
+		case 0:
+			db := pick(rng, []string{"SQLite database task_history.db", "PostgreSQL database prod_ops", "MySQL analytics database"})
+			return rawExample{
+				tier: "v7_domain", category: "needs_info_sql_db",
+				english: fmt.Sprintf("Open our %s, insert a new run record, and query the latest 5 rows.", db),
+				kind:    "needs_info",
+				reason:  "SQL database engines (SQLite, PostgreSQL, MySQL) are not built into local SysOneScript; use a local JSON or JSONL file for persistent state",
+			}
+		case 1:
+			inFile := pick(rng, csvFiles)
+			return rawExample{
+				tier: "v7_domain", category: "needs_info_direct_overwrite",
+				english: fmt.Sprintf("Filter %s and overwrite %s directly in place without creating a backup.", quoteOrBareFile(rng, inFile), quoteOrBareFile(rng, inFile)),
+				kind:    "needs_info",
+				reason:  "destructive in-place overwrite without backups requires explicit confirmation or a separate destination filename",
+			}
+		case 2:
+			inFile := pick(rng, []string{"notes.txt", "meeting_notes.txt", "transcript.txt"})
+			return rawExample{
+				tier: "v7_domain", category: "runtime_judgment_prose",
+				english: fmt.Sprintf("Open %s, extract all key action items mentioned in the text, and write a bulleted summary.", quoteOrBareFile(rng, inFile)),
+				kind:    "runtime_judgment",
+				reason:  "extracting key action items from free-form prose requires a declared System One runtime judgment criterion",
+			}
+		default:
+			inFile := pick(rng, csvFiles)
+			return rawExample{
+				tier: "v7_domain", category: "needs_info_vague_cleanup",
+				english: fmt.Sprintf("Go through %s and automatically clean up any weird or broken rows without asking for rules.", quoteOrBareFile(rng, inFile)),
+				kind:    "needs_info",
+				reason:  "specify exact rules for what counts as broken or invalid and how matching rows should be handled",
+			}
+		}
+	}
+}
+
 
 

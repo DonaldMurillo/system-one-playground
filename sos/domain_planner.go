@@ -2,28 +2,34 @@ package sos
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 )
 
 var (
-	domWatchFolderRe      = regexp.MustCompile(`(?i)\bwatch\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_/-]*)\s+folder\b`)
+	domWatchFolderRe      = regexp.MustCompile(`(?i)\bwatch\s+(?:the\s+)?(\.?/?[A-Za-z_][A-Za-z0-9_./-]*)\s+(?:folder|directory)\b`)
 	domDurationSecsRe     = regexp.MustCompile(`(?i)(?:\$DUR\d+|\$NUM\d+\s+seconds?\b|\b\d+\s+seconds?\b)`)
 	domPollEveryRe        = regexp.MustCompile(`(?i)\bcheck\s+whether\s+(?:the\s+)?file\s+\$STR(\d+)\s+exists\s+every\s+(\$DUR\d+|\$NUM\d+\s+seconds?|\d+\s+seconds?)\b`)
 	domPollTimeoutRe      = regexp.MustCompile(`(?i)\b(?:more\s+than|after|for\s+at\s+most|within)\s+(\$DUR\d+|\$NUM\d+\s+seconds?|\d+\s+seconds?)\b`)
 	domMergeOnFieldRe     = regexp.MustCompile(`(?i)\b(?:on|by)\s+(?:their\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s+field|\s+name)?\b`)
 	domEnvVarNameRe       = regexp.MustCompile(`\b([A-Z][A-Z0-9_]{2,})\s+environment\s+variable\b`)
 	domEnvDefaultRe       = regexp.MustCompile(`(?i)\bdefaulting\s+to\s+([A-Za-z0-9_.-]+|\$STR\d+)\b`)
-	domPercentTaxRe       = regexp.MustCompile(`(?i)\badd\s+(?:an?\s+)?(\$NUM\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|\d+(?:\.\d+)?)\s*(?:percent|%)\s+(?:tax|fee|markup|rate)\b`)
+	domPercentTaxRe       = regexp.MustCompile(`(?i)\b(?:add|apply|subtract|take\s+off)\s+(?:an?\s+)?(\$NUM\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|\d+(?:\.\d+)?)\s*(?:percent|%)\s+(tax|fee|markup|rate|discount)\b`)
 	domGroupByFieldRe     = regexp.MustCompile(`(?i)\bgroup\b[^.!?\n]*\bby\s+(?:their\s+)?(?:assigned\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
 	domSubjectiveTextRe   = regexp.MustCompile(`(?i)\b(?:extract\s+all\s+key\s+action\s+items|key\s+action\s+items|bulleted\s+summary|summarize\s+(?:the\s+)?(?:notes|document|article|text))\b`)
-	domMissingReportDstRe = regexp.MustCompile(`(?i)\bsave\s+(?:them|it|the\s+\w+)\s+to\s+a\s+report\b`)
+	domMissingReportDstRe = regexp.MustCompile(`(?i)\b(?:save\s+(?:them|it|the\s+(?:\w+\s+){1,2})(?:to|into)\s+a\s+(?:report|text\s+file|json\s+file|csv\s+file|new\s+file)|save\s+the\s+(?:result|output|summary|merged\s+data)(?:\s+as\s+a\s+(?:json|csv|text)\s+file)?(?:\s*[.!])?$)`)
 	domMissingPrimaryRe   = regexp.MustCompile(`(?i)\b(?:attempt|try)\s+to\s+(?:load|read|open)\s+the\s+primary\s+(?:configuration|config)\s+file\b`)
 	domDeleteOldFilesRe   = regexp.MustCompile(`(?i)\bdelete\s+(?:all\s+|any\s+)?(?:temporary\s+|old\s+)?(?:logs?|files?)\s+older\s+than\b`)
 	domInteractiveCLIRe   = regexp.MustCompile(`(?i)\b(?:passed\s+on\s+the\s+command\s+line|ask\s+the\s+user\s+to\s+type)\b`)
+	domVagueIntervalRe    = regexp.MustCompile(`(?i)\bevery\s+(?:few|several|couple\s+of)\s+(?:seconds?|minutes?)\b`)
+	domCLIOptionFlagRe    = regexp.MustCompile(`(?i)--([A-Za-z][A-Za-z0-9_-]*)\s+(?:command[\s-]+line\s+)?(?:option|flag|argument)\b`)
+	domCLIDefaultStrRe    = regexp.MustCompile(`(?i)\bdefaults?\s+to\s+\$STR(\d+)\b`)
+	domLastNRunsRe        = regexp.MustCompile(`(?i)\b(?:last|latest|most\s+recent)\s+(\$NUM\d+|\d+|one|two|three|four|five|ten)\s+(?:run\s+)?(?:records?|entries?|runs?)\b`)
+	domSingleFallbackRe   = regexp.MustCompile(`(?i)\b(?:try|attempt)\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)\s+\$STR(\d+)\b[^.!?\n]*\bfall\s*back\s+to\s+(?:(?:reading|loading|opening)\s+)?\$STR(\d+)\b`)
 	domLastNDaysRe        = regexp.MustCompile(`(?i)\b(?:within\s+the\s+)?last\s+(\$NUM\d+|\d+)\s+days?\b`)
-	domDurationWordsRe    = regexp.MustCompile(`(?i)\b(?:how\s+many\s+minutes|minutes\s+it\s+lasted|duration)\b`)
+	domDurationWordsRe    = regexp.MustCompile(`(?i)\b(?:how\s+many\s+minutes|minutes\s+it\s+lasted|duration\s+in\s+minutes|duration)\b`)
 	domRegionFilterRe     = regexp.MustCompile(`(?i)\bin\s+the\s+([A-Za-z][A-Za-z0-9_-]*)\s+region\b`)
 	domStatusFilterRe     = regexp.MustCompile(`(?i)\b(completed|paid|pending|open|closed|refunded|failed|cancelled|canceled|active)\s+(?:orders?|sales?|records?|items?|tickets?|rows?|entries?)\b`)
 	domPriorityFilterRe   = regexp.MustCompile(`(?i)\b(high|medium|low)[-\s]priority\b`)
@@ -31,8 +37,9 @@ var (
 
 // planDomainWorkflows extends IntentGraph.Plan beyond basic tabular office
 // scripts to wire existing SOS engine capabilities (HTTP, folder watching,
-// polling timers, multi-file merge, Markdown tables, env vars, batch math,
-// grouped bucket counts) and honest System One / capability / safety triage.
+// polling timers, CLI options, local JSONL state, deduplication, multi-file
+// merge, Markdown tables, env vars, batch math, grouped bucket counts) and
+// honest System One / capability / safety triage.
 func (g *IntentGraph) planDomainWorkflows(nodes *[]*semNode, dir string) {
 	if nodes == nil || len(*nodes) == 0 {
 		return
@@ -47,77 +54,110 @@ func (g *IntentGraph) planDomainWorkflows(nodes *[]*semNode, dir string) {
 		mask := MaskEnglishLiterals(n.text)
 		norm := normalizeEnglishClause(mask.Masked)
 
-		// 1. HTTP JSON fetch + error recovery (Cat 11).
+		// 1. Honest missing-destination / safety / System One guards BEFORE emitting incomplete pipelines.
+		if planDomainGapsEarly(g, nd, n.text, mask, norm) {
+			continue
+		}
+
+		// 2. CLI command/option script (Cat 17).
+		if lines, matches, reason, ok := planCLIOptionWorkflow(n.text, mask, norm, dir); ok {
+			if settlePlannedNode(g, n, nd, "cli.command_option", lines, matches, reason) {
+				continue
+			}
+		}
+
+		// 3. Local persistent JSONL run history / state log (Cat 19).
+		if lines, matches, reason, ok := planLocalJSONLHistoryWorkflow(n.text, mask, norm, dir); ok {
+			if settlePlannedNode(g, n, nd, "state.jsonl_history", lines, matches, reason) {
+				continue
+			}
+		}
+
+		// 4. Single-line resilient read fallback with summary (Cat 9).
+		if lines, matches, reason, ok := planSingleLineFallbackWorkflow(n.text, mask, norm, dir); ok {
+			if settlePlannedNode(g, n, nd, "io.read_fallback", lines, matches, reason) {
+				continue
+			}
+		}
+
+		// 5. Single-line record deduplication (Cat 6).
+		if lines, matches, reason, ok := planDeduplicateWorkflow(n.text, mask, norm, dir); ok {
+			if settlePlannedNode(g, n, nd, "collection.deduplicate", lines, matches, reason) {
+				continue
+			}
+		}
+
+		// 6. HTTP JSON fetch + error recovery (Cat 11).
 		if lines, matches, reason, ok := planHTTPWorkflow(n.text, mask, norm); ok {
 			if settlePlannedNode(g, n, nd, "network.http_fetch", lines, matches, reason) {
 				continue
 			}
 		}
 
-		// 2. Folder watching & live stream monitoring (Cat 12).
+		// 7. Folder watching & live stream monitoring (Cat 12).
 		if lines, matches, reason, ok := planFileWatchWorkflow(n.text, mask, norm); ok {
 			if settlePlannedNode(g, n, nd, "stream.watch_folder", lines, matches, reason) {
 				continue
 			}
 		}
 
-		// 3. Timed file polling loop (Cat 13).
+		// 8. Timed file polling loop (Cat 13).
 		if lines, matches, reason, ok := planFilePollWorkflow(n.text, mask, norm); ok {
 			if settlePlannedNode(g, n, nd, "time.file_poll", lines, matches, reason) {
 				continue
 			}
 		}
 
-		// 4. Multi-file merge / reconciliation (Cat 15).
+		// 9. Multi-file merge / reconciliation (Cat 15).
 		if lines, matches, reason, ok := planMultiFileMerge(n.text, mask, norm, dir); ok {
 			if settlePlannedNode(g, n, nd, "collection.merge", lines, matches, reason) {
 				continue
 			}
 		}
 
-		// 5. Grouped Markdown report generation (Cat 16).
+		// 10. Markdown report generation (grouped or flat) (Cat 16).
 		if lines, matches, reason, ok := planMarkdownReport(n.text, mask, norm, dir); ok {
 			if settlePlannedNode(g, n, nd, "format.markdown_report", lines, matches, reason) {
 				continue
 			}
 		}
 
-		// 6. Environment variable + working directory system check (Cat 18).
+		// 11. Environment variable + working directory system check (Cat 18).
 		if lines, matches, reason, ok := planEnvAndSystemWorkflow(n.text, mask, norm); ok {
 			if settlePlannedNode(g, n, nd, "system.env_check", lines, matches, reason) {
 				continue
 			}
 		}
 
-		// 7. Batch percentage / tax adjustment with rounding (Cat 7).
+		// 12. Batch percentage / tax / discount adjustment with rounding (Cat 7).
 		if lines, matches, reason, ok := planTaxOrPercentBatch(n.text, mask, norm, dir); ok {
 			if settlePlannedNode(g, n, nd, "math.batch_percent", lines, matches, reason) {
 				continue
 			}
 		}
 
-		// 8. Grouped bucket count summary (Cat 10).
+		// 13. Grouped bucket count summary (Cat 10).
 		if lines, matches, reason, ok := planGroupAndCountPerBucket(n.text, mask, norm, dir); ok {
 			if settlePlannedNode(g, n, nd, "collection.group_count", lines, matches, reason) {
 				continue
 			}
 		}
 
-		// 9. Date/timestamp window filter + duration calculation (Cat 14).
+		// 14. Date/timestamp window filter + duration calculation (Cat 14).
 		if lines, matches, reason, ok := planEventDurationWorkflow(n.text, mask, norm, dir); ok {
 			if settlePlannedNode(g, n, nd, "time.event_duration", lines, matches, reason) {
 				continue
 			}
 		}
 
-		// 10. Compound read + schema-grounded filter + aggregate (Cat 1).
+		// 15. Compound read + schema-grounded filter + aggregate (Cat 1).
 		if lines, matches, reason, ok := planReadFilterAggregate(n.text, mask, norm, dir); ok {
 			if settlePlannedNode(g, n, nd, "collection.filter_aggregate", lines, matches, reason) {
 				continue
 			}
 		}
 
-		// 11. Honest System One / safety / underspecified filename triage (Cats 3, 4, 5, 9, 17).
+		// 16. Remaining honest System One / safety / underspecified filename triage.
 		if planDomainGaps(g, nd, n.text, mask, norm) {
 			continue
 		}
@@ -377,23 +417,36 @@ func planMarkdownReport(text string, mask NeuralMask, norm, dir string) ([]strin
 		return nil, nil, "", false
 	}
 	sub := domGroupByFieldRe.FindStringSubmatch(norm)
-	if len(sub) != 2 {
-		return nil, nil, "", false
+	if len(sub) == 2 {
+		groupField := resolveFieldAlias(sub[1], schema)
+		if !schemaHasField(schema, groupField) {
+			return nil, nil, "", false
+		}
+		mGrp, _ := matchLexiconConcept(norm, "collection.group")
+		groupedVar := srcStem + "_by_" + groupField
+		lines := append(parentFolderLines(dstLit),
+			fmt.Sprintf("read %s as %s called %s", srcLit, srcFmt, srcStem),
+			fmt.Sprintf("group %s by %s called %s", srcStem, groupField, groupedVar),
+			fmt.Sprintf("make md_table markdown table of %s", groupedVar),
+			fmt.Sprintf(`make md_report "# %s Summary\n\n" + md_table`, strings.ToUpper(srcStem[:1])+srcStem[1:]),
+			fmt.Sprintf("save md_report as text in %s", dstLit),
+		)
+		return lines, compactMatches(mMD, mGrp), fmt.Sprintf("planned Markdown summary report grouped by %s saved to %s", groupField, dstLit), true
 	}
-	groupField := resolveFieldAlias(sub[1], schema)
-	if !schemaHasField(schema, groupField) {
-		return nil, nil, "", false
-	}
-	mGrp, _ := matchLexiconConcept(norm, "collection.group")
-	groupedVar := srcStem + "_by_" + groupField
-	lines := []string{
+	lines := append(parentFolderLines(dstLit),
 		fmt.Sprintf("read %s as %s called %s", srcLit, srcFmt, srcStem),
-		fmt.Sprintf("group %s by %s called %s", srcStem, groupField, groupedVar),
-		fmt.Sprintf("make md_table markdown table of %s", groupedVar),
+	)
+	if strings.Contains(norm, "top ") {
+		if nf := findNumericOrNamedField(norm, schema); nf != "" {
+			lines = append(lines, fmt.Sprintf("sort %s by %s descending", srcStem, nf))
+		}
+	}
+	lines = append(lines,
+		fmt.Sprintf("make md_table markdown table of %s", srcStem),
 		fmt.Sprintf(`make md_report "# %s Summary\n\n" + md_table`, strings.ToUpper(srcStem[:1])+srcStem[1:]),
 		fmt.Sprintf("save md_report as text in %s", dstLit),
-	}
-	return lines, compactMatches(mMD, mGrp), fmt.Sprintf("planned Markdown summary report grouped by %s saved to %s", groupField, dstLit), true
+	)
+	return lines, compactMatches(mMD), fmt.Sprintf("planned Markdown table report from %s saved to %s", srcLit, dstLit), true
 }
 
 func planEnvAndSystemWorkflow(text string, mask NeuralMask, norm string) ([]string, []SemanticMatch, string, bool) {
@@ -433,6 +486,7 @@ func planEnvAndSystemWorkflow(text string, mask NeuralMask, norm string) ([]stri
 	lines = append(lines, `list entries in folder "." called cwd_entries`)
 	lines = append(lines, fmt.Sprintf(`make env_report "%s=" + %s + "\nentries={count of cwd_entries}"`, envName, varName))
 	if dstFile != "" {
+		lines = append(lines, parentFolderLines(dstFile)...)
 		lines = append(lines, fmt.Sprintf("save env_report as text in %s", dstFile))
 	} else {
 		lines = append(lines, "show env_report")
@@ -443,7 +497,7 @@ func planEnvAndSystemWorkflow(text string, mask NeuralMask, norm string) ([]stri
 
 func planTaxOrPercentBatch(text string, mask NeuralMask, norm, dir string) ([]string, []SemanticMatch, string, bool) {
 	sub := domPercentTaxRe.FindStringSubmatch(norm)
-	if len(sub) != 2 {
+	if len(sub) != 3 {
 		return nil, nil, "", false
 	}
 	pctStr := resolveMaskedNumberToken(sub[1], mask)
@@ -474,7 +528,13 @@ func planTaxOrPercentBatch(text string, mask NeuralMask, norm, dir string) ([]st
 	if field == "" {
 		return nil, nil, "", false
 	}
+	kind := strings.ToLower(sub[2])
 	factor := 1.0 + pct/100.0
+	sign := "+"
+	if kind == "discount" {
+		factor = 1.0 - pct/100.0
+		sign = "-"
+	}
 	expr := fmt.Sprintf("%s of row * %g", field, factor)
 	var matches []SemanticMatch
 	if mRound, hasRound := matchLexiconConcept(norm, "text.round"); hasRound {
@@ -491,7 +551,7 @@ func planTaxOrPercentBatch(text string, mask NeuralMask, norm, dir string) ([]st
 		fmt.Sprintf("  set %s of row to %s", field, expr),
 		fmt.Sprintf("show %s", srcStem),
 	}
-	return lines, matches, fmt.Sprintf("planned batch +%g%% rate adjustment on %s.%s", pct, srcStem, field), true
+	return lines, matches, fmt.Sprintf("planned batch %s%g%% %s adjustment on %s.%s", sign, pct, kind, srcStem, field), true
 }
 
 func planGroupAndCountPerBucket(text string, mask NeuralMask, norm, dir string) ([]string, []SemanticMatch, string, bool) {
@@ -783,3 +843,265 @@ func resolveMaskedNumberToken(tok string, mask NeuralMask) string {
 	}
 	return ""
 }
+
+// parentFolderLines emits `create folders through "<dir>"` for any destination
+// file literal containing a subdirectory path, deduplicated in order.
+func parentFolderLines(fileLits ...string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, lit := range fileLits {
+		raw := strings.Trim(lit, `"`)
+		if raw == "" {
+			continue
+		}
+		dir := filepath.ToSlash(filepath.Dir(raw))
+		if dir == "" || dir == "." || dir == "/" || seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		out = append(out, fmt.Sprintf("create folders through %q", dir))
+	}
+	return out
+}
+
+func planDomainGapsEarly(g *IntentGraph, nd *IntentNode, text string, mask NeuralMask, norm string) bool {
+	if domVagueIntervalRe.MatchString(norm) {
+		msg := "specify an exact polling interval in seconds (for example, every 2 seconds) and timeout"
+		nd.Role = "time.file_poll"
+		nd.Status = IntentNeedsInfo
+		nd.Message = msg
+		nd.Trace = IntentTrace{Stage: "domain_planner", Confidence: 1.0, Reason: msg}
+		g.addPlannerGap(nd, "vague_poll_interval", msg)
+		return true
+	}
+	if domMissingReportDstRe.MatchString(norm) {
+		// Check whether an explicit output filename exists beyond input files.
+		inputFiles := 0
+		totalFiles := 0
+		for _, lit := range mask.Strings {
+			if f, _ := inferFileFormatAndStem(lit); f != "" {
+				totalFiles++
+				if f != "text" {
+					inputFiles++
+				}
+			}
+		}
+		// Trigger needs_info if every named file is an input (or zero files named).
+		if totalFiles == 0 || totalFiles == inputFiles {
+			msg := "specify destination filename and format (csv, json, or text) for the output file"
+			nd.Role = "io.write"
+			nd.Status = IntentNeedsInfo
+			nd.Message = msg
+			nd.Trace = IntentTrace{Stage: "domain_planner", Confidence: 1.0, Reason: msg}
+			g.addPlannerGap(nd, "missing_output_filename", msg)
+			return true
+		}
+	}
+	return false
+}
+
+func planCLIOptionWorkflow(text string, mask NeuralMask, norm, dir string) ([]string, []SemanticMatch, string, bool) {
+	flagSub := domCLIOptionFlagRe.FindStringSubmatch(text)
+	if len(flagSub) != 2 {
+		return nil, nil, "", false
+	}
+	flagName := strings.ReplaceAll(strings.ToLower(flagSub[1]), "-", "_")
+	if !isSafeVarName(flagName) {
+		return nil, nil, "", false
+	}
+	defLit := `""`
+	if dsub := domCLIDefaultStrRe.FindStringSubmatch(norm); len(dsub) == 2 {
+		if idx, err := strconv.Atoi(dsub[1]); err == nil && idx >= 0 && idx < len(mask.Strings) {
+			defLit = mask.Strings[idx]
+		}
+	}
+
+	var srcLit, srcFmt, srcStem, dstLit, dstFmt string
+	var schema []string
+	for _, lit := range mask.Strings {
+		f, st := inferFileFormatAndStem(lit)
+		if f == "" || !isSafeVarName(st) {
+			continue
+		}
+		if srcLit == "" && f != "text" {
+			if sc := peekLocalFileSchema(dir, lit); len(sc) > 0 {
+				srcLit, srcFmt, srcStem, schema = lit, f, st, sc
+				continue
+			}
+		}
+		if dstLit == "" && lit != srcLit {
+			dstLit, dstFmt = lit, f
+		}
+	}
+	if srcLit == "" || len(schema) == 0 {
+		return nil, nil, "", false
+	}
+	field := resolveFieldAlias(flagName, schema)
+	if !schemaHasField(schema, field) {
+		return nil, nil, "", false
+	}
+
+	filterVar := "filter_" + flagName
+	lines := []string{
+		"command run:",
+		fmt.Sprintf("  option %s as text default %s", flagName, defLit),
+		fmt.Sprintf("  make %s %s", filterVar, flagName),
+	}
+	for _, pl := range parentFolderLines(dstLit) {
+		lines = append(lines, "  "+pl)
+	}
+	lines = append(lines,
+		fmt.Sprintf("  read %s as %s called %s", srcLit, srcFmt, srcStem),
+		fmt.Sprintf("  keep %s where item.%s is %s", srcStem, field, filterVar),
+	)
+	if strings.Contains(norm, "count") {
+		lines = append(lines, fmt.Sprintf("  show count of %s", srcStem))
+	}
+	if dstLit != "" {
+		if dstFmt == "" || dstFmt == "lines of json" {
+			dstFmt = "csv"
+		}
+		lines = append(lines, fmt.Sprintf("  save %s as %s in %s", srcStem, dstFmt, dstLit))
+	} else if !strings.Contains(norm, "count") {
+		lines = append(lines, fmt.Sprintf("  show %s", srcStem))
+	}
+	mFilter, _ := matchLexiconConcept(norm, "collection.filter_keep")
+	return lines, compactMatches(mFilter), fmt.Sprintf("planned CLI command with --%s option filtering %s", flagName, srcLit), true
+}
+
+func planLocalJSONLHistoryWorkflow(text string, mask NeuralMask, norm, dir string) ([]string, []SemanticMatch, string, bool) {
+	if !strings.Contains(norm, "append") && !strings.Contains(norm, "run_history") && !strings.Contains(norm, "history") {
+		return nil, nil, "", false
+	}
+	var srcLit, srcFmt, srcStem, histLit string
+	var schema []string
+	for _, lit := range mask.Strings {
+		f, st := inferFileFormatAndStem(lit)
+		if f == "" || !isSafeVarName(st) {
+			continue
+		}
+		if strings.HasSuffix(strings.ToLower(lit), `.jsonl"`) && strings.Contains(strings.ToLower(lit), "history") {
+			histLit = lit
+			continue
+		}
+		if srcLit == "" && f != "text" {
+			if sc := peekLocalFileSchema(dir, lit); len(sc) > 0 {
+				srcLit, srcFmt, srcStem, schema = lit, f, st, sc
+			}
+		} else if histLit == "" && strings.HasSuffix(strings.ToLower(lit), `.jsonl"`) {
+			histLit = lit
+		}
+	}
+	if srcLit == "" || histLit == "" {
+		return nil, nil, "", false
+	}
+	lastN := "5"
+	if sub := domLastNRunsRe.FindStringSubmatch(norm); len(sub) == 2 {
+		if n := parseSmallCountWord(sub[1], mask); n != "" {
+			lastN = n
+		}
+	}
+	conds, condMatches := extractGroundedFilterConditions(norm, mask, schema)
+
+	lines := append(parentFolderLines(histLit),
+		fmt.Sprintf("read %s as %s called %s", srcLit, srcFmt, srcStem),
+	)
+	if len(conds) > 0 {
+		lines = append(lines, fmt.Sprintf("keep %s where %s", srcStem, strings.Join(conds, " and ")))
+	}
+	lines = append(lines,
+		fmt.Sprintf("make item_count count of %s", srcStem),
+		"format now as RFC3339 called run_ts",
+		`make run_entry json of {"timestamp": run_ts, "status": "ok", "count": item_count}`,
+		fmt.Sprintf(`append run_entry + "\n" to file %s`, histLit),
+		fmt.Sprintf("read %s as lines of json called history", histLit),
+		fmt.Sprintf("take last %s items from history called recent_runs", lastN),
+		"show recent_runs",
+	)
+	mCount, _ := matchLexiconConcept(norm, "aggregate.count")
+	return lines, append(compactMatches(mCount), condMatches...), fmt.Sprintf("planned local JSONL run history append and tail-%s on %s", lastN, histLit), true
+}
+
+func planSingleLineFallbackWorkflow(text string, mask NeuralMask, norm, dir string) ([]string, []SemanticMatch, string, bool) {
+	sub := domSingleFallbackRe.FindStringSubmatch(norm)
+	if len(sub) != 3 {
+		return nil, nil, "", false
+	}
+	i1, err1 := strconv.Atoi(sub[1])
+	i2, err2 := strconv.Atoi(sub[2])
+	if err1 != nil || err2 != nil || i1 < 0 || i2 < 0 || i1 >= len(mask.Strings) || i2 >= len(mask.Strings) {
+		return nil, nil, "", false
+	}
+	primary, fallback := mask.Strings[i1], mask.Strings[i2]
+	fmt1, _ := inferFileFormatAndStem(primary)
+	fmt2, stem2 := inferFileFormatAndStem(fallback)
+	if fmt1 == "" || fmt2 == "" || !isSafeVarName(stem2) {
+		return nil, nil, "", false
+	}
+	schema := peekLocalFileSchema(dir, fallback)
+	metricField := findNumericOrNamedField(norm, schema)
+	raw1 := strings.Trim(primary, `"`)
+	raw2 := strings.Trim(fallback, `"`)
+
+	lines := []string{
+		fmt.Sprintf("make source_file %s", primary),
+		fmt.Sprintf("read %s as %s called %s", primary, fmt1, stem2),
+		"  on failure:",
+		fmt.Sprintf("    show %q", fmt.Sprintf("%s not found; falling back to %s", raw1, raw2)),
+		fmt.Sprintf("    assign source_file %s", fallback),
+		fmt.Sprintf("    read %s as %s called %s", fallback, fmt2, stem2),
+		"    recover",
+		`show "Loaded: {source_file}"`,
+	}
+	if metricField != "" && (strings.Contains(norm, "total") || strings.Contains(norm, "sum") || strings.Contains(norm, "revenue")) {
+		lines = append(lines, fmt.Sprintf("show sum of %s in %s", metricField, stem2))
+	} else {
+		lines = append(lines, fmt.Sprintf("show count of %s", stem2))
+	}
+	mRead, _ := matchLexiconConcept(norm, "io.read")
+	return lines, compactMatches(mRead), fmt.Sprintf("planned single-line fallback read (%s -> %s)", primary, fallback), true
+}
+
+func planDeduplicateWorkflow(text string, mask NeuralMask, norm, dir string) ([]string, []SemanticMatch, string, bool) {
+	if !strings.Contains(norm, "deduplicate") && !strings.Contains(norm, "remove duplicate") {
+		return nil, nil, "", false
+	}
+	var srcLit, srcFmt, srcStem, dstLit, dstFmt string
+	var schema []string
+	for _, lit := range mask.Strings {
+		f, st := inferFileFormatAndStem(lit)
+		if f == "" || !isSafeVarName(st) {
+			continue
+		}
+		if srcLit == "" && f != "text" {
+			if sc := peekLocalFileSchema(dir, lit); len(sc) > 0 {
+				srcLit, srcFmt, srcStem, schema = lit, f, st, sc
+				continue
+			}
+		}
+		if dstLit == "" && lit != srcLit && f != "text" {
+			dstLit, dstFmt = lit, f
+		}
+	}
+	if srcLit == "" || dstLit == "" {
+		return nil, nil, "", false
+	}
+	keyField := "id"
+	if sub := mlDedupeByFieldRe.FindStringSubmatch(norm); len(sub) == 2 {
+		cand := resolveFieldAlias(sub[1], schema)
+		if len(schema) == 0 || schemaHasField(schema, cand) {
+			keyField = cand
+		}
+	}
+	lines := append(parentFolderLines(dstLit),
+		fmt.Sprintf("read %s as %s called %s", srcLit, srcFmt, srcStem),
+		fmt.Sprintf("make original_count count of %s", srcStem),
+		fmt.Sprintf("assign %s unique by %s in %s", srcStem, keyField, srcStem),
+		fmt.Sprintf("make removed_count original_count - count of %s", srcStem),
+		fmt.Sprintf("save %s as %s in %s", srcStem, dstFmt, dstLit),
+		`show "Duplicates removed: {removed_count}"`,
+	)
+	mUnique, _ := matchLexiconConcept(norm, "collection.unique")
+	return lines, compactMatches(mUnique), fmt.Sprintf("planned record deduplication of %s by %s to %s", srcLit, keyField, dstLit), true
+}
+
