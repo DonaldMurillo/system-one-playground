@@ -108,10 +108,45 @@ function formatIntentGraphReport(graphPayload, planBrief) {
   return lines.join('\n')
 }
 
+function isValidConnectorName(name) {
+  return /^[a-z][a-z0-9_-]{0,47}$/.test(String(name || '').trim())
+}
+
+function buildDryRunArgs(scriptRelativePath, scriptArgs = []) {
+  const args = ['run', '--dry-run', scriptRelativePath]
+  if (Array.isArray(scriptArgs) && scriptArgs.length > 0) {
+    args.push('--', ...scriptArgs)
+  }
+  return args
+}
+
+function buildRefineArgs(scriptRelativePath, instruction, options = {}) {
+  const args = ['refine', scriptRelativePath, String(instruction || '').trim()]
+  if (options.dryRun) args.push('--dry-run')
+  if (options.apply) args.push('--apply')
+  return args
+}
+
+function buildConnectorAddArgs(name, specSource, options = {}) {
+  const args = ['connector', 'add', String(name || '').trim(), String(specSource || '').trim()]
+  if (options.baseUrl && String(options.baseUrl).trim()) {
+    args.push('--base-url', String(options.baseUrl).trim())
+  }
+  if (options.secret && String(options.secret).trim()) {
+    args.push('--secret', String(options.secret).trim())
+  }
+  return args
+}
+
 module.exports = {
   CUSTOM_ANSWER_VALUE,
   actionableQuestions,
   buildQuestionQuickPickItems,
   formatPlanSummary,
   formatIntentGraphReport,
+  isValidConnectorName,
+  buildDryRunArgs,
+  buildRefineArgs,
+  buildConnectorAddArgs,
 }
+

@@ -392,3 +392,24 @@ button:focus-visible,select:focus-visible,input:focus-visible { outline:2px soli
 .ig-book-file { font-family: var(--mono); font-size: 11px; padding: 3px 7px; border-radius: 4px; background: var(--panel); border: 1px solid var(--border); color: var(--text); }
 
 
+
+/* Wave 9: Dry-Run, Refine bar, HTML/SVG previews & OpenAPI Connectors */
+.refine-inline { display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; flex: 1; min-width: 240px; }
+.refine-input { flex: 1; min-width: 180px; }
+.wf-card { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border, #333); border-radius: 6px; background: rgba(255,255,255,0.03); }
+.wf-card-title { font-weight: 600; font-size: 12px; margin-bottom: 6px; opacity: 0.9; }
+.wf-effects-list { margin: 0; padding-left: 18px; font-family: monospace; font-size: 12px; }
+.wf-previews { margin-top: 10px; display: flex; flex-direction: column; gap: 10px; }
+.wf-preview-card { border: 1px solid var(--border, #333); border-radius: 6px; padding: 8px; background: rgba(255,255,255,0.02); }
+.wf-preview-frame { width: 100%; height: 280px; border: 1px solid var(--border, #333); border-radius: 4px; background: #fff; }
+.wf-connectors { padding: 10px; display: flex; flex-direction: column; gap: 12px; }
+.wf-conn-head { display: flex; justify-content: space-between; align-items: center; }
+.wf-conn-list { display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+.wf-conn-card { border: 1px solid var(--border, #333); border-radius: 6px; padding: 8px 10px; }
+.wf-conn-meta { font-size: 11px; opacity: 0.75; margin-bottom: 6px; }
+.wf-conn-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.wf-action-chip { font-family: monospace; font-size: 11px; padding: 2px 6px; }
+.wf-conn-form { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border, #333); padding-top: 10px; }
+.wf-conn-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.wf-conn-spec { width: 100%; font-family: monospace; font-size: 11px; }
+.wf-status { font-size: 12px; opacity: 0.85; }

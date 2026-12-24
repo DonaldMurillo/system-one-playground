@@ -1081,19 +1081,76 @@ monaco.languages.registerHoverProvider('sos', {
   }
 })
 
-$('run').addEventListener('click', async () => {
+function renderDryRunEffects(effects, isDryRun) {
+  const host = $('dry-run-effects')
+  if (!host) return
+  if (!isDryRun && !(effects && effects.length)) {
+    host.hidden = true
+    host.textContent = ''
+    return
+  }
+  host.hidden = false
+  host.textContent = ''
+  const title = document.createElement('div')
+  title.className = 'wf-card-title'
+  title.textContent = `Dry-Run Preview · ${(effects || []).length} planned effect(s) (no files written)`
+  host.append(title)
+  if (!effects || !effects.length) {
+    const empty = document.createElement('p')
+    empty.textContent = 'No mutating file or network effects.'
+    host.append(empty)
+    return
+  }
+  const ul = document.createElement('ul')
+  ul.className = 'wf-effects-list'
+  for (const eff of effects) {
+    const li = document.createElement('li')
+    li.textContent = `Ln ${eff.line} [${eff.kind}] ${eff.summary} — ${eff.target}`
+    ul.append(li)
+  }
+  host.append(ul)
+}
+
+function renderHTMLPreviews(previews) {
+  const host = $('html-previews')
+  if (!host) return
+  if (!previews || !previews.length) {
+    host.hidden = true
+    host.textContent = ''
+    return
+  }
+  host.hidden = false
+  host.textContent = ''
+  for (const p of previews) {
+    const card = document.createElement('div')
+    card.className = 'wf-preview-card'
+    const hdr = document.createElement('div')
+    hdr.className = 'wf-card-title'
+    hdr.textContent = `Preview · ${p.path}`
+    const frame = document.createElement('iframe')
+    frame.className = 'wf-preview-frame'
+    frame.setAttribute('sandbox', '')
+    frame.srcdoc = p.content
+    card.append(hdr, frame)
+    host.append(card)
+  }
+}
+
+async function executeScript(dryRun = false) {
   if (projects && !projects.hasDocument()) return
   if (state.running) return
   if (activeProjectPath && !activeProjectPath.endsWith('.sos')) { showOutput('', 'Select a .sos file to run.'); return }
   if (projects?.hasUnsavedImports()) { showOutput('', 'Save other edited project files before running; imports are loaded from disk.'); return }
   const epoch = documentEpoch
   setRunning(true)
+  renderDryRunEffects([], false)
+  renderHTMLPreviews([])
   streamRenderEpoch++; streamHistory.clear(); streamStopErrors.clear(); streamCursor = 0
   renderStreams([])
   const started = performance.now()
   const tick = setInterval(() => {
     if (epoch !== documentEpoch) return
-    $('run-state').textContent = `running… ${((performance.now() - started) / 1000).toFixed(1)}s`
+    $('run-state').textContent = `${dryRun ? 'dry-run' : 'running'}… ${((performance.now() - started) / 1000).toFixed(1)}s`
     refreshStreams()
   }, 250)
   try {
@@ -1104,14 +1161,17 @@ $('run').addEventListener('click', async () => {
       source: editor.getValue(),
       commandPath: selection ? selection.commandPath : [],
       args: selection ? selection.args : JSON.parse($('arguments').value || '{}'),
-      timeoutMs: state.session ? state.session.defaultTimeoutMs : 30000
+      timeoutMs: state.session ? state.session.defaultTimeoutMs : 30000,
+      dryRun
     })
     clearInterval(tick)
     if (epoch !== documentEpoch) { setRunning(false); scheduleCheck(); return }
     const parts = []
     if (r.output) parts.push(r.output)
     if (r.stderr) parts.push(r.stderr)
-    showOutput(parts.join('\n') || (r.ok ? `(no output, ${r.steps} steps)` : ''), r.ok ? null : failureOutput(r.error))
+    showOutput(parts.join('\n') || (r.ok ? `(${dryRun ? 'dry-run ok' : 'no output'}, ${r.steps} steps)` : ''), r.ok ? null : failureOutput(r.error))
+    renderDryRunEffects(r.plannedEffects || [], Boolean(r.dryRun))
+    renderHTMLPreviews(r.previews || [])
     renderTraces(r.traces, r.usage)
     streamRenderEpoch++; streamHistory.clear()
     renderStreams(r.streams || [], r.streamEvents || [])
@@ -1136,7 +1196,7 @@ $('run').addEventListener('click', async () => {
     }
     if (r.diagnostics) setMarkers(r.diagnostics)
     setRunning(false, r.ok ? 'ok' : 'error')
-    $('run-state').textContent = r.ok ? `ok · ${r.steps} steps · ${Math.round(r.durationMs)} ms` : 'failed'
+    $('run-state').textContent = r.ok ? `${dryRun ? 'dry-run ok' : 'ok'} · ${r.steps} steps · ${Math.round(r.durationMs)} ms` : 'failed'
   } catch (e) {
     clearInterval(tick)
     if (epoch !== documentEpoch) { setRunning(false); scheduleCheck(); return }
@@ -1144,7 +1204,103 @@ $('run').addEventListener('click', async () => {
     showOutput('', e.kind ? `${e.kind}: ${e.message}` : e.message)
     setRunning(false, 'error')
   }
-})
+}
+
+$('run').addEventListener('click', () => executeScript(false))
+if ($('dry-run')) $('dry-run').addEventListener('click', () => executeScript(true))
+
+async function runRefine(apply) {
+  const input = $('refine-input')
+  const instruction = input ? input.value.trim() : ''
+  if (!instruction) { showOutput('', 'Enter a refinement instruction in English first.'); return }
+  try {
+    const r = await api('/api/refine', { source: editor.getValue(), instruction })
+    if (!r.ok) { showOutput('', r.error || 'Refinement failed.'); return }
+    const header = `Applied ${(r.changes || []).length} refinement(s):\n` + (r.changes || []).map(c => `  - ${c}`).join('\n')
+    showOutput(`${header}\n\n${r.diff || ''}`, null)
+    if (apply && r.refined) {
+      editor.setValue(r.refined)
+      if (input) input.value = ''
+      scheduleCheck()
+    }
+  } catch (e) { showOutput('', e.message) }
+}
+if ($('refine-preview')) $('refine-preview').addEventListener('click', () => runRefine(false))
+if ($('refine-apply')) $('refine-apply').addEventListener('click', () => runRefine(true))
+if ($('refine-input')) $('refine-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') runRefine(true) })
+
+function renderConnectorList(connectors) {
+  const host = $('conn-list')
+  if (!host) return
+  host.textContent = ''
+  if (!connectors || !connectors.length) {
+    host.textContent = 'No OpenAPI connectors installed in sos_modules/ yet.'
+    return
+  }
+  for (const c of connectors) {
+    const card = document.createElement('div')
+    card.className = 'wf-conn-card'
+    const title = document.createElement('div')
+    title.className = 'wf-card-title'
+    title.textContent = `${c.name} (${c.modulePath}) · ${c.baseUrl}`
+    const meta = document.createElement('div')
+    meta.className = 'wf-conn-meta'
+    meta.textContent = `auth=${c.authKind}${(c.secrets || []).length ? ` · secret=${c.secrets.join(', ')}` : ''}`
+    const actionsWrap = document.createElement('div')
+    actionsWrap.className = 'wf-conn-actions'
+    for (const act of c.actions || []) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'btn wf-action-chip'
+      btn.textContent = `${c.name}.${act}`
+      btn.title = 'Insert connector call into editor'
+      btn.addEventListener('click', () => {
+        const cur = editor.getValue()
+        const imp = `import "${c.modulePath}" as ${c.name}`
+        const snippet = `${cur.includes(imp) ? '' : imp + '\n'}call ${c.name}.${act} called ${act}_result\nshow ${act}_result\n`
+        editor.setValue(cur ? `${cur.trimEnd()}\n${snippet}` : snippet)
+      })
+      actionsWrap.append(btn)
+    }
+    card.append(title, meta, actionsWrap)
+    host.append(card)
+  }
+}
+
+async function refreshConnectors() {
+  try {
+    const res = await fetch('/api/connectors', { headers: { 'X-Studio-Token': TOKEN } })
+    const data = await res.json()
+    if (data.ok) renderConnectorList(data.connectors || [])
+  } catch { /* ignore */ }
+}
+if ($('conn-refresh')) $('conn-refresh').addEventListener('click', refreshConnectors)
+const connTab = document.querySelector('[data-tab="connectors"]')
+if (connTab) connTab.addEventListener('click', refreshConnectors)
+if ($('conn-form')) {
+  $('conn-form').addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const status = $('conn-status')
+    if (status) status.textContent = 'Installing…'
+    try {
+      const r = await api('/api/connectors', {
+        name: $('conn-name').value.trim(),
+        spec: $('conn-spec').value,
+        baseUrl: $('conn-base-url').value.trim(),
+        secretName: $('conn-secret').value.trim()
+      })
+      if (!r.ok) {
+        if (status) status.textContent = r.error || 'Import failed'
+        return
+      }
+      if (status) status.textContent = `Installed ${r.modulePath} (${r.actionCount} actions)`
+      $('conn-spec').value = ''
+      renderConnectorList(r.connectors || [])
+    } catch (err) {
+      if (status) status.textContent = err.message
+    }
+  })
+}
 
 $('stop').addEventListener('click', async () => {
   try { await api('/api/cancel', {}) } catch { /* already finished */ }

@@ -66,6 +66,9 @@
 	,"onCommand:sysonescript.plan"
 	,"onCommand:sysonescript.splitBook"
 	,"onCommand:sysonescript.intentGraph"
+	,"onCommand:sysonescript.dryRun"
+	,"onCommand:sysonescript.refine"
+	,"onCommand:sysonescript.importConnector"
   ],
   "main": "./extension.js",
   "files": [
@@ -250,6 +253,24 @@
         "command": "sysonescript.intentGraph",
         "title": "SysOneScript: Inspect Intent Graph",
         "shortTitle": "Intent Graph",
+        "category": "SysOneScript"
+      },
+      {
+        "command": "sysonescript.dryRun",
+        "title": "SysOneScript: Dry-Run File (Preview Effects)",
+        "shortTitle": "Dry-Run",
+        "category": "SysOneScript"
+      },
+      {
+        "command": "sysonescript.refine",
+        "title": "SysOneScript: Refine Script in Plain English",
+        "shortTitle": "Refine",
+        "category": "SysOneScript"
+      },
+      {
+        "command": "sysonescript.importConnector",
+        "title": "SysOneScript: Import OpenAPI Connector",
+        "shortTitle": "Import Connector",
         "category": "SysOneScript"
       },
       {
@@ -459,6 +480,16 @@
           "command": "sysonescript.splitBook",
           "when": "resourceLangId == sos",
           "group": "navigation@5"
+        },
+        {
+          "command": "sysonescript.dryRun",
+          "when": "resourceLangId == sos",
+          "group": "navigation@6"
+        },
+        {
+          "command": "sysonescript.refine",
+          "when": "resourceLangId == sos",
+          "group": "navigation@7"
         }
       ],
       "explorer/context": [
@@ -466,6 +497,11 @@
           "command": "sysonescript.runFile",
           "when": "resourceExtname == .sos",
           "group": "navigation@1"
+        },
+        {
+          "command": "sysonescript.dryRun",
+          "when": "resourceExtname == .sos",
+          "group": "navigation@1_5"
         },
         {
           "command": "sysonescript.debugFile",
@@ -518,6 +554,17 @@
         {
           "command": "sysonescript.intentGraph",
           "when": "editorLangId == sos"
+        },
+        {
+          "command": "sysonescript.dryRun",
+          "when": "editorLangId == sos"
+        },
+        {
+          "command": "sysonescript.refine",
+          "when": "editorLangId == sos"
+        },
+        {
+          "command": "sysonescript.importConnector"
         },
         {
           "command": "sysonescript.runProject"

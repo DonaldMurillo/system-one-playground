@@ -105,6 +105,8 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("/api/plan", s.guard(s.handlePlan))
 	mux.HandleFunc("/api/plan/apply", s.guard(s.handlePlanApply))
 	mux.HandleFunc("/api/plan/split", s.guard(s.handlePlanSplit))
+	mux.HandleFunc("/api/refine", s.guard(s.handleRefine))
+	mux.HandleFunc("/api/connectors", s.guard(s.handleConnectors))
 	mux.HandleFunc("/api/run", s.guard(s.handleRun))
 	mux.HandleFunc("/api/cancel", s.guard(s.handleCancel))
 	mux.HandleFunc("/api/streams", s.guard(s.handleStreams))
@@ -347,6 +349,7 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 		TimeoutMs   int64          `json:"timeoutMs"`
 		Args        map[string]any `json:"args"`
 		CommandPath []string       `json:"commandPath"`
+		DryRun      bool           `json:"dryRun"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
@@ -409,6 +412,7 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 		"durationMs":  time.Since(started).Milliseconds(),
 		"diagnostics": diagnostics,
 		"runId":       runID,
+		"dryRun":      req.DryRun,
 	}
 	if program == nil {
 		resp["error"] = map[string]string{"kind": "parse", "message": "source did not parse"}
@@ -432,6 +436,7 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 		Model:       req.Model,
 		Args:        req.Args,
 		CommandPath: req.CommandPath,
+		DryRun:      req.DryRun,
 		Stdout:      &stdout,
 		Stderr:      &stderr,
 		MaxSteps:    defaultMaxSteps,
@@ -464,6 +469,13 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 	if result != nil {
 		resp["traces"] = result.Traces[:min(len(result.Traces), maxTraces)]
 		resp["usage"] = result.Usage
+		if len(result.PlannedEffects) > 0 || req.DryRun {
+			effects := result.PlannedEffects
+			if effects == nil {
+				effects = []sos.PlannedEffect{}
+			}
+			resp["plannedEffects"] = effects
+		}
 		if result.Analysis != nil {
 			resp["analysis"] = result.Analysis
 			resp["diagnostics"] = result.Analysis.Diagnostics
@@ -498,6 +510,11 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 			resp["variables"] = result.Variables
 			if result.Traces != nil {
 				resp["traces"] = result.Traces
+			}
+		}
+		if !req.DryRun {
+			if previews := collectRecentHTMLPreviews(runDir, started.Add(-1*time.Second)); len(previews) > 0 {
+				resp["previews"] = previews
 			}
 		}
 	}
