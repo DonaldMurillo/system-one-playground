@@ -97,7 +97,7 @@ html, body {
 #editor-host { flex: 1; min-width: 0; background: #14161a; }
 
 #side {
-  width: 400px;
+  width: clamp(440px, 36vw, 560px);
   flex: none;
   display: flex;
   flex-direction: column;
@@ -106,7 +106,14 @@ html, body {
   min-height: 0;
 }
 
-#tabs { display: flex; border-bottom: 1px solid var(--border); flex: none; }
+#tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+  flex: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+#tabs::-webkit-scrollbar { display: none; }
 
 .tab {
   background: none;
@@ -114,7 +121,9 @@ html, body {
   border-bottom: 2px solid transparent;
   color: var(--text-dim);
   font: inherit;
-  padding: 6px 12px;
+  font-size: 12px;
+  padding: 6px 9px;
+  white-space: nowrap;
   cursor: pointer;
 }
 .tab:hover { color: var(--text); }

@@ -68,6 +68,8 @@ type server struct {
 	vocabCache          map[string]*vocabCacheEntry
 	index               *packageIndex
 	interpretationCache *sos.InterpretationCache
+	neuralPath          string
+	neuralTr            sos.NeuralTranslator
 }
 
 // pkgIndex lazily builds the bounded local package index for the workspace.
@@ -145,6 +147,12 @@ func (s *server) handleMessage(body []byte) (bool, error) {
 		s.sosAnalyze(msg.ID, msg.Params)
 	case "sos/intentGraph":
 		s.sosIntentGraph(msg.ID, msg.Params)
+	case "sos/plan":
+		s.sosPlan(msg.ID, msg.Params)
+	case "sos/planApply":
+		s.sosPlanApply(msg.ID, msg.Params)
+	case "sos/planSplit":
+		s.sosPlanSplit(msg.ID, msg.Params)
 	case "sos/vocabulary":
 		s.sosVocabulary(msg.ID, msg.Params)
 	case "initialize":

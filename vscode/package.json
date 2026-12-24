@@ -63,11 +63,15 @@
 	,"onCommand:sysonescript.moduleOpen"
 	,"onCommand:sysonescript.moduleCheck"
 	,"onCommand:sysonescript.moduleDoctor"
+	,"onCommand:sysonescript.plan"
+	,"onCommand:sysonescript.splitBook"
+	,"onCommand:sysonescript.intentGraph"
   ],
   "main": "./extension.js",
   "files": [
     "extension.js",
     "lsp-client.js",
+    "plan.js",
     "project.js",
     "semantic.js",
     "streams.js",
@@ -84,7 +88,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "check": "node --check extension.js && node --check lsp-client.js && node --check project.js && node --check semantic.js && node --check streams.js && node --check streams-server.js && node --check test/*.js",
+    "check": "node --check extension.js && node --check lsp-client.js && node --check plan.js && node --check project.js && node --check semantic.js && node --check streams.js && node --check streams-server.js && node --check test/*.js",
     "test": "node --test test/*.test.js",
     "prepackage": "node test/build-runtime.js",
     "package": "pnpm exec vsce package --no-dependencies --allow-unused-files-pattern",
@@ -228,6 +232,24 @@
         "command": "sysonescript.analyze",
         "title": "SysOneScript: Analyze Document",
         "shortTitle": "Analyze",
+        "category": "SysOneScript"
+      },
+      {
+        "command": "sysonescript.plan",
+        "title": "SysOneScript: Plan Script (Who / What / Where / How)",
+        "shortTitle": "Plan",
+        "category": "SysOneScript"
+      },
+      {
+        "command": "sysonescript.splitBook",
+        "title": "SysOneScript: Split Book-Style Script into Focused Files",
+        "shortTitle": "Split Script",
+        "category": "SysOneScript"
+      },
+      {
+        "command": "sysonescript.intentGraph",
+        "title": "SysOneScript: Inspect Intent Graph",
+        "shortTitle": "Intent Graph",
         "category": "SysOneScript"
       },
       {
@@ -427,6 +449,16 @@
           "command": "sysonescript.explainFile",
           "when": "resourceLangId == sos",
           "group": "navigation@3"
+        },
+        {
+          "command": "sysonescript.plan",
+          "when": "resourceLangId == sos",
+          "group": "navigation@4"
+        },
+        {
+          "command": "sysonescript.splitBook",
+          "when": "resourceLangId == sos",
+          "group": "navigation@5"
         }
       ],
       "explorer/context": [
@@ -473,6 +505,18 @@
         },
         {
           "command": "sysonescript.analyze",
+          "when": "editorLangId == sos"
+        },
+        {
+          "command": "sysonescript.plan",
+          "when": "editorLangId == sos"
+        },
+        {
+          "command": "sysonescript.splitBook",
+          "when": "editorLangId == sos"
+        },
+        {
+          "command": "sysonescript.intentGraph",
           "when": "editorLangId == sos"
         },
         {

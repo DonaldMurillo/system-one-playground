@@ -53,6 +53,10 @@ func peekLocalFileSchema(dir, quotedPath string) []string {
 	if err != nil || strings.HasPrefix(checkRel, "..") {
 		return nil
 	}
+	ext := strings.ToLower(filepath.Ext(target))
+	if ext == ".xlsx" {
+		return peekXLSXHeaders(target)
+	}
 	f, err := os.Open(target)
 	if err != nil {
 		return nil
@@ -64,7 +68,6 @@ func peekLocalFileSchema(dir, quotedPath string) []string {
 	}
 	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
 
-	ext := strings.ToLower(filepath.Ext(target))
 	switch ext {
 	case ".csv":
 		r := csv.NewReader(bytes.NewReader(raw))

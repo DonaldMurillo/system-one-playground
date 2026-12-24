@@ -33,10 +33,10 @@ var semanticForms = []struct {
 	{"collect-ref", `^collect (them|it|those|these|ones) by (.+?) called ([A-Za-z_]\w*)$`},
 	{"collect", `^collect (\w+) by (.+?) called ([A-Za-z_]\w*)$`},
 	{"group-ref", `^group (them|it|those|these|ones) by (.+?) called ([A-Za-z_]\w*)$`},
-	{"read-load", `^load ("(?:[^"\\]|\\.)*") as (json|text|lines of json|csv) (?:called|into) ([A-Za-z_]\w*)$`},
-	{"read-into", `^read ("(?:[^"\\]|\\.)*") as (json|text|lines of json|csv) into ([A-Za-z_]\w*)$`},
-	{"save-write", `^write (.+) as (json|text|csv) to ("(?:[^"\\]|\\.)*")$`},
-	{"save-store", `^store (.+) as (json|text|csv) (?:in|to) ("(?:[^"\\]|\\.)*")$`},
+	{"read-load", `^load ("(?:[^"\\]|\\.)*") as (json|text|lines of json|csv|xlsx) (?:called|into) ([A-Za-z_]\w*)$`},
+	{"read-into", `^read ("(?:[^"\\]|\\.)*") as (json|text|lines of json|csv|xlsx) into ([A-Za-z_]\w*)$`},
+	{"save-write", `^write (.+) as (json|text|csv|xlsx) to ("(?:[^"\\]|\\.)*")$`},
+	{"save-store", `^store (.+) as (json|text|csv|xlsx) (?:in|to) ("(?:[^"\\]|\\.)*")$`},
 	{"output-table", `^(?:display|emit|print) (.+ as table(?: with .+)?)$`},
 }
 

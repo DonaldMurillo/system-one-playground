@@ -1591,6 +1591,8 @@ func inferFileFormatAndStem(quotedPath string) (format string, stem string) {
 		format = "lines of json"
 	case ".csv":
 		format = "csv"
+	case ".xlsx":
+		format = "xlsx"
 	case ".txt", ".log", ".md":
 		format = "text"
 	default:

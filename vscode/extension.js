@@ -7,6 +7,7 @@ const vscode = require('vscode')
 const { LspClient } = require('./lsp-client')
 const { appendScriptArguments, compareVersions, discoverEntrypoints, findProjectRoot, parseVersionLine, preferredProjectRoot, readExternalModules, readHelpers, relativeScript, resolveProjectEntrypoint } = require('./project')
 const { decisionLensTitle, analyzedLineMatches } = require('./semantic')
+const { CUSTOM_ANSWER_VALUE, actionableQuestions, buildQuestionQuickPickItems, formatPlanSummary, formatIntentGraphReport } = require('./plan')
 const { StreamStore, canStopStream, timeSummary, traceLine } = require('./streams')
 const { StreamControlServer } = require('./streams-server')
 
@@ -1309,6 +1310,176 @@ async function canonicalizeAnalyzedLine(uriString, oneBasedLine, source, canonic
   extensionState.semanticLensEmitter?.fire()
 }
 
+async function planActiveDocument() {
+  const editor = vscode.window.activeTextEditor
+  const document = editor?.document
+  if (!document || !isSysOneScript(document)) {
+    vscode.window.showInformationMessage('Open a .sos file before asking SysOneScript to plan it.')
+    return
+  }
+  const version = document.version
+  try {
+    await ensureDocument(document)
+    const res = await request('sos/plan', { textDocument: { uri: document.uri.toString() } })
+    const plan = res?.plan
+    if (!plan) {
+      vscode.window.showWarningMessage('SysOneScript planner returned no brief.')
+      return
+    }
+    extensionState.output.appendLine('')
+    extensionState.output.appendLine(formatPlanSummary(plan))
+    extensionState.output.show(true)
+
+    if (plan.book_nudge?.triggered) {
+      const n = plan.book_nudge.suggested_files?.length || plan.book_nudge.job_count || 0
+      const choice = await vscode.window.showInformationMessage(
+        `Book-style script detected (${plan.book_nudge.job_count} separate jobs). Split into ${n} focused .sos files?`,
+        `Split into ${n} files`,
+        'Keep single file'
+      )
+      if (choice === `Split into ${n} files`) {
+        await splitBookActiveDocument()
+      }
+      return
+    }
+
+    const qs = actionableQuestions(plan)
+    if (!qs.length) {
+      const action = await vscode.window.showInformationMessage(
+        plan.summary || 'Ready to run locally in 0.0s.',
+        'Run File',
+        'Inspect Intent Graph'
+      )
+      if (action === 'Run File') await vscode.commands.executeCommand('sysonescript.runFile')
+      else if (action === 'Inspect Intent Graph') await inspectIntentGraphActiveDocument()
+      return
+    }
+
+    const answers = {}
+    for (let i = 0; i < qs.length; i++) {
+      const q = qs[i]
+      const picked = await vscode.window.showQuickPick(buildQuestionQuickPickItems(q), {
+        title: `SysOneScript Plan (${i + 1}/${qs.length}) · ${String(q.dimension || 'plan').toUpperCase()}`,
+        placeHolder: q.prompt,
+        ignoreFocusOut: true,
+      })
+      if (!picked) {
+        vscode.window.showInformationMessage('SysOneScript planning cancelled.')
+        return
+      }
+      if (picked.value === CUSTOM_ANSWER_VALUE) {
+        const custom = await vscode.window.showInputBox({
+          title: `Custom Answer · ${String(q.dimension || 'plan').toUpperCase()}`,
+          prompt: q.prompt,
+          value: q.default || '',
+          ignoreFocusOut: true,
+        })
+        if (!custom || !custom.trim()) {
+          vscode.window.showInformationMessage('SysOneScript planning cancelled.')
+          return
+        }
+        answers[q.id] = custom.trim()
+      } else {
+        answers[q.id] = picked.value
+      }
+    }
+
+    const appliedRes = await request('sos/planApply', {
+      textDocument: { uri: document.uri.toString() },
+      answers,
+    })
+    if (!appliedRes || typeof appliedRes.source !== 'string') {
+      vscode.window.showWarningMessage('SysOneScript could not synthesize an updated script.')
+      return
+    }
+    if (document.version !== version) {
+      vscode.window.showWarningMessage('The document changed while planning; run Plan again to apply cleanly.')
+      return
+    }
+    const fullRange = new vscode.Range(
+      document.positionAt(0),
+      document.positionAt(document.getText().length)
+    )
+    const ok = await editor.edit(builder => builder.replace(fullRange, appliedRes.source), {
+      undoStopBefore: true,
+      undoStopAfter: true,
+    })
+    if (!ok) {
+      vscode.window.showErrorMessage('VS Code rejected the plan update.')
+      return
+    }
+    extensionState.semanticAnalyses.delete(document.uri.toString())
+    extensionState.semanticLensEmitter?.fire()
+    if (appliedRes.plan) {
+      extensionState.output.appendLine('')
+      extensionState.output.appendLine(formatPlanSummary(appliedRes.plan))
+    }
+    if (appliedRes.plan?.ready_to_run) {
+      const next = await vscode.window.showInformationMessage(
+        'Plan applied — script is ready to run locally in 0.0s.',
+        'Run File',
+        'Analyze'
+      )
+      if (next === 'Run File') await vscode.commands.executeCommand('sysonescript.runFile')
+      else if (next === 'Analyze') await analyzeActiveDocument()
+    } else {
+      vscode.window.showInformationMessage('Plan answers applied to your script.')
+    }
+  } catch (error) {
+    extensionState.output.appendLine(`Plan failed: ${error.message}`)
+    extensionState.output.show(true)
+    vscode.window.showErrorMessage(`SysOneScript plan failed: ${error.message}`)
+  }
+}
+
+async function splitBookActiveDocument() {
+  const document = vscode.window.activeTextEditor?.document
+  if (!document || !isSysOneScript(document)) {
+    vscode.window.showInformationMessage('Open a .sos file before splitting it.')
+    return
+  }
+  try {
+    await ensureDocument(document)
+    const res = await request('sos/planSplit', { textDocument: { uri: document.uri.toString() } })
+    const files = Array.isArray(res?.files) ? res.files : []
+    const fullPaths = Array.isArray(res?.fullPaths) ? res.fullPaths : []
+    extensionState.output.appendLine(`Split into ${files.length} files: ${files.join(', ')}`)
+    extensionState.output.show(true)
+    extensionState.tree?.refresh()
+    if (fullPaths.length > 0) {
+      const firstDoc = await vscode.workspace.openTextDocument(vscode.Uri.file(fullPaths[0]))
+      await vscode.window.showTextDocument(firstDoc, { preview: false })
+    }
+    vscode.window.showInformationMessage(`Created ${files.length} focused files: ${files.join(', ')}`)
+  } catch (error) {
+    extensionState.output.appendLine(`Split failed: ${error.message}`)
+    extensionState.output.show(true)
+    vscode.window.showErrorMessage(`SysOneScript split failed: ${error.message}`)
+  }
+}
+
+async function inspectIntentGraphActiveDocument() {
+  const document = vscode.window.activeTextEditor?.document
+  if (!document || !isSysOneScript(document)) {
+    vscode.window.showInformationMessage('Open a .sos file before inspecting its Intent Graph.')
+    return
+  }
+  try {
+    await ensureDocument(document)
+    const [graphRes, planRes] = await Promise.all([
+      request('sos/intentGraph', { textDocument: { uri: document.uri.toString() } }),
+      request('sos/plan', { textDocument: { uri: document.uri.toString() } }).catch(() => null),
+    ])
+    extensionState.output.appendLine('')
+    extensionState.output.appendLine(formatIntentGraphReport(graphRes, planRes?.plan))
+    extensionState.output.show(true)
+  } catch (error) {
+    extensionState.output.appendLine(`Intent Graph failed: ${error.message}`)
+    extensionState.output.show(true)
+    vscode.window.showErrorMessage(`SysOneScript Intent Graph failed: ${error.message}`)
+  }
+}
+
 async function restartServer() {
   try {
     await startServer()
@@ -1465,6 +1636,9 @@ function activate(context) {
   registerDocumentSync(context)
   registerLanguageProviders(context)
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.analyze', analyzeActiveDocument))
+  context.subscriptions.push(vscode.commands.registerCommand('sysonescript.plan', planActiveDocument))
+  context.subscriptions.push(vscode.commands.registerCommand('sysonescript.splitBook', splitBookActiveDocument))
+  context.subscriptions.push(vscode.commands.registerCommand('sysonescript.intentGraph', inspectIntentGraphActiveDocument))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.restartServer', restartServer))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.selectEntrypoint', selectEntrypoint))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.runProject', runProject))

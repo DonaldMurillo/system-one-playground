@@ -86,6 +86,7 @@ type AnalyzeRequest struct {
 	Budget      *sos.RequestBudget
 	Saved       *sos.Analysis
 	Cache       *sos.InterpretationCache
+	Neural      sos.NeuralTranslator
 }
 
 // AnalyzeResult reports the analysis plus how it was obtained. Promoted is
@@ -204,6 +205,7 @@ func Analyze(ctx context.Context, req AnalyzeRequest) (*AnalyzeResult, error) {
 			Cache:      req.Cache,
 			CacheScope: cacheScope,
 			Dir:        req.Dir,
+			Neural:     req.Neural,
 		})
 		if err == nil {
 			res := &AnalyzeResult{Analysis: reused, Promoted: promoted, Reused: true}
@@ -226,6 +228,7 @@ func Analyze(ctx context.Context, req AnalyzeRequest) (*AnalyzeResult, error) {
 		Cache:      req.Cache,
 		CacheScope: cacheScope,
 		Dir:        req.Dir,
+		Neural:     req.Neural,
 	})
 	res := &AnalyzeResult{Analysis: analysis, Promoted: promoted}
 	populateIntentGraph(res, req.Source, program.Modules, req.Dir)
@@ -360,7 +363,15 @@ func (s *server) sosAnalyze(id json.RawMessage, params json.RawMessage) {
 	if s.interpretationCache == nil {
 		s.interpretationCache = sos.NewInterpretationCache(1024, 24*time.Hour)
 	}
-	result, err := Analyze(ctx, AnalyzeRequest{Filename: filename, Dir: dir, Source: source, CommandPath: p.CommandPath, Args: p.Args, Cache: s.interpretationCache})
+	result, err := Analyze(ctx, AnalyzeRequest{
+		Filename:    filename,
+		Dir:         dir,
+		Source:      source,
+		CommandPath: p.CommandPath,
+		Args:        p.Args,
+		Cache:       s.interpretationCache,
+		Neural:      s.localNeural(),
+	})
 	if err != nil {
 		var ae *AnalyzeError
 		var data any

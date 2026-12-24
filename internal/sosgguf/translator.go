@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/system-one-playground/sos"
 )
@@ -49,11 +50,11 @@ type ReleaseModelSpec struct {
 
 // DefaultReleaseModel holds the official release download coordinates.
 var DefaultReleaseModel = ReleaseModelSpec{
-	Name:        "smollm2-360m-sos-v6-q4_0",
+	Name:        "smollm2-360m-sos-v7-q4_0",
 	Filename:    DefaultQ4Filename,
-	URL:         "https://github.com/DonaldMurillo/system-one-playground/releases/download/models-v6/sos-english-q4_0.gguf",
-	SHA256:      "7170cadd9ec3b89199c6b9a8bc31d1b1da60a3f8fd1ee8713727af41015e3a12",
-	Description: "SmolLM2-360M-Instruct fine-tuned for SysOneScript English-to-SOS v6 Schema-Grounded Office (Q4_0 hybrid, 219 MB)",
+	URL:         "https://github.com/DonaldMurillo/system-one-playground/releases/download/models-v7/sos-english-q4_0.gguf",
+	SHA256:      "851c0e340796c8c83fc40d749f4f78d21edae2266b1da6b59816a18b7143ecf2",
+	Description: "SmolLM2-360M-Instruct fine-tuned for SysOneScript English-to-SOS v7 Atomic-Clause & Office (Q4_0 hybrid, 219 MB)",
 }
 
 // Translator wraps a loaded GGUF Model and implements sos.NeuralTranslator.
@@ -62,6 +63,42 @@ type Translator struct {
 	name         string
 	systemPrompt string
 	maxNewTokens int
+}
+
+// LazyTranslator implements sos.NeuralTranslator while deferring GGUF loading
+// and KV prefix warmup until Translate is actually called (0ms / 0 RAM when
+// Pass-1 IntentGraph settles the script deterministically).
+type LazyTranslator struct {
+	path string
+	name string
+	once sync.Once
+	tr   *Translator
+	err  error
+}
+
+// NewLazyTranslator returns a deferred GGUF translator for path.
+func NewLazyTranslator(path string) *LazyTranslator {
+	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	return &LazyTranslator{
+		path: path,
+		name: "gguf:" + base,
+	}
+}
+
+// Name implements sos.NeuralTranslator without loading the model file.
+func (l *LazyTranslator) Name() string {
+	return l.name
+}
+
+// Translate loads the underlying GGUF model on first call and delegates to it.
+func (l *LazyTranslator) Translate(ctx context.Context, req sos.NeuralRequest) ([]sos.NeuralCandidate, error) {
+	l.once.Do(func() {
+		l.tr, l.err = OpenTranslator(l.path)
+	})
+	if l.err != nil {
+		return nil, l.err
+	}
+	return l.tr.Translate(ctx, req)
 }
 
 // OpenTranslator loads a Q4_0 or Q8_0 GGUF file and warms the constant ChatML
@@ -137,6 +174,7 @@ func DefaultCacheDir() (string, error) {
 //  2. SOS_NEURAL_MODEL environment variable (if "off"/"none", disables discovery)
 //  3. Per-user cache directory (~/.cache/sysonescript/models/sos-english-{q4_0,q8_0}.gguf)
 //  4. Bundled beside the sos executable (<exeDir>/models/sos-english-{q4_0,q8_0}.gguf)
+//  5. Workspace-local ml/artifacts/smollm2-360m-sos-{v7,v6}/sos-english-{q4_0,q8_0}.gguf
 func ResolveModelPath(explicit string) string {
 	cand := strings.TrimSpace(explicit)
 	if cand == "" {
@@ -163,6 +201,16 @@ func ResolveModelPath(explicit string) string {
 			p := filepath.Join(filepath.Dir(exe), "models", fn)
 			if fileExists(p) {
 				return p
+			}
+		}
+	}
+	if wd, err := os.Getwd(); err == nil {
+		for _, sub := range []string{"ml/artifacts/smollm2-360m-sos-v7", "ml/artifacts/smollm2-360m-sos-v6"} {
+			for _, fn := range DefaultModelFilenames {
+				p := filepath.Join(wd, filepath.FromSlash(sub), fn)
+				if fileExists(p) {
+					return p
+				}
 			}
 		}
 	}

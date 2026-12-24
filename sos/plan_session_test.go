@@ -1,6 +1,7 @@
 package sos
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -183,8 +184,12 @@ func TestBuildPlanBookStyleNudgeAndWriteSplitFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WriteSplitFiles failed: %v", err)
 	}
-	if len(written) != len(brief.BookNudge.SuggestedFiles) {
-		t.Fatalf("wrote %d files, want %d", len(written), len(brief.BookNudge.SuggestedFiles))
+	// Expect N modular stage scripts + run_pipeline.sos manifest.
+	if len(written) != len(brief.BookNudge.SuggestedFiles)+1 {
+		t.Fatalf("wrote %d files, want %d (+1 run_pipeline.sos)", len(written), len(brief.BookNudge.SuggestedFiles)+1)
+	}
+	if !strings.HasSuffix(written[len(written)-1], "run_pipeline.sos") {
+		t.Fatalf("expected last written file to be run_pipeline.sos, got %q", written[len(written)-1])
 	}
 	for _, p := range written {
 		raw, err := os.ReadFile(p)
@@ -195,4 +200,91 @@ func TestBuildPlanBookStyleNudgeAndWriteSplitFiles(t *testing.T) {
 			t.Errorf("written split file %s is empty", p)
 		}
 	}
+	// Verify downstream analyze stage automatically received expenses_clean.csv handoff!
+	foundHandoff := false
+	for _, sf := range brief.BookNudge.SuggestedFiles {
+		if sf.Role == "analyze" {
+			for _, r := range sf.Reads {
+				if r == "expenses_clean.csv" {
+					foundHandoff = true
+				}
+			}
+		}
+	}
+	if !foundHandoff {
+		t.Fatalf("expected analyze stage to inherit expenses_clean.csv from clean stage: %+v", brief.BookNudge.SuggestedFiles)
+	}
+	// Verify run_pipeline.sos parses and executes cleanly as canonical SOS.
+	pipeRaw, err := os.ReadFile(written[len(written)-1])
+	if err != nil {
+		t.Fatalf("read run_pipeline.sos: %v", err)
+	}
+	pipeProg, diags := LoadProgram(written[len(written)-1], string(pipeRaw))
+	if pipeProg == nil || len(diags) > 0 {
+		t.Fatalf("run_pipeline.sos parse failed: %+v\n%s", diags, string(pipeRaw))
+	}
+	if _, err := Run(context.Background(), pipeProg, Options{Dir: outDir}); err != nil {
+		t.Fatalf("run_pipeline.sos failed to execute: %v", err)
+	}
 }
+
+func TestApplyPlanAnswersClosedLoopRunnable(t *testing.T) {
+	dir := writeTempOfficeFixtures(t)
+	// Also seed price_list_old.csv and price_list_new.csv for 2-file comparison test.
+	_ = os.WriteFile(filepath.Join(dir, "price_list_old.csv"), []byte("sku,product,price\nSKU-1,Widget,100\nSKU-2,Gadget,200\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "price_list_new.csv"), []byte("sku,product,price\nSKU-1,Widget,140\nSKU-2,Gadget,205\n"), 0o644)
+	_ = os.MkdirAll(filepath.Join(dir, "reports"), 0o755)
+	_ = os.MkdirAll(filepath.Join(dir, "exports"), 0o755)
+
+	cases := []struct {
+		name   string
+		prompt string
+	}{
+		{
+			name:   "messy expenses with sort cue",
+			prompt: "Hey can you go through expenses.csv real quick, flag the big expenses, and save a report for finance? Put the pricier stuff at the top.",
+		},
+		{
+			name:   "sketchy contacts with overwrite guard",
+			prompt: "contacts.csv has sketchy broken rows. Clean it up and overwrite the original file.",
+		},
+		{
+			name:   "standup tasks with missing input and group cue",
+			prompt: "Pull the open tasks that actually matter for our Monday standup meeting, group them by owner, and save something clean.",
+		},
+		{
+			name:   "vendor price jump comparison",
+			prompt: "Compare the old and new price sheets and alert me about any big price jumps.",
+		},
+		{
+			name:   "invoice payment reconciliation with Slack fallback",
+			prompt: "Reconcile invoices.csv with payments.json and post the summary in the #accounting Slack channel.",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := BuildPlan(tc.prompt, dir)
+			if before.ReadyToRun || len(before.Questions) == 0 {
+				t.Fatalf("expected messy prompt to ask questions, got ready=%v qs=%+v", before.ReadyToRun, before.Questions)
+			}
+			answers := map[string]string{}
+			for _, q := range before.Questions {
+				answers[q.ID] = q.Default
+			}
+			synthesized := ApplyPlanAnswers(tc.prompt, before, answers)
+			after := BuildPlan(synthesized, dir)
+			if !after.ReadyToRun || after.Canonical == "" {
+				t.Fatalf("expected synthesized script to be ReadyToRun in 0.0s!\nsynthesized:\n%s\nquestions: %+v\ncanonical: %q", synthesized, after.Questions, after.Canonical)
+			}
+			prog, diags := LoadProgram(filepath.Join(dir, "plan.sos"), after.Canonical)
+			if prog == nil || len(diags) > 0 {
+				t.Fatalf("LoadProgram failed: %+v\ncanonical:\n%s", diags, after.Canonical)
+			}
+			if _, err := Run(context.Background(), prog, Options{Dir: dir}); err != nil {
+				t.Fatalf("Run failed: %v\nsynthesized:\n%s\ncanonical:\n%s", err, synthesized, after.Canonical)
+			}
+		})
+	}
+}
+

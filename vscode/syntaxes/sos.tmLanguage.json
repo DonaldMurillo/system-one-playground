@@ -129,7 +129,7 @@
       "patterns": [
         {
           "name": "storage.type.sos",
-          "match": "\\b(?:optional|text|timestamp|duration|file|folder|list|json|table|number|integer|boolean|switch|[A-Z][A-Za-z0-9_]*)\\b"
+          "match": "\\b(?:optional|text|timestamp|duration|file|folder|list|json|csv|xlsx|table|number|integer|boolean|switch|[A-Z][A-Za-z0-9_]*)\\b"
         }
       ]
     },

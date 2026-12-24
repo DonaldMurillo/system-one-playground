@@ -1585,7 +1585,8 @@ async function init() {
   try {
     state.session = await api('/api/session', undefined, 'GET')
     $('workdir').textContent = state.session.dir
-    $('version').textContent = 'sos ' + state.session.version
+    const localTag = state.session.localModel && state.session.localModel.installed ? ' · local neural ready' : ''
+    $('version').textContent = 'sos ' + state.session.version + localTag
     const ex = await api('/api/examples', undefined, 'GET')
     const sel = $('examples')
     sel.innerHTML = ''

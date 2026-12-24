@@ -86,6 +86,7 @@ func (s *Server) handleAnalyze(w http.ResponseWriter, r *http.Request) {
 		Dir:         runDir,
 		Saved:       saved,
 		Cache:       s.interpretationCache,
+		Neural:      s.localNeural(),
 	})
 	if err != nil {
 		writeAnalysisError(w, err)

@@ -75,6 +75,7 @@ type BookStyleNudge struct {
 	SentenceCount  int                   `json:"sentence_count"`
 	CharCount      int                   `json:"char_count"`
 	JobCount       int                   `json:"job_count"`
+	RunOrder       []string              `json:"run_order,omitempty"`
 	SuggestedFiles []SuggestedScriptFile `json:"suggested_files,omitempty"`
 }
 
@@ -96,12 +97,16 @@ type PlanningBrief struct {
 var (
 	planVagueThresholdRe = regexp.MustCompile(`(?i)\b(big\s+(?:expenses?|price\s+jumps?|jumps?|orders?|invoices?|amounts?|numbers?)|pricier\s+\w+|actually\s+matter|high[\s-]+value|really\s+important|suspicious|sketchy|weird|unusual|broken\s+rows?|sloppy\s+formatting)\b`)
 	planVagueCleanupRe   = regexp.MustCompile(`(?i)\b(sketchy|suspicious|weird|broken\s+rows?|sloppy\s+formatting|messy\s+rows?|junk\s+rows?)\b`)
-	planOverwriteRe      = regexp.MustCompile(`(?i)\b(?:overwrite\s+(?:the\s+(?:original\s+|same\s+)?file|it|[A-Za-z0-9_./-]+\.(?:csv|json|jsonl|txt|md))(?:\s+(?:directly|in\s+place))?|save\s+back\s+to\s+the\s+same\s+file)\b`)
+	planOverwriteRe      = regexp.MustCompile(`(?i)\b(?:overwrite\s+(?:the\s+(?:original\s+|same\s+)?file|it|[A-Za-z0-9_./-]+\.(?:csv|json|jsonl|txt|md|xlsx))(?:\s+(?:directly|in\s+place))?|save\s+back\s+to\s+the\s+same\s+file)\b`)
 	planExternalDelivRe  = regexp.MustCompile(`(?i)\b(slack(?:\s+channel)?|email(?:\s+it)?\s+(?:over\s+)?to|send\s+(?:an?\s+)?email|google\s+sheets?|postgresql|postgres|mysql|sqlite)\b`)
 	planProseExtractRe   = regexp.MustCompile(`(?i)\b(action\s+items?|meeting\s+notes|brainstorm|side\s+tangents?|summarize\s+(?:the\s+)?(?:notes|document|meeting|transcript))\b`)
 	planWriteCueRe       = regexp.MustCompile(`(?i)\b(save|export|write|dump|report|summary|breakdown|alert\s+me|easy\s+to\s+skim|exec\s+sync|meeting\s+doc)\b`)
 	planConsoleCueRe     = regexp.MustCompile(`(?i)\b(print|show|display|console|stdout)\b`)
-	planFileMentionRe    = regexp.MustCompile(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|json|jsonl|txt|md|log))\b`)
+	planFileMentionRe    = regexp.MustCompile(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|json|jsonl|txt|md|log|xlsx))\b`)
+	planMultiFileCueRe   = regexp.MustCompile(`(?i)\b(compare|reconcil|merge|join|old\s+and\s+new|against|both)\b`)
+	planGroupByCueRe     = regexp.MustCompile(`(?i)\bgroup(?:\s+(?:them|rows|items|records))?\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	planSortDescCueRe    = regexp.MustCompile(`(?i)\b(pricier|most\s+expensive|highest|largest|biggest|top\s+\d+|at\s+the\s+top|descending)\b`)
+	planLeadingDiscRe    = regexp.MustCompile(`(?i)^(?:(?:first|second|next|then|finally|after\s+that|after\s+the\s+numbers\s+are\s+ready|after\s+both\s+reports\s+are\s+saved|once\s+that\s+brief\s+is\s+saved|in\s+the\s+same\s+run|from\s+that\s+same\s+merged\s+dataset),?\s+|(?:start|begin|wrap\s+up|finish)\s+by\s+)`)
 )
 
 // BuildPlan inspects source and local workspace files under dir using Pass-1
@@ -197,8 +202,18 @@ func BuildPlan(source string, dir string) *PlanningBrief {
 		for i, wf := range matchedInferred {
 			joinedNames[i] = wf.Path
 		}
-		if len(matchedInferred) >= 2 {
-			suggs = append([]string{strings.Join(joinedNames, " and ")}, suggs...)
+		if len(matchedInferred) >= 2 && planMultiFileCueRe.MatchString(source) {
+			// Put "old" before "new" when pairing two files so diffs flow naturally.
+			ordered := append([]string(nil), joinedNames...)
+			sort.SliceStable(ordered, func(i, j int) bool {
+				io := strings.Contains(strings.ToLower(ordered[i]), "old")
+				jo := strings.Contains(strings.ToLower(ordered[j]), "old")
+				if io != jo {
+					return io
+				}
+				return ordered[i] < ordered[j]
+			})
+			suggs = append([]string{strings.Join(ordered, " and ")}, suggs...)
 		}
 		addQ(PlanQuestion{
 			ID:          "who.input_file",
@@ -342,6 +357,7 @@ func BuildPlan(source string, dir string) *PlanningBrief {
 			Reason:    "No destination filename was given.",
 			Suggestions: []string{
 				fmt.Sprintf("reports/%s_summary.md", primaryStem),
+				fmt.Sprintf("exports/%s_output.xlsx", primaryStem),
 				fmt.Sprintf("exports/%s_output.csv", primaryStem),
 				fmt.Sprintf("exports/%s_output.json", primaryStem),
 				"print to console instead",
@@ -431,63 +447,213 @@ func BuildPlan(source string, dir string) *PlanningBrief {
 }
 
 // ApplyPlanAnswers incorporates a user's interactive Who / What / Where / How
-// answers into a clean, explicit English script ready to analyze and run.
+// answers into a clean, explicit, Pass-1-runnable English script.
 func ApplyPlanAnswers(source string, brief *PlanningBrief, answers map[string]string) string {
 	if len(answers) == 0 {
 		return source
 	}
 	base := strings.TrimSpace(source)
+	lowBase := strings.ToLower(base)
 
-	// If the user answered all core dimensions for a messy Slack-style request,
-	// build a clean structured English addendum or rewrite vague parts cleanly.
-	var notes []string
+	// 1. Resolve explicit input files (WHO).
+	var inFiles []string
 	if v := strings.TrimSpace(answers["who.input_file"]); v != "" {
-		// Strip trailing column list like "project_tasks.json (id, title...)"
-		if idx := strings.Index(v, " ("); idx > 0 {
-			v = strings.TrimSpace(v[:idx])
-		}
-		if !strings.Contains(strings.ToLower(base), strings.ToLower(v)) {
-			notes = append(notes, fmt.Sprintf("Read %s.", v))
-		}
+		inFiles = parsePlanInputFiles(v)
 	}
-	if v := strings.TrimSpace(answers["what.cleanup_rules"]); v != "" {
-		notes = append(notes, fmt.Sprintf("Apply these exact cleanup rules: %s.", strings.TrimRight(v, ".")))
-	}
-	if v := strings.TrimSpace(answers["what.threshold"]); v != "" {
-		notes = append(notes, fmt.Sprintf("Filter using this exact rule: %s.", strings.TrimRight(v, ".")))
-	}
-	if v := strings.TrimSpace(answers["what.judgment"]); v != "" {
-		notes = append(notes, fmt.Sprintf("Rule for extraction: %s.", strings.TrimRight(v, ".")))
-	}
-	if v := strings.TrimSpace(answers["where.overwrite"]); v != "" {
-		if m := planFileMentionRe.FindString(v); m != "" {
-			notes = append(notes, fmt.Sprintf("Save the cleaned output to %s without overwriting the original.", m))
-		} else {
-			notes = append(notes, fmt.Sprintf("Save policy: %s.", strings.TrimRight(v, ".")))
+	if len(inFiles) == 0 && brief != nil {
+		for _, wf := range brief.Who.Inputs {
+			inFiles = append(inFiles, wf.Path)
 		}
 	}
-	if v := strings.TrimSpace(answers["where.delivery"]); v != "" {
-		if strings.Contains(strings.ToLower(v), "console") || strings.Contains(strings.ToLower(v), "print") {
-			notes = append(notes, "Print the summary to the console.")
-		} else {
-			notes = append(notes, fmt.Sprintf("Save the report to %s.", strings.TrimRight(v, ".")))
+	if len(inFiles) == 0 {
+		for _, m := range planFileMentionRe.FindAllStringSubmatch(base, -1) {
+			inFiles = append(inFiles, m[1])
 		}
 	}
-	if v := strings.TrimSpace(answers["where.output_file"]); v != "" {
-		if strings.Contains(strings.ToLower(v), "console") || strings.Contains(strings.ToLower(v), "print") {
-			notes = append(notes, "Print the result to the console.")
-		} else {
-			notes = append(notes, fmt.Sprintf("Save the result to %s.", strings.TrimRight(v, ".")))
+	inFiles = dedupeStrings(inFiles)
+	// Order "old" before "new" for natural price/catalog comparisons.
+	if len(inFiles) == 2 && strings.Contains(strings.ToLower(inFiles[1]), "old") && !strings.Contains(strings.ToLower(inFiles[0]), "old") {
+		inFiles[0], inFiles[1] = inFiles[1], inFiles[0]
+	}
+
+	// Collect known schema columns for the chosen inputs.
+	colSet := map[string]bool{}
+	if brief != nil {
+		inSet := map[string]bool{}
+		for _, p := range inFiles {
+			inSet[strings.ToLower(p)] = true
+		}
+		for _, wf := range brief.Who.Inputs {
+			if inSet[strings.ToLower(wf.Path)] {
+				for _, c := range wf.Columns {
+					colSet[strings.ToLower(c)] = true
+				}
+			}
+		}
+		for _, wf := range brief.Who.AvailableFiles {
+			if inSet[strings.ToLower(wf.Path)] {
+				for _, c := range wf.Columns {
+					colSet[strings.ToLower(c)] = true
+				}
+			}
 		}
 	}
 
-	// Clean any vague trigger words out of base when the user gave explicit replacements
-	// so Pass-1 guards don't re-trigger on the original casual wording.
+	// 2. Resolve explicit output target (WHERE).
+	outClause := ""
+	outPath := ""
+	for _, key := range []string{"where.overwrite", "where.delivery", "where.output_file"} {
+		v := strings.TrimSpace(answers[key])
+		if v == "" {
+			continue
+		}
+		lowV := strings.ToLower(v)
+		if strings.Contains(lowV, "console") || strings.Contains(lowV, "print") {
+			outClause = "print the result"
+			break
+		}
+		if m := planFileMentionRe.FindString(v); m != "" {
+			outPath = m
+			outClause = formatPlanOutputClause(m)
+			break
+		}
+		if strings.Contains(lowV, "backup") && len(inFiles) > 0 {
+			stem := strings.TrimSuffix(filepath.Base(inFiles[0]), filepath.Ext(inFiles[0]))
+			ext := filepath.Ext(inFiles[0])
+			if ext == "" {
+				ext = ".csv"
+			}
+			outPath = stem + "_clean" + ext
+			outClause = formatPlanOutputClause(outPath)
+			break
+		}
+	}
+	if outClause == "" && brief != nil && len(brief.Where.Outputs) > 0 {
+		outPath = brief.Where.Outputs[0]
+		outClause = formatPlanOutputClause(outPath)
+	}
+
+	cleanupAns := strings.TrimSpace(strings.TrimRight(answers["what.cleanup_rules"], "."))
+	threshAns := strings.TrimSpace(strings.TrimRight(answers["what.threshold"], "."))
+	judgAns := strings.TrimSpace(strings.TrimRight(answers["what.judgment"], "."))
+
+	// 3. Synthesize a crisp, Pass-1-runnable English program when WHO is known!
+	if len(inFiles) >= 2 {
+		// Two-file reconciliation or merge/comparison workflow.
+		if strings.Contains(lowBase, "reconcil") || (strings.Contains(strings.ToLower(inFiles[0]), "invoice") && strings.Contains(strings.ToLower(inFiles[1]), "payment")) {
+			if outClause == "" {
+				outClause = `save the result to "reconciliation.csv"`
+			}
+			return fmt.Sprintf("Reconcile %q with %q by client comparing total amount and %s.\n", inFiles[0], inFiles[1], outClause)
+		}
+		// Two-file comparison / merge (e.g. old vs new price lists).
+		keyCol := pickFirstPresent(colSet, "sku", "id", "email", "client")
+		if keyCol == "" {
+			keyCol = "id"
+		}
+		if outClause == "" {
+			outClause = `save the result to "comparison.csv"`
+		}
+		var parts []string
+		parts = append(parts, fmt.Sprintf("Read %q and %q, merge them on %s", inFiles[0], inFiles[1], keyCol))
+		if colSet["price"] || strings.Contains(lowBase, "price") {
+			parts = append(parts, "compute the price difference")
+		}
+		if threshAns != "" {
+			if strings.Contains(strings.ToLower(threshAns), "greater than 25") {
+				parts = append(parts, "keep rows where price_diff > 25")
+			} else if strings.Contains(strings.ToLower(threshAns), "10%") {
+				parts = append(parts, "keep rows where price_diff > 0")
+			}
+		}
+		parts = append(parts, "and "+outClause)
+		return strings.Join(parts, ", ") + ".\n"
+	}
+
+	if len(inFiles) == 1 {
+		inFile := inFiles[0]
+		ext := strings.ToLower(filepath.Ext(inFile))
+		// Text / meeting notes extraction
+		if ext == ".txt" || ext == ".md" {
+			if strings.Contains(strings.ToLower(judgAns), "judgment") || strings.Contains(strings.ToLower(judgAns), "system one") {
+				var b strings.Builder
+				fmt.Fprintf(&b, "read %q as text called raw_notes\n", inFile)
+				b.WriteString("decide whether raw_notes contains leadership action items with owners and deadlines called review\n")
+				if outPath != "" {
+					fmt.Fprintf(&b, "save review as text in %q\n", outPath)
+				} else {
+					b.WriteString("show review\n")
+				}
+				return b.String()
+			}
+			if outClause == "" {
+				outClause = "print the result"
+			}
+			return fmt.Sprintf("Read %q as text, split into lines, keep lines containing \"-\" or \":\", and %s.\n", inFile, outClause)
+		}
+
+		// Structured tabular file (.csv, .json, .jsonl, .xlsx) -> single clean composable Pass-1 sentence!
+		var clauses []string
+		clauses = append(clauses, fmt.Sprintf("Read %q", inFile))
+
+		if cleanupAns != "" && !strings.Contains(strings.ToLower(base), "flag the big") {
+			clauses = append(clauses, cleanupAns)
+		}
+
+		hasSort := false
+		if threshAns != "" {
+			lowT := strings.ToLower(threshAns)
+			if strings.HasPrefix(lowT, "top ") {
+				// e.g. "top 5 rows sorted by amount descending"
+				clauses = append(clauses, "sort by "+pickNumericCol(colSet)+" descending", "keep the "+strings.Split(threshAns, " sorted")[0])
+				hasSort = true
+			} else {
+				clauses = append(clauses, "keep only rows where "+threshAns)
+			}
+		} else if cleanupAns != "" && strings.Contains(strings.ToLower(base), "flag the big") {
+			clauses = append(clauses, cleanupAns)
+		}
+
+		// Preserve explicit grouping requested in the user's original messy prompt!
+		hasGroup := false
+		if m := planGroupByCueRe.FindStringSubmatch(base); len(m) == 2 {
+			gcol := strings.ToLower(m[1])
+			if len(colSet) == 0 || colSet[gcol] {
+				hasGroup = true
+				numCol := pickNumericCol(colSet)
+				if numCol != "" && colSet[numCol] {
+					clauses = append(clauses, fmt.Sprintf("group by %s and compute count and total %s", gcol, numCol))
+				} else {
+					clauses = append(clauses, fmt.Sprintf("group by %s and count items", gcol))
+				}
+			}
+		}
+
+		// Preserve explicit sort cues ("pricier stuff at the top", "highest", etc.)
+		if !hasSort && planSortDescCueRe.MatchString(base) {
+			numCol := pickNumericCol(colSet)
+			if numCol != "" {
+				if hasGroup {
+					clauses = append(clauses, fmt.Sprintf("sort by total %s from highest to lowest", numCol))
+				} else {
+					clauses = append(clauses, fmt.Sprintf("sort by %s from highest to lowest", numCol))
+				}
+			}
+		}
+
+		if outClause == "" {
+			outClause = "print the result"
+		}
+		clauses = append(clauses, outClause)
+		return strings.Join(clauses, ", ") + ".\n"
+	}
+
+	// Fallback if no inputs could be resolved at all: strip vague words and append notes.
 	cleaned := base
-	if answers["what.cleanup_rules"] != "" {
+	if cleanupAns != "" {
 		cleaned = planVagueCleanupRe.ReplaceAllString(cleaned, "matching rows")
 	}
-	if answers["what.threshold"] != "" {
+	if threshAns != "" {
 		cleaned = planVagueThresholdRe.ReplaceAllString(cleaned, "matching criteria")
 	}
 	if answers["where.overwrite"] != "" {
@@ -496,18 +662,57 @@ func ApplyPlanAnswers(source string, brief *PlanningBrief, answers map[string]st
 	if answers["where.delivery"] != "" {
 		cleaned = planExternalDelivRe.ReplaceAllString(cleaned, "a local report")
 	}
+	if outClause != "" {
+		return cleaned + "\n" + strings.ToUpper(outClause[:1]) + outClause[1:] + ".\n"
+	}
+	return cleaned + "\n"
+}
 
-	if len(notes) == 0 {
-		return cleaned
+func parsePlanInputFiles(raw string) []string {
+	// Handle "price_list_old.csv and price_list_new.csv" OR "project_tasks.json (id, title...)"
+	if idx := strings.Index(raw, " ("); idx > 0 {
+		raw = strings.TrimSpace(raw[:idx])
 	}
-	if cleaned == "" {
-		return strings.Join(notes, "\n") + "\n"
+	var out []string
+	for _, m := range planFileMentionRe.FindAllStringSubmatch(raw, -1) {
+		out = append(out, m[1])
 	}
-	return cleaned + "\n" + strings.Join(notes, "\n") + "\n"
+	return dedupeStrings(out)
+}
+
+func formatPlanOutputClause(path string) string {
+	ext := strings.ToLower(filepath.Ext(path))
+	switch ext {
+	case ".md":
+		return fmt.Sprintf("save the result as a Markdown table to %q", path)
+	case ".json":
+		return fmt.Sprintf("save the result as json to %q", path)
+	case ".txt":
+		return fmt.Sprintf("save the result as text to %q", path)
+	default:
+		return fmt.Sprintf("save the result to %q", path)
+	}
+}
+
+func pickFirstPresent(cols map[string]bool, candidates ...string) string {
+	for _, c := range candidates {
+		if cols[c] {
+			return c
+		}
+	}
+	return ""
+}
+
+func pickNumericCol(cols map[string]bool) string {
+	if c := pickFirstPresent(cols, "amount", "price", "total", "revenue", "cost", "balance"); c != "" {
+		return c
+	}
+	return ""
 }
 
 // WriteSplitFiles writes each suggested modular `.sos` script from a
-// BookStyleNudge into dir and returns the created file paths.
+// BookStyleNudge into dir, plus a runnable `run_pipeline.sos` manifest script
+// describing the ordered pipeline stages and dataflow handoffs.
 func WriteSplitFiles(dir string, nudge *BookStyleNudge) ([]string, error) {
 	if nudge == nil || len(nudge.SuggestedFiles) == 0 {
 		return nil, fmt.Errorf("no split files proposed")
@@ -521,12 +726,42 @@ func WriteSplitFiles(dir string, nudge *BookStyleNudge) ([]string, error) {
 	var written []string
 	for _, sf := range nudge.SuggestedFiles {
 		dst := filepath.Join(dir, sf.Filename)
-		content := fmt.Sprintf("# %s (%s)\n%s\n", sf.Title, sf.Role, strings.TrimSpace(sf.English))
-		if err := os.WriteFile(dst, []byte(content), 0o644); err != nil {
+		var hdr strings.Builder
+		fmt.Fprintf(&hdr, "# %s (%s)\n", sf.Title, sf.Role)
+		if len(sf.Reads) > 0 {
+			fmt.Fprintf(&hdr, "# Reads: %s\n", strings.Join(sf.Reads, ", "))
+		}
+		if len(sf.Writes) > 0 {
+			fmt.Fprintf(&hdr, "# Writes: %s\n", strings.Join(sf.Writes, ", "))
+		}
+		hdr.WriteString(strings.TrimSpace(sf.English))
+		hdr.WriteByte('\n')
+		if err := os.WriteFile(dst, []byte(hdr.String()), 0o644); err != nil {
 			return written, err
 		}
 		written = append(written, dst)
 	}
+
+	// Also emit a clean canonical run_pipeline.sos manifest/runner script.
+	var pipe strings.Builder
+	pipe.WriteString("# Modular Pipeline Runner — generated by SysOneScript Planner\n")
+	pipe.WriteString(fmt.Sprintf("show \"Running %d-step modular workflow:\"\n", len(nudge.SuggestedFiles)))
+	for i, sf := range nudge.SuggestedFiles {
+		handoff := ""
+		if len(sf.Reads) > 0 && len(sf.Writes) > 0 {
+			handoff = fmt.Sprintf(" (%s -> %s)", strings.Join(sf.Reads, ", "), strings.Join(sf.Writes, ", "))
+		} else if len(sf.Writes) > 0 {
+			handoff = fmt.Sprintf(" (-> %s)", strings.Join(sf.Writes, ", "))
+		} else if len(sf.Reads) > 0 {
+			handoff = fmt.Sprintf(" (reads %s)", strings.Join(sf.Reads, ", "))
+		}
+		fmt.Fprintf(&pipe, "show %q\n", fmt.Sprintf("  %d. %s [%s]%s", i+1, sf.Filename, sf.Role, handoff))
+	}
+	pipePath := filepath.Join(dir, "run_pipeline.sos")
+	if err := os.WriteFile(pipePath, []byte(pipe.String()), 0o644); err != nil {
+		return written, err
+	}
+	written = append(written, pipePath)
 	return written, nil
 }
 
@@ -546,13 +781,13 @@ func discoverWorkspaceFiles(dir string) []WorkspaceFile {
 		name := e.Name()
 		ext := strings.ToLower(filepath.Ext(name))
 		switch ext {
-		case ".csv", ".json", ".jsonl", ".txt", ".md":
+		case ".csv", ".json", ".jsonl", ".xlsx", ".txt", ".md":
 			fmtName, _ := inferFileFormatAndStem(`"` + name + `"`)
 			if fmtName == "" {
 				fmtName = strings.TrimPrefix(ext, ".")
 			}
 			var cols []string
-			if ext == ".csv" || ext == ".json" || ext == ".jsonl" {
+			if ext == ".csv" || ext == ".json" || ext == ".jsonl" || ext == ".xlsx" {
 				cols = peekLocalFileSchema(dir, `"`+name+`"`)
 			}
 			out = append(out, WorkspaceFile{Path: name, Format: fmtName, Columns: cols})
@@ -590,6 +825,11 @@ func inferWorkspaceInputs(source string, avail []WorkspaceFile) []WorkspaceFile 
 				if len(col) >= 4 && strings.Contains(low, strings.ToLower(col)) {
 					score++
 				}
+			}
+			// Prefer structured tabular data files over plain text notes on ties
+			// unless the prompt explicitly asks for notes/transcripts.
+			if len(wf.Columns) > 0 && !strings.Contains(low, "notes") && !strings.Contains(low, "transcript") {
+				score++
 			}
 			scored = append(scored, scoredFile{wf: wf, score: score})
 		}
@@ -631,14 +871,14 @@ func buildThresholdSuggestions(source string, cols map[string]bool) []string {
 	low := strings.ToLower(source)
 	if cols["price"] || strings.Contains(low, "price") {
 		return []string{
-			"flag items where price increased by more than 10%",
 			"flag items where price difference is greater than 25",
+			"flag items where price increased by more than 10%",
 			"show all items whose price changed",
 		}
 	}
 	if cols["amount"] || strings.Contains(low, "expense") || strings.Contains(low, "invoice") {
 		return []string{
-			"amount > 500 or status is pending",
+			"amount > 500",
 			"amount > 1000",
 			"top 5 rows sorted by amount descending",
 		}
@@ -733,8 +973,25 @@ func detectBookStyleNudge(source string, avail []WorkspaceFile) *BookStyleNudge 
 		titleByRole[ph.role] = ph.title
 	}
 
+	// Track produced files across phases so downstream stages automatically wire
+	// upstream outputs as their explicit inputs (executable pipeline handoff!).
+	var producedTabular []string
+	var lastInputs []string
+
 	for idx, role := range phaseOrder {
-		body := strings.Join(buckets[role], "\n")
+		cleanedSents := make([]string, 0, len(buckets[role]))
+		for _, s := range buckets[role] {
+			cs := strings.TrimSpace(planLeadingDiscRe.ReplaceAllString(strings.TrimSpace(s), ""))
+			if cs != "" {
+				cs = strings.ToUpper(cs[:1]) + cs[1:]
+				if !strings.HasSuffix(cs, ".") && !strings.HasSuffix(cs, "!") && !strings.HasSuffix(cs, "?") {
+					cs += "."
+				}
+				cleanedSents = append(cleanedSents, cs)
+			}
+		}
+		body := strings.Join(cleanedSents, "\n")
+
 		var reads, writes []string
 		seenF := map[string]bool{}
 		for _, m := range planFileMentionRe.FindAllStringSubmatch(body, -1) {
@@ -750,6 +1007,34 @@ func detectBookStyleNudge(source string, avail []WorkspaceFile) *BookStyleNudge 
 				writes = append(writes, f)
 			}
 		}
+
+		// Dataflow handoff: if this downstream stage doesn't explicitly name a source
+		// file, bind the most recent upstream tabular artifact (or raw inputs) cleanly!
+		if len(reads) == 0 && idx > 0 {
+			if len(producedTabular) > 0 {
+				upstream := producedTabular[len(producedTabular)-1]
+				reads = append(reads, upstream)
+				body = fmt.Sprintf("Read %q and %s", upstream, lowercaseFirst(body))
+			} else if len(lastInputs) > 0 {
+				reads = append(reads, lastInputs...)
+				quoted := make([]string, len(lastInputs))
+				for i, p := range lastInputs {
+					quoted[i] = fmt.Sprintf("%q", p)
+				}
+				body = fmt.Sprintf("Read %s and %s", strings.Join(quoted, " and "), lowercaseFirst(body))
+			}
+		}
+
+		if len(reads) > 0 {
+			lastInputs = reads
+		}
+		for _, w := range writes {
+			ext := strings.ToLower(filepath.Ext(w))
+			if ext == ".csv" || ext == ".json" || ext == ".xlsx" {
+				producedTabular = append(producedTabular, w)
+			}
+		}
+
 		slug := role
 		if len(reads) > 0 {
 			stem := strings.TrimSuffix(filepath.Base(reads[0]), filepath.Ext(reads[0]))
@@ -758,8 +1043,10 @@ func detectBookStyleNudge(source string, avail []WorkspaceFile) *BookStyleNudge 
 			stem := strings.TrimSuffix(filepath.Base(writes[0]), filepath.Ext(writes[0]))
 			slug = role + "_" + strings.ToLower(stem)
 		}
+		fname := fmt.Sprintf("%02d_%s.sos", idx+1, sanitizeFileSlug(slug))
+		nudge.RunOrder = append(nudge.RunOrder, fname)
 		nudge.SuggestedFiles = append(nudge.SuggestedFiles, SuggestedScriptFile{
-			Filename: fmt.Sprintf("%02d_%s.sos", idx+1, sanitizeFileSlug(slug)),
+			Filename: fname,
 			Title:    titleByRole[role],
 			Role:     role,
 			Reads:    reads,
@@ -772,6 +1059,18 @@ func detectBookStyleNudge(source string, avail []WorkspaceFile) *BookStyleNudge 
 		jobCount, len(sentences), charCount, len(nudge.SuggestedFiles),
 	)
 	return nudge
+}
+
+func lowercaseFirst(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+	// Preserve quoted filenames or all-caps acronyms.
+	if s[0] == '"' || (len(s) >= 2 && s[0] >= 'A' && s[0] <= 'Z' && s[1] >= 'A' && s[1] <= 'Z') {
+		return s
+	}
+	return strings.ToLower(s[:1]) + s[1:]
 }
 
 func splitProseSentences(src string) []string {

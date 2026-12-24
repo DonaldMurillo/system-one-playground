@@ -70,6 +70,10 @@ type Server struct {
 	analysisCancel      context.CancelFunc // non-nil while an analysis is active
 	analysisCache       *analysisEntry     // last successful analysis, one source
 	interpretationCache *sos.InterpretationCache
+	// Lazily discovered local GGUF translator for zero-cloud Pass-2 fallback.
+	neuralMu   sync.Mutex
+	neuralPath string
+	neuralTr   sos.NeuralTranslator
 }
 
 // New creates a session. The token is unpredictable and exposed only to the
@@ -221,6 +225,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		"keywords":         sos.Keywords(),
 		"defaultTimeoutMs": defaultTimeout.Milliseconds(),
 		"maxTimeoutMs":     maxTimeout.Milliseconds(),
+		"localModel":       s.localModelInfo(),
 	})
 }
 
@@ -413,6 +418,13 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 	stdout, stderr := limitedOutput{}, limitedOutput{}
 	traces := make([]sos.Trace, 0, 16)
 	resolution := s.analysisSnapshot(req.Path+"\x00"+req.Source, req.CommandPath, req.Args)
+	if resolution == nil && len(diagnostics) > 0 {
+		if loweredProg, canonical := s.tryLocalZeroCloudLowering(ctx, filename, req.Source, program.Modules, runDir); loweredProg != nil {
+			program = loweredProg
+			resp["lowered"] = canonical
+			resp["diagnostics"] = []sos.Diagnostic{}
+		}
+	}
 	result, err := sos.Run(ctx, program, sos.Options{
 		Resolution: resolution, Locked: resolution != nil,
 		Dir:         runDir,
