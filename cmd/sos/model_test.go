@@ -14,11 +14,14 @@ import (
 )
 
 func TestCLIModelStatusPathInstallVerify(t *testing.T) {
-	// Isolate HOME / XDG_CACHE_HOME and SOS_NEURAL_MODEL so local machine models
-	// don't interfere with the test.
+	// Isolate HOME / XDG_CACHE_HOME / LocalAppData / USERPROFILE and SOS_NEURAL_MODEL
+	// so local machine models don't interfere with or get polluted by the test.
 	tmp := t.TempDir()
+	cacheDir := filepath.Join(tmp, "cache")
 	t.Setenv("HOME", tmp)
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(tmp, "cache"))
+	t.Setenv("USERPROFILE", tmp)
+	t.Setenv("XDG_CACHE_HOME", cacheDir)
+	t.Setenv("LocalAppData", cacheDir)
 	t.Setenv("SOS_NEURAL_MODEL", "")
 
 	// Create a minimal valid GGUF v3 file (0 tensors, 0 KV pairs) for install+verify.
