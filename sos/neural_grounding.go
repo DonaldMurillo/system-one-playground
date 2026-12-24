@@ -27,8 +27,10 @@ var (
 	sanitizeDoubleInAggRe      = regexp.MustCompile(`\b(sum|average|min|max)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	sanitizeBareAggRe          = regexp.MustCompile(`\b(sum|average|min|max)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	sanitizeReadOriginRe       = regexp.MustCompile(`^read\s+("[^"\n]+")\s+as\s+`)
-	sanitizeDottedFieldRe      = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\b`)
-	sanitizeCondBareRhsRe      = regexp.MustCompile(`\b(is\s+not|is|contains)\s+([A-Za-z_][A-Za-z0-9_-]*)\b`)
+	sanitizeDottedFieldRe    = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\b`)
+	sanitizeCondBareRhsRe    = regexp.MustCompile(`\b(is\s+not|is|contains)\s+([A-Za-z_][A-Za-z0-9_-]*)\b`)
+	sanitizeWordRoundRe      = regexp.MustCompile(`(?i)\bto\s+(zero|one|two|three|four|five|six)\s+decimals\b`)
+	sanitizeHyphenPriorityRe = regexp.MustCompile(`(?i)\b(high|medium|low|critical|urgent)-priority\s+is\s+true\b`)
 )
 
 // peekLocalFileSchema performs a bounded, read-only peek (<= 64 KiB) of a local
@@ -482,6 +484,29 @@ func sanitizeNeuralLines(lines []string, scope *semScope, dir string, literals .
 		}
 
 		// 8. Quote bare unquoted enum/string RHS literals in `keep ... where` and `when ...:` conditions.
+		if sanitizeHyphenPriorityRe.MatchString(trimmed) {
+			trimmed = sanitizeHyphenPriorityRe.ReplaceAllStringFunc(trimmed, func(tok string) string {
+				sub := sanitizeHyphenPriorityRe.FindStringSubmatch(tok)
+				if len(sub) != 2 {
+					return tok
+				}
+				return fmt.Sprintf(`priority is %q`, strings.ToLower(sub[1]))
+			})
+			rawLine = indent + trimmed
+		}
+		if sanitizeWordRoundRe.MatchString(trimmed) {
+			trimmed = sanitizeWordRoundRe.ReplaceAllStringFunc(trimmed, func(tok string) string {
+				sub := sanitizeWordRoundRe.FindStringSubmatch(tok)
+				if len(sub) != 2 {
+					return tok
+				}
+				if num, ok := smallWordNumber(sub[1]); ok {
+					return fmt.Sprintf("to %d decimals", num)
+				}
+				return tok
+			})
+			rawLine = indent + trimmed
+		}
 		if strings.HasPrefix(trimmed, "keep ") || strings.HasPrefix(trimmed, "when ") {
 			trimmed = quoteBareConditionRhs(trimmed, boundVars, schemas, activeCol)
 			rawLine = indent + trimmed

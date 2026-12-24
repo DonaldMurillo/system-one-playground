@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"reflect"
 	"sort"
 	"strconv"
@@ -412,6 +413,41 @@ func (p *exprParser) atom() (any, error) {
 			return nil, e
 		}
 		return deepCopyValue(v), nil
+	case "env":
+		v, e := p.atom()
+		if e != nil {
+			return nil, e
+		}
+		name, ok := v.(string)
+		if !ok || strings.TrimSpace(name) == "" {
+			return nil, fmt.Errorf("env requires a variable name string")
+		}
+		fallback := ""
+		if p.eat("default") {
+			fv, fe := p.atom()
+			if fe != nil {
+				return nil, fe
+			}
+			fs, ok := fv.(string)
+			if !ok {
+				return nil, fmt.Errorf("env default requires text")
+			}
+			fallback = fs
+		}
+		p.lastType = TypeRef{Name: "text"}
+		if val, found := os.LookupEnv(name); found && val != "" {
+			return val, nil
+		}
+		return fallback, nil
+	case "markdown":
+		p.eat("table")
+		p.eat("of")
+		v, e := p.atom()
+		if e != nil {
+			return nil, e
+		}
+		p.lastType = TypeRef{Name: "text"}
+		return formatMarkdownTable(v)
 	}
 	if n, e := strconv.ParseFloat(t.text, 64); e == nil {
 		if math.IsNaN(n) || math.IsInf(n, 0) {
@@ -475,6 +511,20 @@ func (p *exprParser) atom() (any, error) {
 	return v, nil
 }
 func property(v any, key string) (any, error) {
+	if d, ok := v.(time.Duration); ok {
+		switch key {
+		case "milliseconds", "millisecond":
+			return float64(d.Milliseconds()), nil
+		case "seconds", "second":
+			return d.Seconds(), nil
+		case "minutes", "minute":
+			return d.Minutes(), nil
+		case "hours", "hour":
+			return d.Hours(), nil
+		case "days", "day":
+			return d.Hours() / 24, nil
+		}
+	}
 	if m, ok := v.(map[string]any); ok {
 		if x, ok := m[key]; ok {
 			return x, nil
@@ -905,3 +955,111 @@ func validateValue(value any) error {
 	}
 	return walk(value, 0)
 }
+
+func formatMarkdownTable(v any) (string, error) {
+	items, ok := v.([]any)
+	if !ok {
+		return "", fmt.Errorf("markdown table requires a list of records")
+	}
+	if len(items) == 0 {
+		return "| (empty) |\n| --- |\n", nil
+	}
+	// Detect grouped records produced by `group <col> by <field>`: [{"key": ..., "items": [...]}]
+	isGrouped := true
+	for _, it := range items {
+		m, ok := it.(map[string]any)
+		if !ok {
+			isGrouped = false
+			break
+		}
+		if _, hasKey := m["key"]; !hasKey {
+			isGrouped = false
+			break
+		}
+		if _, hasItems := m["items"].([]any); !hasItems || len(m) != 2 {
+			isGrouped = false
+			break
+		}
+	}
+	var b strings.Builder
+	if isGrouped {
+		// Check whether grouped items carry a numeric `total` or `amount` field.
+		sumField := ""
+		for _, it := range items {
+			sub := it.(map[string]any)["items"].([]any)
+			for _, recAny := range sub {
+				if rec, ok := recAny.(map[string]any); ok {
+					if _, okT := number(rec["total"]); okT {
+						sumField = "total"
+						break
+					}
+					if _, okA := number(rec["amount"]); okA {
+						sumField = "amount"
+						break
+					}
+				}
+			}
+			if sumField != "" {
+				break
+			}
+		}
+		if sumField != "" {
+			b.WriteString("| group | count | " + sumField + " |\n| --- | --- | --- |\n")
+		} else {
+			b.WriteString("| group | count |\n| --- | --- |\n")
+		}
+		for _, it := range items {
+			m := it.(map[string]any)
+			sub := m["items"].([]any)
+			keyStr := strings.ReplaceAll(display(m["key"]), "|", "\\|")
+			if sumField != "" {
+				sum := 0.0
+				for _, recAny := range sub {
+					if rec, ok := recAny.(map[string]any); ok {
+						if n, okN := number(rec[sumField]); okN {
+							sum += n
+						}
+					}
+				}
+				fmt.Fprintf(&b, "| %s | %d | %g |\n", keyStr, len(sub), math.Round(sum*100)/100)
+			} else {
+				fmt.Fprintf(&b, "| %s | %d |\n", keyStr, len(sub))
+			}
+		}
+		return b.String(), nil
+	}
+
+	colSet := map[string]bool{}
+	var cols []string
+	for _, it := range items {
+		rec, ok := it.(map[string]any)
+		if !ok {
+			return "", fmt.Errorf("markdown table requires a list of records")
+		}
+		for k := range rec {
+			if !colSet[k] {
+				colSet[k] = true
+				cols = append(cols, k)
+			}
+		}
+	}
+	sort.Strings(cols)
+	b.WriteString("| " + strings.Join(cols, " | ") + " |\n")
+	seps := make([]string, len(cols))
+	for i := range seps {
+		seps[i] = "---"
+	}
+	b.WriteString("| " + strings.Join(seps, " | ") + " |\n")
+	for _, it := range items {
+		rec := it.(map[string]any)
+		vals := make([]string, len(cols))
+		for i, c := range cols {
+			if val, exists := rec[c]; exists && val != nil {
+				vals[i] = strings.ReplaceAll(display(val), "|", "\\|")
+			}
+		}
+		b.WriteString("| " + strings.Join(vals, " | ") + " |\n")
+	}
+	return b.String(), nil
+}
+

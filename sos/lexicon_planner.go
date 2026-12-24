@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	lexDisqualComplexRe = regexp.MustCompile(`(?i)\b(?:or|nor|neither|unless|except|excluding|overwrite|delete|wipe|nuke|email|slack|google\s+sheets|trim|uppercase|lowercase|title\s+case|running\s+sum|earliest|latest|untouched|unchanged|separately|both|for\s+any\s+row|update\s+the)\b`)
+	lexDisqualComplexRe = regexp.MustCompile(`(?i)\b(?:or|nor|neither|unless|except|excluding|overwrite|delete|wipe|nuke|email|slack|google\s+sheets|trim|uppercase|lowercase|title\s+case|running\s+sum|earliest|latest|untouched|unchanged|separately|both|for\s+any\s+row|update\s+the|command\s+line|ask\s+the\s+user|interactively|prompt|watch\s+the|sqlite|database|https?://|environment\s+variable|disk\s+space|markdown|summary\s+table|reconcile|discrepancies|tax\s+rate|percent|streamlined|template)\b`)
 	lexRoundDecimalsRe  = regexp.MustCompile(`(?i)\b(?:to\s+)?(\$NUM\d+|zero|one|two|three|four|five|six)\s+decimal(?:\s+places?|s)?\b`)
 	lexByFieldRe        = regexp.MustCompile(`(?i)\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	lexFieldEqStrRe     = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|equals?|is\s+equal\s+to|matches)\s+\$STR(\d+)\b`)
@@ -497,6 +497,10 @@ func (ctx *lexiconPlanCtx) tryLexiconAggregate(text string, mask NeuralMask, nor
 		return "", nil, nil, "", false
 	}
 	if _, hasGroup := matchLexiconConcept(norm, "collection.group"); hasGroup {
+		return "", nil, nil, "", false
+	}
+	if domStatusFilterRe.MatchString(norm) || domRegionFilterRe.MatchString(norm) || domPriorityFilterRe.MatchString(norm) ||
+		strings.Contains(norm, "filter ") || strings.Contains(norm, " where ") {
 		return "", nil, nil, "", false
 	}
 	if lexFieldEqStrRe.MatchString(norm) || lexFieldNumCmpRe.MatchString(norm) || lexContainsStrRe.MatchString(norm) {

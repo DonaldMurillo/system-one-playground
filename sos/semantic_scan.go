@@ -393,14 +393,14 @@ func (s *semanticScan) applyIntentGraph(g *IntentGraph, promoteNeural bool, save
 		for _, n := range nodes {
 			nd := g.NodeAtLine(n.line.num)
 			if n.role == "unknown" {
-				if nd != nil && (nd.Kind == IntentKindModifier || nd.Status == IntentSettled || nd.Status == IntentNeedsInfo || nd.Status == IntentAmbiguous) {
+				if nd != nil && (nd.Kind == IntentKindModifier || nd.Status == IntentSettled || nd.Status == IntentNeedsInfo || nd.Status == IntentAmbiguous || nd.Status == IntentSubjective) {
 					n.role, n.form = "intent", "intent"
 					fixed[n.line.num] = n.text
 				} else if promoteNeural || savedLines[n.line.num] {
 					n.role, n.form = "neural", "neural"
 					fixed[n.line.num] = n.text
 				}
-			} else if n.role == "semantic" && n.form == "lexical" && nd != nil && (nd.Trace.Stage == "graph_planner" || nd.Trace.Stage == "lexicon_planner") && (nd.Status == IntentSettled || nd.Status == IntentNeedsInfo) {
+			} else if n.role == "semantic" && n.form == "lexical" && nd != nil && (nd.Trace.Stage == "graph_planner" || nd.Trace.Stage == "lexicon_planner" || nd.Trace.Stage == "domain_planner") && (nd.Status == IntentSettled || nd.Status == IntentNeedsInfo || nd.Status == IntentSubjective) {
 				n.role, n.form = "intent", "intent"
 				fixed[n.line.num] = n.text
 			}
@@ -700,6 +700,11 @@ func applyCanonicalEffects(scope *semScope, n *semNode) {
 		if len(n.m) >= 4 {
 			scope.setCollection(n.m[3], "groups from "+n.m[1])
 			scope.bindings[n.m[3]] = "list"
+		}
+	case "merge":
+		if len(n.m) >= 5 {
+			scope.setCollection(n.m[4], "merged from "+n.m[1]+" and "+n.m[2])
+			scope.bindings[n.m[4]] = "list"
 		}
 	case "take":
 		if len(n.m) >= 5 {

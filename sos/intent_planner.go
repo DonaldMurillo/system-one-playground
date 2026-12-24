@@ -10,8 +10,8 @@ import (
 )
 
 var (
-	planTryReadLineRe      = regexp.MustCompile(`(?i)^try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)\s+\$STR0(?:\s+first)?$`)
-	planFallbackLineRe     = regexp.MustCompile(`(?i)^if\s+(?:it|that\s+file|the\s+file)\s+(?:does\s+not\s+exist|doesn't\s+exist|is\s+missing|is\s+not\s+found)\b.*\bfall\s*back\s+to\s+(?:(?:reading|loading|opening)\s+)?\$STR0\b`)
+	planTryReadLineRe      = regexp.MustCompile(`(?i)^(?:try|attempt)\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)\s+\$STR0(?:\s+(?:first|for\b.+))?$`)
+	planFallbackLineRe     = regexp.MustCompile(`(?i)^if\s+(?:it|that\s+file|the\s+file|\$STR0)\s+(?:does\s+not\s+exist|doesn't\s+exist|is\s+missing|is\s+not\s+found|is\s+missing\s+or\s+unreadable)\b.*\bfall\s*back\s+to\s+(?:(?:reading|loading|opening)\s+)?\$STR(\d+)\b`)
 	planSingleFallbackRe   = regexp.MustCompile(`(?i)^(?:try\s+(?:to\s+)?(?:read|load|open)|look\s+for)\s+\$STR0(?:\s+first)?,?\s+and\s+if\s+(?:it|that\s+file|the\s+file)\s+(?:does\s+not\s+exist|doesn't\s+exist|is\s+missing|is\s+not\s+found)[^.;]*\bfall\s*back\s+to\s+(?:(?:reading|loading|opening)\s+)?\$STR1(?:\s+instead)?$`)
 	planLoadedCountRe      = regexp.MustCompile(`(?i)^(?:print|show|display|output)\s+the\s+(?:row|item|record|line)\s+count\s+of\s+the\s+(?:file\s+that\s+was\s+loaded|loaded\s+file|whichever\s+file\s+(?:was\s+)?loaded)$`)
 	planReadAndLoopRe      = regexp.MustCompile(`(?i)^(?:read|load|open)\s+\$STR0\s+and\s+(?:loop|go|iterate)\s+(?:through|over)\s+(?:each|every)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+one\s+by\s+one|\s+in\s+file\s+order)?$`)
@@ -48,6 +48,7 @@ func (g *IntentGraph) Plan(scan *semanticScan, dir string) {
 	g.planImplicitLoopBlocks(&scan.nodes, dir)
 	g.planCompoundDataPipelines(&scan.nodes, dir)
 	g.planWithLexicon(&scan.nodes, dir)
+	g.planDomainWorkflows(&scan.nodes, dir)
 	g.planGraphGaps(scan.nodes)
 }
 
@@ -68,49 +69,53 @@ func (g *IntentGraph) planOptionalReadFallbacks(nodes *[]*semNode, dir string) {
 			m1 := MaskEnglishLiterals(n.text)
 			norm1 := normalizeEnglishClause(m1.Masked)
 
-			// 1. Two-line try + fallback block (e.g. BL3_F06).
+			// 1. Two-line try + fallback block (e.g. BL3_F06, C09_PR).
 			if i+1 < len(list) && planTryReadLineRe.MatchString(norm1) && len(m1.Strings) == 1 {
 				next := list[i+1]
 				nextNd := g.NodeAtLine(next.line.num)
 				if isPlannableEnglishNode(next, nextNd) && len(next.children) == 0 {
 					m2 := MaskEnglishLiterals(next.text)
 					norm2 := normalizeEnglishClause(m2.Masked)
-					if planFallbackLineRe.MatchString(norm2) && len(m2.Strings) == 1 {
-						fmt1, stem1 := inferFileFormatAndStem(m1.Strings[0])
-						fmt2, stem2 := inferFileFormatAndStem(m2.Strings[0])
-						if fmt1 != "" && fmt2 != "" && isSafeVarName(stem2) {
-							targetCol := chooseFallbackTargetVar(stem1, stem2, list[i+2:])
-							wantNotice := regexp.MustCompile(`(?i)\b(?:print|show|log|notice|warn|message)\b`).MatchString(next.text)
-							lowering := buildFallbackReadLowering(m1.Strings[0], fmt1, m2.Strings[0], fmt2, targetCol, wantNotice)
+					if fbSub := planFallbackLineRe.FindStringSubmatch(norm2); len(fbSub) == 2 {
+						fbIdx, fbErr := strconv.Atoi(fbSub[1])
+						if fbErr == nil && fbIdx >= 0 && fbIdx < len(m2.Strings) {
+							fbFile := m2.Strings[fbIdx]
+							fmt1, stem1 := inferFileFormatAndStem(m1.Strings[0])
+							fmt2, stem2 := inferFileFormatAndStem(fbFile)
+							if fmt1 != "" && fmt2 != "" && isSafeVarName(stem2) {
+								targetCol := chooseFallbackTargetVar(stem1, stem2, list[i+2:])
+								wantNotice := regexp.MustCompile(`(?i)\b(?:print|show|log|notice|warn|message|note)\b`).MatchString(next.text)
+								lowering := buildFallbackReadLowering(m1.Strings[0], fmt1, fbFile, fmt2, targetCol, wantNotice)
 
-							n.extraLines = append(n.extraLines, next.line.num)
-							nd.Role = "io.read_fallback"
-							nd.Status = IntentSettled
-							nd.Lowering = lowering
-							nd.Slots = map[string]string{
-								"primary":  m1.Strings[0],
-								"fallback": m2.Strings[0],
-								"target":   targetCol,
+								n.extraLines = append(n.extraLines, next.line.num)
+								nd.Role = "io.read_fallback"
+								nd.Status = IntentSettled
+								nd.Lowering = lowering
+								nd.Slots = map[string]string{
+									"primary":  m1.Strings[0],
+									"fallback": fbFile,
+									"target":   targetCol,
+								}
+								nd.Trace = IntentTrace{
+									Stage:      "graph_planner",
+									Confidence: 1.0,
+									Reason:     fmt.Sprintf("grouped try-read %s with fallback %s into on-failure recovery block", m1.Strings[0], fbFile),
+								}
+								nextNd.Role = "control.fallback_branch"
+								nextNd.Status = IntentSettled
+								nextNd.Lowering = nil
+								nextNd.Trace = IntentTrace{
+									Stage:      "graph_planner",
+									Confidence: 1.0,
+									Reason:     fmt.Sprintf("merged into line %d fallback block", n.line.num),
+								}
+								g.AddEdge(nextNd.ID, nd.ID, EdgeGuards, "fallback_for")
+								g.ensurePlannerEntity(targetCol, "collection", n.line.num, nd.ID)
+								lastFallbackCol = targetCol
+								out = append(out, n)
+								i++ // consumed next
+								continue
 							}
-							nd.Trace = IntentTrace{
-								Stage:      "graph_planner",
-								Confidence: 1.0,
-								Reason:     fmt.Sprintf("grouped try-read %s with fallback %s into on-failure recovery block", m1.Strings[0], m2.Strings[0]),
-							}
-							nextNd.Role = "control.fallback_branch"
-							nextNd.Status = IntentSettled
-							nextNd.Lowering = nil
-							nextNd.Trace = IntentTrace{
-								Stage:      "graph_planner",
-								Confidence: 1.0,
-								Reason:     fmt.Sprintf("merged into line %d fallback block", n.line.num),
-							}
-							g.AddEdge(nextNd.ID, nd.ID, EdgeGuards, "fallback_for")
-							g.ensurePlannerEntity(targetCol, "collection", n.line.num, nd.ID)
-							lastFallbackCol = targetCol
-							out = append(out, n)
-							i++ // consumed next
-							continue
 						}
 					}
 				}

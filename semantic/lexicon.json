@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "license": "Project-authored mappings; source vocabulary may be reviewed against Open English WordNet under its attribution terms.",
   "concepts": [
     {
@@ -64,7 +64,7 @@
     },
     {
       "id": "aggregate.sum",
-      "phrases": ["combined total", "total sum", "add up", "summed", "sum"],
+      "phrases": ["combined total", "total revenue", "total sales", "total amount", "total sum", "add up", "summed", "sum"],
       "definitions": ["expr.sum"]
     },
     {
@@ -156,6 +156,41 @@
       "id": "text.uppercase",
       "phrases": ["to uppercase", "in uppercase", "upper case", "uppercase"],
       "definitions": ["expr.uppercase"]
+    },
+    {
+      "id": "network.http_get",
+      "phrases": ["get json from", "download from", "request from", "http get", "pull from", "fetch"],
+      "definitions": ["language.http_get"]
+    },
+    {
+      "id": "stream.watch_folder",
+      "phrases": ["monitor incoming", "monitor folder", "watch folder", "watch the"],
+      "definitions": ["language.watch_folder"]
+    },
+    {
+      "id": "time.poll_interval",
+      "phrases": ["check whether", "poll for", "every"],
+      "definitions": ["language.wait"]
+    },
+    {
+      "id": "collection.merge",
+      "phrases": ["cross-reference", "match records", "reconcile", "compare", "merge", "join"],
+      "definitions": ["language.merge"]
+    },
+    {
+      "id": "format.markdown_table",
+      "phrases": ["markdown report", "markdown table", "summary table"],
+      "definitions": ["expr.markdown_table"]
+    },
+    {
+      "id": "system.env",
+      "phrases": ["environment variable", "env variable", "env var"],
+      "definitions": ["expr.env"]
+    },
+    {
+      "id": "system.process",
+      "phrases": ["run a system check", "working directory", "disk space", "shell command"],
+      "definitions": ["std.process_run"]
     }
   ]
 }
