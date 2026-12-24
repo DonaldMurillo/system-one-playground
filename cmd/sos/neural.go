@@ -17,7 +17,7 @@ import (
 // ONLY when Pass 1 (IntentGraph) still leaves unparsed English clauses that
 // require Pass 2 neural translation. Canonical scripts, locked/cached replays,
 // and straight pure-English scripts settled by Pass 1 pay 0 ms and 0 MB.
-func maybeOpenNeuralTranslator(explicitPath string, policy sosconfig.Effective, source string, modules *sos.ModuleTable, locked bool) (sos.NeuralTranslator, error) {
+func maybeOpenNeuralTranslator(explicitPath string, policy sosconfig.Effective, source string, modules *sos.ModuleTable, dir string, locked bool) (sos.NeuralTranslator, error) {
 	if locked || policy.Interpretation == "canonical" {
 		return nil, nil
 	}
@@ -25,7 +25,7 @@ func maybeOpenNeuralTranslator(explicitPath string, policy sosconfig.Effective, 
 	if modelPath == "" {
 		return nil, nil
 	}
-	graph := sos.BuildIntentGraph(source, modules)
+	graph := sos.BuildIntentGraphWithDir(source, modules, dir)
 	if !graph.Summary().NeedsNeural {
 		return nil, nil
 	}

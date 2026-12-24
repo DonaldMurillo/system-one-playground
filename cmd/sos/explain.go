@@ -205,14 +205,14 @@ func cmdExplain(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	neuralTr, err := maybeOpenNeuralTranslator(*neuralModel, policy, string(source), program.Modules, saved != nil)
+	neuralTr, err := maybeOpenNeuralTranslator(*neuralModel, policy, string(source), program.Modules, dir, saved != nil)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	analysis, analyzeErr := sos.Analyze(ctx, string(source), sos.AnalyzeOptions{Config: policy, Budget: budget, Model: *model, Bucket: sos.BudgetInterpretation, Saved: saved, Locked: saved != nil, Modules: program.Modules, Neural: neuralTr, IntentAnswers: intentAnswers, Dir: dir})
 	if *showGraph {
-		g := sos.BuildIntentGraph(string(source), program.Modules)
+		g := sos.BuildIntentGraphWithDir(string(source), program.Modules, dir)
 		if analysis != nil && analysis.IntentGraph != nil {
 			g = analysis.IntentGraph
 		}
@@ -321,7 +321,7 @@ func cmdCanonicalize(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	neuralTr, err := maybeOpenNeuralTranslator(*neuralModel, policy, string(source), program.Modules, false)
+	neuralTr, err := maybeOpenNeuralTranslator(*neuralModel, policy, string(source), program.Modules, dir, false)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

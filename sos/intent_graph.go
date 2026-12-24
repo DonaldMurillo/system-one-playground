@@ -157,7 +157,7 @@ func (g *IntentGraph) ensureIndex() {
 	g.byLine = make(map[int]*IntentNode, len(g.Nodes))
 	for _, n := range g.Nodes {
 		g.byID[n.ID] = n
-		if n.Line > 0 && (n.Kind == IntentKindStep || n.Kind == IntentKindModifier) {
+		if n.Line > 0 && (n.Kind == IntentKindStep || n.Kind == IntentKindModifier) && n.Role != "pipeline.substep" {
 			g.byLine[n.Line] = n
 		}
 	}
@@ -178,7 +178,7 @@ func (g *IntentGraph) AddNode(n *IntentNode) {
 	}
 	g.Nodes = append(g.Nodes, n)
 	g.byID[n.ID] = n
-	if n.Line > 0 && (n.Kind == IntentKindStep || n.Kind == IntentKindModifier) {
+	if n.Line > 0 && (n.Kind == IntentKindStep || n.Kind == IntentKindModifier) && n.Role != "pipeline.substep" {
 		g.byLine[n.Line] = n
 	}
 }

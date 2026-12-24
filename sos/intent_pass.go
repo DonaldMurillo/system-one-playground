@@ -74,18 +74,24 @@ var (
 )
 
 // BuildIntentGraph runs Pass 1 (pure-Go structural, discourse, envelope, and
-// fast-path triage) over source without loading any neural model or contacting
-// Jev. Callers (CLI, LSP, Studio, Analyze) can inspect the graph to see who
-// each statement refers to, what envelope traits were inferred, which lines
-// settled deterministically, and whether neural or System One passes are needed.
+// active graph planning) over source without loading any neural model or
+// contacting Jev.
 func BuildIntentGraph(source string, modules *ModuleTable) *IntentGraph {
+	return BuildIntentGraphWithDir(source, modules, "")
+}
+
+// BuildIntentGraphWithDir runs Pass 1 and active graph planning with optional
+// read-only local disk schema grounding under dir.
+func BuildIntentGraphWithDir(source string, modules *ModuleTable, dir string) *IntentGraph {
 	clean := canonicalizeFileCompatibility(source)
 	scan := scanSemantic(clean)
 	if modules != nil && modules.vocab != nil {
 		scan.applyVocabulary(modules.vocab)
 	}
 	scan.mergeEnglishParagraphs()
-	return buildIntentGraphFromScan(scan)
+	g := buildIntentGraphFromScan(scan)
+	g.Plan(scan, dir)
+	return g
 }
 
 type intentPassState struct {
@@ -1742,6 +1748,9 @@ func (a *semanticAnalysis) doIntent(n *semNode, scope *semScope, parentBlock str
 			return
 		}
 		a.edits[n.line.num] = semanticEdit{repl: rawLines, mapTo: n.line.num}
+		for _, ln := range n.extraLines {
+			a.edits[ln] = semanticEdit{repl: nil, mapTo: n.line.num}
+		}
 		lastForm := applyLoweredCanonicalEffects(scope, unindented)
 		if len(n.children) > 0 {
 			childScope := scopeForNeuralChildren(unindented, lastForm, scope)
@@ -1853,7 +1862,11 @@ func (a *semanticAnalysis) doIntent(n *semNode, scope *semScope, parentBlock str
 
 	case IntentAmbiguous:
 		if len(node.Candidates) == 0 {
-			a.diagAt(n.line.num, "ambiguous English sentence: %s", n.text)
+			if node.Message != "" {
+				a.diagAt(n.line.num, "more information needed: %s", node.Message)
+			} else {
+				a.diagAt(n.line.num, "ambiguous English sentence: %s", n.text)
+			}
 			return
 		}
 		semCands := make([]semCandidate, 0, len(node.Candidates))

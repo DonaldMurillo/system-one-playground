@@ -1,0 +1,720 @@
+package sos
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+var (
+	planTryReadLineRe      = regexp.MustCompile(`(?i)^try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)\s+\$STR0(?:\s+first)?$`)
+	planFallbackLineRe     = regexp.MustCompile(`(?i)^if\s+(?:it|that\s+file|the\s+file)\s+(?:does\s+not\s+exist|doesn't\s+exist|is\s+missing|is\s+not\s+found)\b.*\bfall\s*back\s+to\s+(?:(?:reading|loading|opening)\s+)?\$STR0\b`)
+	planSingleFallbackRe   = regexp.MustCompile(`(?i)^(?:try\s+(?:to\s+)?(?:read|load|open)|look\s+for)\s+\$STR0(?:\s+first)?,?\s+and\s+if\s+(?:it|that\s+file|the\s+file)\s+(?:does\s+not\s+exist|doesn't\s+exist|is\s+missing|is\s+not\s+found)[^.;]*\bfall\s*back\s+to\s+(?:(?:reading|loading|opening)\s+)?\$STR1(?:\s+instead)?$`)
+	planLoadedCountRe      = regexp.MustCompile(`(?i)^(?:print|show|display|output)\s+the\s+(?:row|item|record|line)\s+count\s+of\s+the\s+(?:file\s+that\s+was\s+loaded|loaded\s+file|whichever\s+file\s+(?:was\s+)?loaded)$`)
+	planReadAndLoopRe      = regexp.MustCompile(`(?i)^(?:read|load|open)\s+\$STR0\s+and\s+(?:loop|go|iterate)\s+(?:through|over)\s+(?:each|every)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+one\s+by\s+one|\s+in\s+file\s+order)?$`)
+	planLoopOnlyRe         = regexp.MustCompile(`(?i)^(?:loop|go|iterate)\s+(?:through|over)\s+(?:each\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s+one\s+by\s+one|\s+in\s+file\s+order)?$`)
+	planLoopBodyCueRe      = regexp.MustCompile(`(?i)(?:^skip\b|\bfor\s+each\s+(?:kept|remaining)\b|\bstop\s+(?:as\s+soon\s+as|when|after|reading|checking|looping)\b|\bbreak\s+(?:when|if|after)\b)`)
+	planSkipWhoseRe        = regexp.MustCompile(`(?i)^skip\s+(?:any|every|all)\s+[A-Za-z_][A-Za-z0-9_]*\s+(?:whose|where|with)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|equals?)\s+\$STR0$`)
+	planPrintAndStopCapRe  = regexp.MustCompile(`(?i)^(?:print|show|display)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+and\s+([A-Za-z_][A-Za-z0-9_]*)\s+for\s+(?:each|every)\s+(?:kept|remaining|matching)?\s*[A-Za-z_][A-Za-z0-9_]*,?\s+and\s+stop\s+(?:as\s+soon\s+as|after|when)\s+\$NUM0\s+[A-Za-z_][A-Za-z0-9_]*\s+have\s+been\s+(?:printed|shown|displayed|collected)$`)
+	planStopCapScanRe      = regexp.MustCompile(`(?i)\bstop\s+(?:as\s+soon\s+as|after|when)\s+\$NUM0\s+[A-Za-z_][A-Za-z0-9_]*\s+have\s+been\s+(?:printed|shown|displayed|collected)\b`)
+	planCreateFolderPartRe = regexp.MustCompile(`(?i)\b(?:create|make)\s+(?:a\s+new\s+|a\s+|the\s+)?(?:folder|directory)\s+(?:called|named)\s+([A-Za-z_][A-Za-z0-9_/-]*)\b`)
+	planHyphenFieldValRe   = regexp.MustCompile(`\b([A-Za-z][A-Za-z0-9_]*)-([A-Za-z][A-Za-z0-9_]*)\b`)
+	planSummaryTotalRe     = regexp.MustCompile(`(?i)\bsummary\s+of\s+total\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	planCompoundDisqualRe  = regexp.MustCompile(`(?i)\b(?:overwrite|delete|remove|wipe|nuke|email|slack|google\s+sheets|loop|iterate|sort|order|rank|group|unique|distinct|average|avg|min|minimum|max|maximum|copy|neither|except|excluding|at\s+least|greater\s+than|less\s+than|over|under|above|below|unless)\b`)
+	planMidSortRe          = regexp.MustCompile(`(?i)\b(?:sort|order|rank)\b[^.!?\n]*\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	planSortDirCueRe       = regexp.MustCompile(`(?i)\b(?:ascending|descending|asc|desc|lowest|highest|smallest|largest|oldest|newest|a-z|z-a|alphabetical(?:ly)?|reverse|chronological(?:ly)?|low\s+to\s+high|high\s+to\s+low|increasing|decreasing)\b`)
+	planExportNoDestRe     = regexp.MustCompile(`(?i)\bexport\s+(?:them|it|the\s+(?:results?|rows?|data|records?|list|output))\b`)
+)
+
+var planKnownStatusAdjectives = map[string]bool{
+	"paid": true, "unpaid": true, "open": true, "closed": true,
+	"pending": true, "processing": true, "refunded": true, "cancelled": true,
+	"canceled": true, "shipped": true, "active": true, "resolved": true,
+	"archived": true, "draft": true, "void": true,
+}
+
+// Plan promotes an IntentGraph from a passive per-line ledger into an active
+// structural planner: assembling cross-line control-flow blocks (try/fallback
+// and implicit loops), decomposing single-sentence multi-step data pipelines
+// using local disk schemas, and flagging whole-graph ambiguity/slot gaps.
+func (g *IntentGraph) Plan(scan *semanticScan, dir string) {
+	if g == nil || scan == nil {
+		return
+	}
+	g.planOptionalReadFallbacks(&scan.nodes, dir)
+	g.planImplicitLoopBlocks(&scan.nodes, dir)
+	g.planCompoundDataPipelines(&scan.nodes, dir)
+	g.planGraphGaps(scan.nodes)
+}
+
+func (g *IntentGraph) planOptionalReadFallbacks(nodes *[]*semNode, dir string) {
+	if nodes == nil || len(*nodes) == 0 {
+		return
+	}
+	list := *nodes
+	out := make([]*semNode, 0, len(list))
+	lastFallbackCol := ""
+
+	for i := 0; i < len(list); i++ {
+		n := list[i]
+		g.planOptionalReadFallbacks(&n.children, dir)
+
+		nd := g.NodeAtLine(n.line.num)
+		if n.role == "unknown" && nd != nil && nd.Status == IntentUnparsed && len(n.children) == 0 {
+			m1 := MaskEnglishLiterals(n.text)
+			norm1 := normalizeEnglishClause(m1.Masked)
+
+			// 1. Two-line try + fallback block (e.g. BL3_F06).
+			if i+1 < len(list) && planTryReadLineRe.MatchString(norm1) && len(m1.Strings) == 1 {
+				next := list[i+1]
+				nextNd := g.NodeAtLine(next.line.num)
+				if isPlannableEnglishNode(next, nextNd) && len(next.children) == 0 {
+					m2 := MaskEnglishLiterals(next.text)
+					norm2 := normalizeEnglishClause(m2.Masked)
+					if planFallbackLineRe.MatchString(norm2) && len(m2.Strings) == 1 {
+						fmt1, stem1 := inferFileFormatAndStem(m1.Strings[0])
+						fmt2, stem2 := inferFileFormatAndStem(m2.Strings[0])
+						if fmt1 != "" && fmt2 != "" && isSafeVarName(stem2) {
+							targetCol := chooseFallbackTargetVar(stem1, stem2, list[i+2:])
+							wantNotice := regexp.MustCompile(`(?i)\b(?:print|show|log|notice|warn|message)\b`).MatchString(next.text)
+							lowering := buildFallbackReadLowering(m1.Strings[0], fmt1, m2.Strings[0], fmt2, targetCol, wantNotice)
+
+							n.extraLines = append(n.extraLines, next.line.num)
+							nd.Role = "io.read_fallback"
+							nd.Status = IntentSettled
+							nd.Lowering = lowering
+							nd.Slots = map[string]string{
+								"primary":  m1.Strings[0],
+								"fallback": m2.Strings[0],
+								"target":   targetCol,
+							}
+							nd.Trace = IntentTrace{
+								Stage:      "graph_planner",
+								Confidence: 1.0,
+								Reason:     fmt.Sprintf("grouped try-read %s with fallback %s into on-failure recovery block", m1.Strings[0], m2.Strings[0]),
+							}
+							nextNd.Role = "control.fallback_branch"
+							nextNd.Status = IntentSettled
+							nextNd.Lowering = nil
+							nextNd.Trace = IntentTrace{
+								Stage:      "graph_planner",
+								Confidence: 1.0,
+								Reason:     fmt.Sprintf("merged into line %d fallback block", n.line.num),
+							}
+							g.AddEdge(nextNd.ID, nd.ID, EdgeGuards, "fallback_for")
+							g.ensurePlannerEntity(targetCol, "collection", n.line.num, nd.ID)
+							lastFallbackCol = targetCol
+							out = append(out, n)
+							i++ // consumed next
+							continue
+						}
+					}
+				}
+			}
+
+			// 2. Single-line try/look-for + fallback sentence (e.g. BL3_PR05, BL3_PR10).
+			if planSingleFallbackRe.MatchString(norm1) && len(m1.Strings) == 2 {
+				fmt1, stem1 := inferFileFormatAndStem(m1.Strings[0])
+				fmt2, stem2 := inferFileFormatAndStem(m1.Strings[1])
+				if fmt1 != "" && fmt2 != "" && isSafeVarName(stem2) {
+					targetCol := chooseFallbackTargetVar(stem1, stem2, list[i+1:])
+					lowering := buildFallbackReadLowering(m1.Strings[0], fmt1, m1.Strings[1], fmt2, targetCol, false)
+					nd.Role = "io.read_fallback"
+					nd.Status = IntentSettled
+					nd.Lowering = lowering
+					nd.Slots = map[string]string{
+						"primary":  m1.Strings[0],
+						"fallback": m1.Strings[1],
+						"target":   targetCol,
+					}
+					nd.Trace = IntentTrace{
+						Stage:      "graph_planner",
+						Confidence: 1.0,
+						Reason:     fmt.Sprintf("planned optional read %s with fallback %s", m1.Strings[0], m1.Strings[1]),
+					}
+					g.ensurePlannerEntity(targetCol, "collection", n.line.num, nd.ID)
+					lastFallbackCol = targetCol
+					out = append(out, n)
+					continue
+				}
+			}
+
+			// 3. Follow-up referencing "the file that was loaded" right after a fallback read.
+			if lastFallbackCol != "" && planLoadedCountRe.MatchString(norm1) {
+				nd.Role = "io.show_count"
+				nd.Status = IntentSettled
+				nd.Lowering = []string{"show count of " + lastFallbackCol}
+				nd.Slots = map[string]string{"target": lastFallbackCol}
+				nd.Trace = IntentTrace{
+					Stage:      "graph_planner",
+					Confidence: 1.0,
+					Reason:     fmt.Sprintf("resolved loaded-file reference to fallback target %q", lastFallbackCol),
+				}
+				g.AddEdge("entity:"+lastFallbackCol, nd.ID, EdgeFlowsTo, "counts")
+				out = append(out, n)
+				continue
+			}
+		}
+
+		out = append(out, n)
+	}
+	*nodes = out
+}
+
+func isPlannableEnglishNode(n *semNode, nd *IntentNode) bool {
+	if n == nil || nd == nil {
+		return false
+	}
+	if n.role == "unknown" && nd.Status == IntentUnparsed {
+		return true
+	}
+	if n.role == "semantic" && n.form == "lexical" && nd.Status == IntentAmbiguous {
+		return true
+	}
+	return false
+}
+
+func chooseFallbackTargetVar(stem1, stem2 string, rest []*semNode) string {
+	for _, r := range rest {
+		lower := strings.ToLower(r.text)
+		if stem1 != "" && strings.Contains(lower, strings.ToLower(stem1)) {
+			return stem1
+		}
+		if stem2 != "" && strings.Contains(lower, strings.ToLower(stem2)) {
+			return stem2
+		}
+	}
+	if stem2 != "" {
+		return stem2
+	}
+	return stem1
+}
+
+func buildFallbackReadLowering(file1, fmt1, file2, fmt2, targetCol string, wantNotice bool) []string {
+	lines := []string{
+		fmt.Sprintf("read %s as %s called %s", file1, fmt1, targetCol),
+		"  on failure:",
+	}
+	if wantNotice {
+		raw1 := strings.Trim(file1, `"`)
+		raw2 := strings.Trim(file2, `"`)
+		lines = append(lines, fmt.Sprintf("    show %q", fmt.Sprintf("%s not found; falling back to %s", raw1, raw2)))
+	}
+	lines = append(lines,
+		fmt.Sprintf("    read %s as %s called %s", file2, fmt2, targetCol),
+		"    recover",
+	)
+	return lines
+}
+
+func (g *IntentGraph) planImplicitLoopBlocks(nodes *[]*semNode, dir string) {
+	if nodes == nil || len(*nodes) == 0 {
+		return
+	}
+	list := *nodes
+	out := make([]*semNode, 0, len(list))
+
+	for i := 0; i < len(list); i++ {
+		n := list[i]
+		g.planImplicitLoopBlocks(&n.children, dir)
+
+		nd := g.NodeAtLine(n.line.num)
+		if !isPlannableEnglishNode(n, nd) || len(n.children) > 0 || i+1 >= len(list) {
+			out = append(out, n)
+			continue
+		}
+
+		m := MaskEnglishLiterals(n.text)
+		norm := normalizeEnglishClause(m.Masked)
+
+		var (
+			srcFile string
+			srcFmt  string
+			colVar  string
+			itemVar string
+			matched bool
+		)
+		if sub := planReadAndLoopRe.FindStringSubmatch(norm); len(sub) == 2 && len(m.Strings) == 1 {
+			fmtName, stem := inferFileFormatAndStem(m.Strings[0])
+			if fmtName != "" && fmtName != "text" && isSafeVarName(stem) && isSafeVarName(sub[1]) {
+				srcFile = m.Strings[0]
+				srcFmt = fmtName
+				colVar = stem
+				itemVar = sub[1]
+				matched = true
+			}
+		} else if sub := planLoopOnlyRe.FindStringSubmatch(norm); len(sub) == 3 {
+			if isSafeVarName(sub[2]) && g.Node("entity:"+sub[2]) != nil {
+				colVar = sub[2]
+				itemVar = sub[1]
+				if itemVar == "" {
+					itemVar = "item"
+				}
+				matched = true
+			}
+		}
+
+		if !matched {
+			out = append(out, n)
+			continue
+		}
+
+		// Collect immediately following unparsed sibling lines that carry explicit loop-body cues.
+		var body []*semNode
+		for j := i + 1; j < len(list); j++ {
+			cand := list[j]
+			candNd := g.NodeAtLine(cand.line.num)
+			if !isPlannableEnglishNode(cand, candNd) || len(cand.children) > 0 {
+				break
+			}
+			if !planLoopBodyCueRe.MatchString(strings.TrimSpace(cand.text)) {
+				break
+			}
+			body = append(body, cand)
+		}
+		if len(body) == 0 {
+			out = append(out, n)
+			continue
+		}
+
+		// Check whether any body line needs a printed/collected counter for early stop.
+		needCounter := false
+		for _, b := range body {
+			bm := MaskEnglishLiterals(b.text)
+			if planStopCapScanRe.MatchString(normalizeEnglishClause(bm.Masked)) {
+				needCounter = true
+				break
+			}
+		}
+
+		var headerLines []string
+		var schema []string
+		if srcFile != "" {
+			headerLines = append(headerLines, fmt.Sprintf("read %s as %s called %s", srcFile, srcFmt, colVar))
+			if dir != "" {
+				schema = peekLocalFileSchema(dir, srcFile)
+			}
+		}
+		counterVar := "printed_count"
+		if needCounter {
+			headerLines = append(headerLines, "make "+counterVar+" 0")
+		}
+		headerLines = append(headerLines, fmt.Sprintf("for each %s in %s:", itemVar, colVar))
+
+		nd.Role = "control.loop_block"
+		nd.Status = IntentSettled
+		nd.Lowering = headerLines
+		nd.Slots = map[string]string{
+			"item":       itemVar,
+			"collection": colVar,
+		}
+		if srcFile != "" {
+			nd.Slots["file"] = srcFile
+		}
+		nd.Trace = IntentTrace{
+			Stage:      "graph_planner",
+			Confidence: 1.0,
+			Reason:     fmt.Sprintf("assembled implicit loop block with %d body step(s)", len(body)),
+		}
+		g.ensurePlannerEntity(colVar, "collection", n.line.num, nd.ID)
+		g.ensurePlannerEntity(itemVar, "item", n.line.num, nd.ID)
+
+		// Reparent body nodes under n.children with +2 indent and link via EdgeContains.
+		childIndent := n.line.indent + 2
+		for _, b := range body {
+			b.line.indent = childIndent
+			if bNd := g.NodeAtLine(b.line.num); bNd != nil {
+				bNd.Indent = childIndent
+				g.AddEdge(nd.ID, bNd.ID, EdgeContains, "implicit_loop_body")
+				g.trySettlePlannedLoopBodyNode(bNd, b.text, itemVar, counterVar, schema)
+			}
+		}
+		n.children = append(n.children, body...)
+		out = append(out, n)
+		i += len(body)
+	}
+	*nodes = out
+}
+
+func (g *IntentGraph) trySettlePlannedLoopBodyNode(nd *IntentNode, text, itemVar, counterVar string, schema []string) {
+	if nd == nil || nd.Status != IntentUnparsed {
+		return
+	}
+	m := MaskEnglishLiterals(text)
+	norm := normalizeEnglishClause(m.Masked)
+
+	// 1. "Skip any row whose status is refunded."
+	if sub := planSkipWhoseRe.FindStringSubmatch(norm); len(sub) == 2 && len(m.Strings) == 1 {
+		field := resolveFieldAlias(sub[1], schema)
+		if isSafeVarName(field) {
+			nd.Role = "control.loop_skip_when"
+			nd.Status = IntentSettled
+			nd.Lowering = []string{
+				fmt.Sprintf("when %s of %s is %s:", field, itemVar, m.Strings[0]),
+				"  skip",
+			}
+			nd.Trace = IntentTrace{
+				Stage:      "graph_planner",
+				Confidence: 1.0,
+				Reason:     fmt.Sprintf("lowered loop skip guard on %s.%s", itemVar, field),
+			}
+			return
+		}
+	}
+
+	// 2. "Print the customer and total for each kept row, and stop as soon as 3 rows have been printed."
+	if sub := planPrintAndStopCapRe.FindStringSubmatch(norm); len(sub) == 3 && len(m.Numbers) == 1 {
+		f1 := resolveFieldAlias(sub[1], schema)
+		f2 := resolveFieldAlias(sub[2], schema)
+		if isSafeVarName(f1) && isSafeVarName(f2) && (len(schema) == 0 || (schemaHasField(schema, f1) && schemaHasField(schema, f2))) {
+			if _, err := strconv.Atoi(m.Numbers[0]); err == nil {
+				nd.Role = "control.loop_show_cap"
+				nd.Status = IntentSettled
+				nd.Lowering = []string{
+					fmt.Sprintf(`show "{%s.%s} {%s.%s}"`, itemVar, f1, itemVar, f2),
+					fmt.Sprintf("assign %s %s + 1", counterVar, counterVar),
+					fmt.Sprintf("when %s >= %s:", counterVar, m.Numbers[0]),
+					"  stop loop",
+				}
+				nd.Trace = IntentTrace{
+					Stage:      "graph_planner",
+					Confidence: 1.0,
+					Reason:     fmt.Sprintf("lowered bounded loop print (%s, %s) stopping at %s", f1, f2, m.Numbers[0]),
+				}
+			}
+		}
+	}
+}
+
+func (g *IntentGraph) planCompoundDataPipelines(nodes *[]*semNode, dir string) {
+	if nodes == nil || len(*nodes) == 0 {
+		return
+	}
+	for _, n := range *nodes {
+		g.planCompoundDataPipelines(&n.children, dir)
+		nd := g.NodeAtLine(n.line.num)
+		if n.role != "unknown" || nd == nil || nd.Status != IntentUnparsed || len(n.children) > 0 {
+			continue
+		}
+		if planCompoundDisqualRe.MatchString(n.text) {
+			continue
+		}
+
+		m := MaskEnglishLiterals(n.text)
+		if len(m.Strings) == 0 {
+			continue
+		}
+
+		// Classify file literals found in the sentence into source vs destination.
+		var (
+			srcFile   string
+			srcFmt    string
+			srcStem   string
+			dstFile   string
+			dstFmt    string
+			folderDir string
+		)
+		if fm := planCreateFolderPartRe.FindStringSubmatch(n.text); len(fm) == 2 {
+			folderDir = fm[1]
+		}
+
+		var fileLits []struct {
+			lit    string
+			format string
+			stem   string
+		}
+		for _, lit := range m.Strings {
+			f, st := inferFileFormatAndStem(lit)
+			if f != "" && isSafeVarName(st) {
+				fileLits = append(fileLits, struct {
+					lit    string
+					format string
+					stem   string
+				}{lit: lit, format: f, stem: st})
+			}
+		}
+		if len(fileLits) == 0 {
+			continue
+		}
+
+		if len(fileLits) == 2 {
+			// Two files: first is source (must be structured data), second is destination.
+			if fileLits[0].format != "text" {
+				srcFile, srcFmt, srcStem = fileLits[0].lit, fileLits[0].format, fileLits[0].stem
+				dstFile, dstFmt = fileLits[1].lit, fileLits[1].format
+			}
+		} else if len(fileLits) == 1 && dir != "" {
+			// Single destination file (e.g. q4_exports/paid.csv or reports/summary.txt):
+			// only plan if an unmentioned local source data file exists on disk matching a noun in the sentence.
+			dstFile, dstFmt = fileLits[0].lit, fileLits[0].format
+			if fLit, fFmt, fStem := findImplicitLocalSourceFile(dir, n.text, dstFile); fLit != "" {
+				srcFile, srcFmt, srcStem = fLit, fFmt, fStem
+			}
+		}
+		if srcFile == "" || dstFile == "" || srcFile == dstFile {
+			continue
+		}
+
+		schema := peekLocalFileSchema(dir, srcFile)
+		if len(schema) == 0 {
+			continue
+		}
+
+		var (
+			filterField string
+			filterVal   string
+			summaryCol  string
+		)
+		// 1. Check `<Val>-<field>` (e.g. "West-region" when `region` is in schema).
+		for _, sub := range planHyphenFieldValRe.FindAllStringSubmatch(n.text, -1) {
+			if len(sub) == 3 {
+				f := strings.ToLower(sub[2])
+				if schemaHasField(schema, f) && !isReservedNonLiteralWord(sub[1]) {
+					filterField = f
+					filterVal = sub[1]
+					break
+				}
+			}
+		}
+		// 2. Check `<statusAdj> <srcStem>` (e.g. "paid sales" when `status` is in schema).
+		if filterField == "" && schemaHasField(schema, "status") {
+			re := regexp.MustCompile(`(?i)\b([A-Za-z]+)\s+` + regexp.QuoteMeta(srcStem) + `\b`)
+			for _, sub := range re.FindAllStringSubmatch(n.text, -1) {
+				if len(sub) == 2 {
+					adj := strings.ToLower(sub[1])
+					if planKnownStatusAdjectives[adj] {
+						filterField = "status"
+						filterVal = adj
+						break
+					}
+				}
+			}
+		}
+		// 3. Check `summary of total <srcStem>` when destination is text and `total` is in schema.
+		if filterField == "" && dstFmt == "text" && schemaHasField(schema, "total") {
+			if sub := planSummaryTotalRe.FindStringSubmatch(n.text); len(sub) == 2 && strings.EqualFold(sub[1], srcStem) {
+				summaryCol = "total"
+			}
+		}
+
+		// Require either a grounded filter or a grounded summary so we only plan exact multi-step pipelines.
+		if filterField == "" && summaryCol == "" {
+			continue
+		}
+
+		var lines []string
+		var planLabels []string
+		if folderDir != "" {
+			lines = append(lines, fmt.Sprintf("create folder %q if missing", folderDir))
+			planLabels = append(planLabels, "create_folder:"+folderDir)
+		}
+		lines = append(lines, fmt.Sprintf("read %s as %s called %s", srcFile, srcFmt, srcStem))
+		planLabels = append(planLabels, "read:"+strings.Trim(srcFile, `"`))
+
+		saveTarget := srcStem
+		if filterField != "" {
+			lines = append(lines, fmt.Sprintf("keep %s where %s is %q", srcStem, filterField, filterVal))
+			planLabels = append(planLabels, fmt.Sprintf("filter:%s=%s", filterField, filterVal))
+		} else if summaryCol != "" {
+			saveTarget = "total_" + srcStem
+			lines = append(lines, fmt.Sprintf("make %s sum of %s in %s", saveTarget, summaryCol, srcStem))
+			planLabels = append(planLabels, "sum:"+summaryCol)
+		}
+		lines = append(lines, fmt.Sprintf("save %s as %s in %s", saveTarget, dstFmt, dstFile))
+		planLabels = append(planLabels, "save:"+strings.Trim(dstFile, `"`))
+
+		if _, err := validateNeuralLoweringLines(lines); err != nil {
+			continue
+		}
+
+		// Record explicit decomposed pipeline sub-steps and EdgeFlowsTo links in IntentGraph.
+		prevID := nd.ID
+		for idx, lbl := range planLabels {
+			subID := fmt.Sprintf("plan:%d:%d", n.line.num, idx+1)
+			g.AddNode(&IntentNode{
+				ID:     subID,
+				Kind:   IntentKindStep,
+				Role:   "pipeline.substep",
+				Line:   n.line.num,
+				Indent: n.line.indent,
+				Source: lbl,
+				Status: IntentSettled,
+				Lowering: []string{
+					lines[idx],
+				},
+				Trace: IntentTrace{
+					Stage:      "graph_planner",
+					Confidence: 1.0,
+					Reason:     "decomposed compound sentence into atomic pipeline step",
+				},
+			})
+			if idx == 0 {
+				g.AddEdge(nd.ID, subID, EdgeContains, "decomposed_step")
+			} else {
+				g.AddEdge(prevID, subID, EdgeFlowsTo, "pipeline_next")
+			}
+			prevID = subID
+		}
+		g.ensurePlannerEntity(srcStem, "collection", n.line.num, nd.ID)
+
+		nd.Role = "pipeline.planned"
+		nd.Status = IntentSettled
+		nd.Lowering = lines
+		nd.Slots = map[string]string{
+			"source": srcFile,
+			"target": dstFile,
+			"steps":  strings.Join(planLabels, " -> "),
+		}
+		nd.Trace = IntentTrace{
+			Stage:      "graph_planner",
+			Confidence: 1.0,
+			Reason:     fmt.Sprintf("decomposed compound pipeline (%s)", strings.Join(planLabels, " -> ")),
+		}
+	}
+}
+
+func (g *IntentGraph) planGraphGaps(nodes []*semNode) {
+	for _, n := range nodes {
+		g.planGraphGaps(n.children)
+		nd := g.NodeAtLine(n.line.num)
+		if n.role != "unknown" || nd == nil || nd.Status != IntentUnparsed {
+			continue
+		}
+
+		// 1. Mid-sentence sort without ascending/descending direction (e.g. BL3_PR08).
+		if sub := planMidSortRe.FindStringSubmatch(n.text); len(sub) == 2 && !planSortDirCueRe.MatchString(n.text) {
+			field := sub[1]
+			msg := fmt.Sprintf("specify sort direction (ascending or descending) when sorting by %q", field)
+			nd.Role = "data.sort"
+			nd.Status = IntentAmbiguous
+			nd.Message = msg
+			if nd.Slots == nil {
+				nd.Slots = map[string]string{}
+			}
+			nd.Slots["field"] = field
+			nd.Trace = IntentTrace{
+				Stage:      "graph_planner",
+				Confidence: 1.0,
+				Reason:     "sort clause has no direction cue (ascending vs descending)",
+			}
+			g.addPlannerGap(nd, "ambiguous_sort_direction", msg)
+			continue
+		}
+
+		// 2. Underspecified export with no destination filename (e.g. BL2_FL01).
+		if planExportNoDestRe.MatchString(n.text) {
+			m := MaskEnglishLiterals(n.text)
+			fileCount := 0
+			for _, lit := range m.Strings {
+				if fmtName, _ := inferFileFormatAndStem(lit); fmtName != "" {
+					fileCount++
+				}
+			}
+			// If 0 files, or 1 file that appears before "export", there is no destination path.
+			noDest := fileCount == 0
+			if fileCount == 1 {
+				exportIdx := strings.Index(strings.ToLower(m.Masked), "export")
+				fileIdx := strings.Index(m.Masked, "$STR0")
+				if exportIdx >= 0 && fileIdx >= 0 && fileIdx < exportIdx {
+					noDest = true
+				}
+			}
+			if noDest {
+				msg := "specify destination filename and output format (csv, json, or text)"
+				nd.Role = "io.write"
+				nd.Status = IntentNeedsInfo
+				nd.Message = msg
+				nd.Trace = IntentTrace{
+					Stage:      "graph_planner",
+					Confidence: 1.0,
+					Reason:     "export step has no destination filename or output format",
+				}
+				g.addPlannerGap(nd, "missing_export_destination", msg)
+			}
+		}
+	}
+}
+
+func (g *IntentGraph) addPlannerGap(nd *IntentNode, role, msg string) {
+	gapID := fmt.Sprintf("gap:%d", nd.Line)
+	if g.Node(gapID) != nil {
+		return
+	}
+	g.AddNode(&IntentNode{
+		ID:      gapID,
+		Kind:    IntentKindGap,
+		Role:    role,
+		Line:    nd.Line,
+		Status:  nd.Status,
+		Message: msg,
+		Trace:   IntentTrace{Stage: "graph_planner", Confidence: 1.0, Reason: msg},
+	})
+	g.AddEdge(gapID, nd.ID, EdgeBlocks, role)
+}
+
+func (g *IntentGraph) ensurePlannerEntity(name, role string, line int, stepID string) {
+	if name == "" {
+		return
+	}
+	entID := "entity:" + name
+	if g.Node(entID) == nil {
+		g.AddNode(&IntentNode{
+			ID:     entID,
+			Kind:   IntentKindEntity,
+			Role:   role,
+			Line:   line,
+			Status: IntentSettled,
+			Slots:  map[string]string{"name": name},
+			Trace:  IntentTrace{Stage: "graph_planner", Confidence: 1.0},
+		})
+	}
+	if stepID != "" {
+		g.AddEdge(stepID, entID, EdgeFlowsTo, "produces")
+	}
+}
+
+func findImplicitLocalSourceFile(dir, text, dstQuoted string) (quoted, format, stem string) {
+	if strings.TrimSpace(dir) == "" {
+		return "", "", ""
+	}
+	dstRaw := strings.ToLower(strings.Trim(strings.TrimSpace(dstQuoted), `"`))
+	words := intentWordTokenRe.FindAllString(strings.ToLower(text), -1)
+	seen := map[string]bool{}
+	exts := []struct {
+		ext string
+		fmt string
+	}{
+		{".csv", "csv"},
+		{".json", "json"},
+		{".jsonl", "lines of json"},
+	}
+	for _, w := range words {
+		if len(w) < 3 || seen[w] || isReservedNonLiteralWord(w) {
+			continue
+		}
+		seen[w] = true
+		for _, candidate := range exts {
+			rel := w + candidate.ext
+			if strings.ToLower(rel) == dstRaw {
+				continue
+			}
+			full := filepath.Join(dir, rel)
+			if st, err := os.Stat(full); err == nil && !st.IsDir() {
+				return fmt.Sprintf("%q", rel), candidate.fmt, w
+			}
+		}
+	}
+	return "", "", ""
+}
+
+func schemaHasField(schema []string, field string) bool {
+	for _, f := range schema {
+		if f == field {
+			return true
+		}
+	}
+	return false
+}

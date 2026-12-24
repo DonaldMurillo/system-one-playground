@@ -401,7 +401,7 @@ parse:
 			return 1
 		}
 	}
-	neuralTr, neuralErr := maybeOpenNeuralTranslator(opts.neuralModel, policy, program.Source, program.Modules, saved != nil)
+	neuralTr, neuralErr := maybeOpenNeuralTranslator(opts.neuralModel, policy, program.Source, program.Modules, dir, saved != nil)
 	if neuralErr != nil {
 		fmt.Fprintf(stderr, "sos: run: %v\n", neuralErr)
 		return 1

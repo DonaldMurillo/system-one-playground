@@ -188,6 +188,7 @@ func Analyze(ctx context.Context, source string, opts AnalyzeOptions) (*Analysis
 	if policy.interpretation != "canonical" {
 		a.scan.mergeEnglishParagraphs()
 		a.graph = buildIntentGraphFromScan(a.scan)
+		a.graph.Plan(a.scan, opts.Dir)
 		var savedLines map[int]bool
 		if opts.Saved != nil && len(opts.Saved.Decisions) > 0 {
 			savedLines = make(map[int]bool, len(opts.Saved.Decisions))

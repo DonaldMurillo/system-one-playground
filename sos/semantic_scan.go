@@ -391,8 +391,8 @@ func (s *semanticScan) applyIntentGraph(g *IntentGraph, promoteNeural bool, save
 	var walk func([]*semNode)
 	walk = func(nodes []*semNode) {
 		for _, n := range nodes {
+			nd := g.NodeAtLine(n.line.num)
 			if n.role == "unknown" {
-				nd := g.NodeAtLine(n.line.num)
 				if nd != nil && (nd.Kind == IntentKindModifier || nd.Status == IntentSettled || nd.Status == IntentNeedsInfo || nd.Status == IntentAmbiguous) {
 					n.role, n.form = "intent", "intent"
 					fixed[n.line.num] = n.text
@@ -400,6 +400,9 @@ func (s *semanticScan) applyIntentGraph(g *IntentGraph, promoteNeural bool, save
 					n.role, n.form = "neural", "neural"
 					fixed[n.line.num] = n.text
 				}
+			} else if n.role == "semantic" && n.form == "lexical" && nd != nil && nd.Trace.Stage == "graph_planner" && (nd.Status == IntentSettled || nd.Status == IntentNeedsInfo) {
+				n.role, n.form = "intent", "intent"
+				fixed[n.line.num] = n.text
 			}
 			walk(n.children)
 		}
