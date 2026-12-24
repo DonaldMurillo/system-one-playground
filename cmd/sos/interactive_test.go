@@ -26,7 +26,7 @@ func TestCLIInteractiveRunAndExplain(t *testing.T) {
 	outFile := filepath.Join(tmp, "report.json")
 	script := "render in a web ui\n" +
 		"let's start total at 42\n" +
-		"save total to \"" + outFile + "\"\n" +
+		"save total to \"" + filepath.ToSlash(outFile) + "\"\n" +
 		"say \"done\"\n"
 	if err := os.WriteFile(scriptPath, []byte(script), 0o644); err != nil {
 		t.Fatal(err)
