@@ -2226,7 +2226,12 @@ func (r *runtime) execute(s *Statement) error {
 		}
 		sheetsMap, ok := v.(map[string]any)
 		if !ok {
-			return fmt.Errorf("save sheets requires a record mapping sheet names to lists or records")
+			if grpList, isList := v.([]any); isList {
+				sheetsMap, ok = groupListToSheetsMap(grpList)
+			}
+		}
+		if !ok {
+			return fmt.Errorf("save sheets requires a record mapping sheet names to lists or a grouped list")
 		}
 		path, e := r.path(m[2])
 		if e != nil {
@@ -3201,12 +3206,9 @@ func decodeCSV(data []byte) ([]any, error) {
 	if len(rows) == 0 {
 		return []any{}, nil
 	}
-	headers := make([]string, len(rows[0]))
-	for i, h := range rows[0] {
-		headers[i] = strings.TrimSpace(h)
-	}
-	out := make([]any, 0, len(rows)-1)
-	for _, row := range rows[1:] {
+	headerIdx, headers := detectTabularHeaderRow(rows)
+	out := make([]any, 0, len(rows)-headerIdx-1)
+	for _, row := range rows[headerIdx+1:] {
 		allEmpty := true
 		for _, cell := range row {
 			if strings.TrimSpace(cell) != "" {
@@ -3238,14 +3240,7 @@ func parseCSVCell(raw string) any {
 	if trimmed == "" {
 		return ""
 	}
-	// Preserve leading-zero identifiers (ZIP codes, IDs like "00123") as text.
-	if len(trimmed) > 1 && trimmed[0] == '0' && trimmed[1] >= '0' && trimmed[1] <= '9' {
-		return raw
-	}
-	if trimmed[0] == '+' {
-		return raw
-	}
-	if n, err := strconv.ParseFloat(trimmed, 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
+	if n, ok := parseOfficeNumber(trimmed); ok {
 		return n
 	}
 	return raw

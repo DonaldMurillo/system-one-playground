@@ -24,6 +24,13 @@ func parseFlexibleDate(v any) (time.Time, bool) {
 	case time.Time:
 		u := x.UTC()
 		return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC), true
+	case float64:
+		// Excel serial date numbers (days since 1899-12-30 UTC; 1970..2064 range).
+		if x >= 25569 && x <= 60000 {
+			days := int(x)
+			epoch := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
+			return epoch.AddDate(0, 0, days), true
+		}
 	case string:
 		s := strings.TrimSpace(x)
 		if s == "" {
@@ -34,10 +41,23 @@ func parseFlexibleDate(v any) (time.Time, bool) {
 			time.RFC3339,
 			"2006-01-02 15:04:05",
 			"2006/01/02",
+			"2006.01.02",
 			"01/02/2006",
 			"1/2/2006",
+			"01-02-2006",
+			"1-2-2006",
+			"01/02/06",
+			"1/2/06",
 			"Jan 2, 2006",
+			"Jan 02, 2006",
 			"January 2, 2006",
+			"2 Jan 2006",
+			"02 Jan 2006",
+			"2 January 2006",
+			"02-Jan-2006",
+			"2-Jan-2006",
+			"02-Jan-06",
+			"2-Jan-06",
 		}
 		for _, layout := range layouts {
 			if t, err := time.Parse(layout, s); err == nil {

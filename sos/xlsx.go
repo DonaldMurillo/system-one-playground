@@ -36,12 +36,9 @@ func decodeXLSXSheet(data []byte, sheetName string) ([]any, error) {
 	if len(rows) == 0 {
 		return []any{}, nil
 	}
-	headers := make([]string, len(rows[0]))
-	for i, h := range rows[0] {
-		headers[i] = strings.TrimSpace(h)
-	}
-	out := make([]any, 0, len(rows)-1)
-	for _, row := range rows[1:] {
+	headerIdx, headers := detectTabularHeaderRow(rows)
+	out := make([]any, 0, len(rows)-headerIdx-1)
+	for _, row := range rows[headerIdx+1:] {
 		allEmpty := true
 		for _, cell := range row {
 			if strings.TrimSpace(cell) != "" {
@@ -68,8 +65,9 @@ func decodeXLSXSheet(data []byte, sheetName string) ([]any, error) {
 	return out, nil
 }
 
-// peekXLSXHeaders reads only row 1 of the first worksheet of an .xlsx file to
-// ground column names at compile time without loading the full workbook.
+// peekXLSXHeaders reads up to the first 15 rows of the first worksheet of an
+// .xlsx file to locate the genuine header row (skipping title banners/blanks)
+// and ground column names at compile time.
 func peekXLSXHeaders(filePath string) []string {
 	info, err := os.Stat(filePath)
 	if err != nil || info.IsDir() || info.Size() == 0 || info.Size() > maxXLSXPeekBytes {
@@ -80,11 +78,12 @@ func peekXLSXHeaders(filePath string) []string {
 		return nil
 	}
 	defer zr.Close()
-	rows, err := readXLSXGrid(&zr.Reader, "", 1)
+	rows, err := readXLSXGrid(&zr.Reader, "", 15)
 	if err != nil || len(rows) == 0 {
 		return nil
 	}
-	return cleanSchemaFields(rows[0])
+	_, headers := detectTabularHeaderRow(rows)
+	return cleanSchemaFields(headers)
 }
 
 func readXLSXGrid(zr *zip.Reader, sheetName string, maxRows int) ([][]string, error) {
