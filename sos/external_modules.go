@@ -44,6 +44,11 @@ type ExternalModuleDefinition struct {
 		StartupTimeout   string            `toml:"startup_timeout"`
 		ShutdownTimeout  string            `toml:"shutdown_timeout"`
 		Requires         map[string]string `toml:"requires"`
+		BaseURL          string            `toml:"base_url"`
+		AuthKind         string            `toml:"auth_kind"`
+		AuthHeader       string            `toml:"auth_header"`
+		AuthParam        string            `toml:"auth_param"`
+		AuthSecret       string            `toml:"auth_secret"`
 	} `toml:"runtime"`
 	Capabilities struct {
 		Network    bool     `toml:"network"`
@@ -90,16 +95,25 @@ type ExternalType struct {
 
 type ExternalField struct{ Name, Type string }
 
+type ExternalHTTPAction struct {
+	Method      string   `toml:"method"`
+	Path        string   `toml:"path"`
+	PathParams  []string `toml:"path_params"`
+	QueryParams []string `toml:"query_params"`
+	BodyParam   string   `toml:"body_param"`
+}
+
 type ExternalAction struct {
 	Name, Description, Timeout string
-	Failures                   []string        `toml:"failures"`
-	Effects                    []string        `toml:"effects"`
-	Owns                       []string        `toml:"owns"`
-	Targets                    []string        `toml:"targets"`
-	Parameters                 []ExternalField `toml:"parameter"`
+	Failures                   []string           `toml:"failures"`
+	Effects                    []string           `toml:"effects"`
+	Owns                       []string           `toml:"owns"`
+	Targets                    []string           `toml:"targets"`
+	Parameters                 []ExternalField    `toml:"parameter"`
 	Result                     struct {
 		Type string `toml:"type"`
 	} `toml:"result"`
+	HTTP    ExternalHTTPAction `toml:"http"`
 	Command struct {
 		Program                   string   `toml:"program"`
 		Arguments                 []string `toml:"arguments"`
@@ -158,8 +172,8 @@ func decodeExternalModuleDefinition(path string, b []byte) (*ExternalModuleDefin
 			return nil, fmt.Errorf("external module definition: runtime requirement %s has invalid version %q", runtimeName, requirement)
 		}
 	}
-	if d.Runtime.Kind != "command" && d.Runtime.Kind != "stdio" {
-		return nil, fmt.Errorf("external module definition: runtime.kind must be command or stdio")
+	if d.Runtime.Kind != "command" && d.Runtime.Kind != "stdio" && d.Runtime.Kind != "openapi" {
+		return nil, fmt.Errorf("external module definition: runtime.kind must be command, stdio, or openapi")
 	}
 	if d.Runtime.MaxInFlight == 0 {
 		d.Runtime.MaxInFlight = 1
@@ -179,7 +193,14 @@ func decodeExternalModuleDefinition(path string, b []byte) (*ExternalModuleDefin
 	if !containsString([]string{"", "${workspace}", "${definition_dir}"}, d.Runtime.WorkingDirectory) {
 		return nil, fmt.Errorf("external module definition: runtime.working_directory must be ${workspace} or ${definition_dir}")
 	}
-	if !d.Capabilities.Process {
+	if d.Runtime.Kind == "openapi" {
+		if !d.Capabilities.Network {
+			return nil, fmt.Errorf("external module definition: openapi runtime requires capabilities.network = true")
+		}
+		if strings.TrimSpace(d.Runtime.BaseURL) == "" {
+			return nil, fmt.Errorf("external module definition: openapi runtime requires runtime.base_url")
+		}
+	} else if !d.Capabilities.Process {
 		return nil, fmt.Errorf("external module definition: command runtime requires capabilities.process = true")
 	}
 
@@ -191,6 +212,9 @@ func decodeExternalModuleDefinition(path string, b []byte) (*ExternalModuleDefin
 		seen[a.Name] = true
 		if d.Runtime.Kind == "command" && a.Command.Program == "" {
 			return nil, fmt.Errorf("external module definition: action %s requires action.command.program", a.Name)
+		}
+		if d.Runtime.Kind == "openapi" && (strings.TrimSpace(a.HTTP.Method) == "" || strings.TrimSpace(a.HTTP.Path) == "") {
+			return nil, fmt.Errorf("external module definition: openapi action %s requires action.http.method and action.http.path", a.Name)
 		}
 		for _, obligation := range a.Owns {
 			if !streamObligationNameRe.MatchString(obligation) {
@@ -495,6 +519,9 @@ func DoctorExternalModule(ctx context.Context, dir, modulePath string) error {
 			return fmt.Errorf("module %s version %s does not satisfy %s", d.Module.Path, version, requirement)
 		}
 	}
+	if d.Runtime.Kind == "openapi" {
+		return nil
+	}
 	if d.Runtime.Kind == "command" {
 		for _, action := range d.Actions {
 			program := d.resolveDefinitionProgram(action.Command.Program)
@@ -771,6 +798,9 @@ func (d *ExternalModuleDefinition) module() (*Module, error) {
 		m.Actions[a.Name] = &Statement{Kind: "to", Text: externalActionHeader(a), Line: 1}
 		nativeResult := a.Result.Type
 		m.Native[a.Name] = NativeOp{Name: a.Name, Params: params, Result: nativeResult, Targets: append([]string(nil), a.Targets...), Effects: append([]string(nil), a.Effects...), Description: a.Description, PossibleFailures: append([]string(nil), a.Failures...), ContextFn: func(ctx context.Context, opts Options, args []any) (any, error) {
+			if d.Runtime.Kind == "openapi" {
+				return d.invokeOpenAPI(ctx, opts, action, args)
+			}
 			if d.Runtime.Kind == "stdio" {
 				return d.invokeStdio(ctx, opts, action, args)
 			}
@@ -2870,6 +2900,30 @@ func ResolveExternalModuleDefinition(dir, modulePath string) (*ExternalModuleDef
 				return nil, fmt.Errorf("definition declares module path %q", definition.Module.Path)
 			}
 			return definition, nil
+		}
+	}
+	// Auto-discover project-local connector modules under sos_modules/<name>/module.toml
+	if dir != "" {
+		candidates := []string{}
+		if strings.HasPrefix(modulePath, "connectors/") {
+			name := strings.TrimPrefix(modulePath, "connectors/")
+			if name != "" && !strings.Contains(name, "/") && !strings.Contains(name, "..") {
+				candidates = append(candidates, filepath.Join(dir, "sos_modules", name, "module.toml"))
+			}
+		} else if !strings.Contains(modulePath, "/") && !strings.Contains(modulePath, "..") {
+			candidates = append(candidates, filepath.Join(dir, "sos_modules", modulePath, "module.toml"))
+		}
+		for _, cand := range candidates {
+			if info, statErr := os.Stat(cand); statErr == nil && !info.IsDir() {
+				definition, loadErr := LoadExternalModuleDefinition(cand)
+				if loadErr != nil {
+					return nil, loadErr
+				}
+				if definition.Module.Path != modulePath {
+					return nil, fmt.Errorf("definition declares module path %q", definition.Module.Path)
+				}
+				return definition, nil
+			}
 		}
 	}
 	return nil, fmt.Errorf("external module %q is not registered", modulePath)

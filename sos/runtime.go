@@ -184,6 +184,15 @@ func Run(ctx context.Context, p *Program, opts Options) (result *Result, err err
 	if err != nil {
 		return nil, err
 	}
+	if strings.Contains(analysis.Canonical, `import "connectors/`) {
+		loadName := opts.SourcePath
+		if loadName == "" && opts.Dir != "" {
+			loadName = filepath.Join(opts.Dir, "script.sos")
+		}
+		if lp, _ := LoadProgram(loadName, analysis.Canonical); lp != nil && lp.Modules != nil && len(lp.Modules.Aliases) > 0 {
+			modules = lp.Modules
+		}
+	}
 	resolved, diags := ParseWithVocabulary(analysis.Canonical, modules)
 	if len(diags) > 0 {
 		return nil, fmt.Errorf("invalid resolved program at line %d: %s", diags[0].Line, diags[0].Message)
@@ -2887,6 +2896,11 @@ func (r *runtime) callModule(s *Statement, mod *Module, action, display string, 
 				}
 			}
 			out, e = op.ContextFn(r.ctx, r.opts, args)
+			if e == nil && r.opts.DryRun && mod.external != nil && mod.external.Runtime.Kind == "openapi" {
+				if dm, ok := out.(map[string]any); ok && dm["dry_run"] == true {
+					r.recordDryRun(s.Line, "openapi_mutation", asString(dm["url"]), asString(dm["method"]), 0, fmt.Sprintf("would call %s (%s %s)", display, asString(dm["method"]), asString(dm["url"])))
+				}
+			}
 		} else {
 			out, e = op.Fn(args)
 		}
