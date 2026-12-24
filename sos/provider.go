@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/system-one-playground/typesafe"
@@ -62,6 +63,46 @@ func Evaluate(ctx context.Context, req EvaluationRequest) (Evaluation, error) {
 	defer reservation.Complete(0, false)
 	env, _ := ctx.Value(environmentContextKey{}).(map[string]string)
 	model := providerModel(ctx, req.Model)
+	if shouldUseLocalSystemOne(ctx, model, env) {
+		started := time.Now()
+		customEval := localEvaluatorFromContext(ctx)
+		usedModel := "local:system-one"
+		if isLocalSystemOneModel(model) && strings.Contains(model, ":") {
+			usedModel = model
+		}
+		out.Answer = map[string]any{}
+		for id, q := range questions {
+			var raw map[string]any
+			var err error
+			if customEval != nil {
+				var mName string
+				raw, mName, err = customEval.EvaluateLocal(ctx, req.State, q)
+				if err != nil {
+					return Evaluation{}, err
+				}
+				if mName != "" {
+					usedModel = mName
+				}
+			} else {
+				raw, err = EvaluateLocalSystemOne(req.State, q)
+				if err != nil {
+					return Evaluation{}, err
+				}
+			}
+			normalized, err := normalizedAnswer(raw, q)
+			if err != nil {
+				return Evaluation{}, fmt.Errorf("answer %q: %w", id, err)
+			}
+			if req.Question.Type == questionBatch {
+				out.Answer[id] = normalized
+			} else {
+				out.Answer = normalized
+			}
+		}
+		reservation.Complete(0, true)
+		out.Trace = Trace{Line: req.Line, Question: req.Description, Model: usedModel, Answer: out.Answer, Milliseconds: time.Since(started).Milliseconds()}
+		return out, nil
+	}
 	options := []typesafe.Option{typesafe.WithModel(model), typesafe.WithMaxRetries(0), typesafe.WithHTTPClient(&http.Client{Timeout: 30 * time.Second, Transport: validatingTransport{base: http.DefaultTransport, question: req.Question, usage: reservation.Complete}})}
 	if v, ok := env["TYPESAFE_API_KEY"]; ok {
 		options = append(options, typesafe.WithAPIKey(v))

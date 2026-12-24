@@ -1110,6 +1110,11 @@ func planDeduplicateWorkflow(text string, mask NeuralMask, norm, dir string) ([]
 		fmt.Sprintf("make original_count count of %s", srcStem),
 		fmt.Sprintf("assign %s unique by %s in %s", srcStem, keyField, srcStem),
 		fmt.Sprintf("make removed_count original_count - count of %s", srcStem),
+	)
+	if conds, _ := extractGroundedFilterConditions(norm, mask, schema); len(conds) > 0 {
+		lines = append(lines, fmt.Sprintf("keep %s where %s", srcStem, strings.Join(conds, " and ")))
+	}
+	lines = append(lines,
 		fmt.Sprintf("save %s as %s in %s", srcStem, dstFmt, dstLit),
 		`show "Duplicates removed: {removed_count}"`,
 	)

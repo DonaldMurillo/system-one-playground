@@ -19,11 +19,17 @@ const maxXLSXPeekBytes = 16 << 20 // 16 MiB cap for compile-time schema peeking
 // decodeXLSX decodes the first worksheet of an OOXML .xlsx spreadsheet into a
 // slice of record maps (matching decodeCSV semantics). Pure Go stdlib, zero CGo.
 func decodeXLSX(data []byte) ([]any, error) {
+	return decodeXLSXSheet(data, "")
+}
+
+// decodeXLSXSheet decodes a named worksheet (case-insensitive; empty string
+// selects the first worksheet) of an OOXML .xlsx workbook into record maps.
+func decodeXLSXSheet(data []byte, sheetName string) ([]any, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, fmt.Errorf("invalid xlsx archive: %w", err)
 	}
-	rows, err := readXLSXGrid(zr, 0)
+	rows, err := readXLSXGrid(zr, sheetName, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -74,21 +80,24 @@ func peekXLSXHeaders(filePath string) []string {
 		return nil
 	}
 	defer zr.Close()
-	rows, err := readXLSXGrid(&zr.Reader, 1)
+	rows, err := readXLSXGrid(&zr.Reader, "", 1)
 	if err != nil || len(rows) == 0 {
 		return nil
 	}
 	return cleanSchemaFields(rows[0])
 }
 
-func readXLSXGrid(zr *zip.Reader, maxRows int) ([][]string, error) {
+func readXLSXGrid(zr *zip.Reader, sheetName string, maxRows int) ([][]string, error) {
 	files := make(map[string]*zip.File, len(zr.File))
 	for _, f := range zr.File {
 		files[strings.TrimPrefix(path.Clean("/"+f.Name), "/")] = f
 	}
 
 	sharedStrings := readXLSXSharedStrings(files["xl/sharedStrings.xml"])
-	sheetPath := findFirstXLSXSheetPath(files)
+	sheetPath, err := findXLSXSheetPath(files, sheetName)
+	if err != nil {
+		return nil, err
+	}
 	sheetFile := files[sheetPath]
 	if sheetFile == nil {
 		return nil, fmt.Errorf("xlsx workbook has no readable worksheet")
@@ -226,28 +235,42 @@ func resolveXLSXCellValue(c xlsxCell, sst []string) string {
 	}
 }
 
-func findFirstXLSXSheetPath(files map[string]*zip.File) string {
-	// Try workbook.xml + workbook.xml.rels first for exact first-sheet lookup.
+func findXLSXSheetPath(files map[string]*zip.File, sheetName string) (string, error) {
+	want := strings.TrimSpace(sheetName)
 	if wbFile := files["xl/workbook.xml"]; wbFile != nil {
 		if relsFile := files["xl/_rels/workbook.xml.rels"]; relsFile != nil {
-			rid := parseFirstSheetRelID(wbFile)
-			if rid != "" {
-				if target := parseRelTarget(relsFile, rid); target != "" {
-					p := strings.TrimPrefix(path.Clean("/xl/"+strings.TrimPrefix(target, "/")), "/")
-					if strings.HasPrefix(target, "/xl/") {
-						p = strings.TrimPrefix(target, "/")
+			sheets := parseWorkbookSheets(wbFile)
+			if want != "" {
+				var available []string
+				for _, sh := range sheets {
+					available = append(available, sh.name)
+					if strings.EqualFold(sh.name, want) {
+						if target := parseRelTarget(relsFile, sh.relID); target != "" {
+							p := normalizeXLSXTarget(target)
+							if files[p] != nil {
+								return p, nil
+							}
+						}
 					}
+				}
+				return "", fmt.Errorf("xlsx worksheet %q not found (available: %s)", want, strings.Join(available, ", "))
+			}
+			if len(sheets) > 0 {
+				if target := parseRelTarget(relsFile, sheets[0].relID); target != "" {
+					p := normalizeXLSXTarget(target)
 					if files[p] != nil {
-						return p
+						return p, nil
 					}
 				}
 			}
 		}
 	}
-	if files["xl/worksheets/sheet1.xml"] != nil {
-		return "xl/worksheets/sheet1.xml"
+	if want != "" {
+		return "", fmt.Errorf("xlsx worksheet %q not found", want)
 	}
-	// Fallback: first sorted xl/worksheets/*.xml entry.
+	if files["xl/worksheets/sheet1.xml"] != nil {
+		return "xl/worksheets/sheet1.xml", nil
+	}
 	var candidates []string
 	for k := range files {
 		if strings.HasPrefix(k, "xl/worksheets/") && strings.HasSuffix(k, ".xml") {
@@ -256,28 +279,48 @@ func findFirstXLSXSheetPath(files map[string]*zip.File) string {
 	}
 	sort.Strings(candidates)
 	if len(candidates) > 0 {
-		return candidates[0]
+		return candidates[0], nil
 	}
-	return ""
+	return "", fmt.Errorf("xlsx workbook has no readable worksheet")
 }
 
-func parseFirstSheetRelID(f *zip.File) string {
+func normalizeXLSXTarget(target string) string {
+	if strings.HasPrefix(target, "/xl/") {
+		return strings.TrimPrefix(target, "/")
+	}
+	return strings.TrimPrefix(path.Clean("/xl/"+strings.TrimPrefix(target, "/")), "/")
+}
+
+type xlsxSheetRef struct {
+	name  string
+	relID string
+}
+
+func parseWorkbookSheets(f *zip.File) []xlsxSheetRef {
 	rc, err := f.Open()
 	if err != nil {
-		return ""
+		return nil
 	}
 	defer rc.Close()
 	dec := xml.NewDecoder(rc)
+	var out []xlsxSheetRef
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			return ""
+			return out
 		}
 		if el, ok := tok.(xml.StartElement); ok && el.Name.Local == "sheet" {
+			var ref xlsxSheetRef
 			for _, attr := range el.Attr {
-				if attr.Name.Local == "id" {
-					return attr.Value
+				switch attr.Name.Local {
+				case "name":
+					ref.name = attr.Value
+				case "id":
+					ref.relID = attr.Value
 				}
+			}
+			if ref.relID != "" {
+				out = append(out, ref)
 			}
 		}
 	}
@@ -351,6 +394,102 @@ func xlsxColName(index int) string {
 // standards-compliant OOXML .xlsx spreadsheet that opens directly in Excel,
 // Google Sheets, and LibreOffice Calc. Pure Go stdlib, zero dependencies.
 func encodeXLSX(v any) ([]byte, error) {
+	return encodeXLSXMultiSheet(map[string]any{"Sheet1": v})
+}
+
+// encodeXLSXMultiSheet writes a record mapping sheetName -> list/record into a
+// multi-tab OOXML .xlsx workbook with bold header styling on every worksheet.
+func encodeXLSXMultiSheet(sheets map[string]any) ([]byte, error) {
+	if len(sheets) == 0 {
+		return nil, fmt.Errorf("xlsx workbook requires at least one sheet")
+	}
+	names := make([]string, 0, len(sheets))
+	for k := range sheets {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	writeEntry := func(name, content string) error {
+		w, err := zw.Create(name)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(w, content)
+		return err
+	}
+
+	var ct bytes.Buffer
+	ct.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
+	ct.WriteString(`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`)
+	ct.WriteString(`<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>`)
+	ct.WriteString(`<Default Extension="xml" ContentType="application/xml"/>`)
+	ct.WriteString(`<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>`)
+	ct.WriteString(`<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>`)
+
+	var wb bytes.Buffer
+	wb.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
+	wb.WriteString(`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>`)
+
+	var rels bytes.Buffer
+	rels.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
+	rels.WriteString(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`)
+
+	for i, name := range names {
+		sheetIdx := i + 1
+		sheetXML, err := buildXLSXSheetXML(sheets[name])
+		if err != nil {
+			return nil, fmt.Errorf("sheet %q: %w", name, err)
+		}
+		cleanName := sanitizeXLSXSheetName(name, sheetIdx)
+		fmt.Fprintf(&ct, `<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`, sheetIdx)
+		fmt.Fprintf(&wb, `<sheet name="%s" sheetId="%d" r:id="rId%d"/>`, xmlEscapeText(cleanName), sheetIdx, sheetIdx)
+		fmt.Fprintf(&rels, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet%d.xml"/>`, sheetIdx, sheetIdx)
+		if err := writeEntry(fmt.Sprintf("xl/worksheets/sheet%d.xml", sheetIdx), sheetXML); err != nil {
+			return nil, err
+		}
+	}
+	ct.WriteString(`</Types>`)
+	wb.WriteString(`</sheets></workbook>`)
+	fmt.Fprintf(&rels, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`, len(names)+1)
+	rels.WriteString(`</Relationships>`)
+
+	if err := writeEntry("[Content_Types].xml", ct.String()); err != nil {
+		return nil, err
+	}
+	if err := writeEntry("_rels/.rels", xlsxRootRelsXML); err != nil {
+		return nil, err
+	}
+	if err := writeEntry("xl/workbook.xml", wb.String()); err != nil {
+		return nil, err
+	}
+	if err := writeEntry("xl/_rels/workbook.xml.rels", rels.String()); err != nil {
+		return nil, err
+	}
+	if err := writeEntry("xl/styles.xml", xlsxStylesXML); err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func sanitizeXLSXSheetName(name string, idx int) string {
+	// Excel forbids \ / ? * [ ] : and caps tab names at 31 chars.
+	replacer := strings.NewReplacer("\\", "_", "/", "_", "?", "_", "*", "_", "[", "_", "]", "_", ":", "_")
+	s := strings.TrimSpace(replacer.Replace(name))
+	if s == "" {
+		return fmt.Sprintf("Sheet%d", idx)
+	}
+	if len(s) > 31 {
+		s = s[:31]
+	}
+	return s
+}
+
+func buildXLSXSheetXML(v any) (string, error) {
 	var headers []string
 	var rows [][]any
 
@@ -397,35 +536,7 @@ func encodeXLSX(v any) ([]byte, error) {
 			rows = append(rows, []any{k, x[k]})
 		}
 	default:
-		return nil, fmt.Errorf("xlsx save requires a list or record")
-	}
-
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-
-	writeEntry := func(name, content string) error {
-		w, err := zw.Create(name)
-		if err != nil {
-			return err
-		}
-		_, err = io.WriteString(w, content)
-		return err
-	}
-
-	if err := writeEntry("[Content_Types].xml", xlsxContentTypesXML); err != nil {
-		return nil, err
-	}
-	if err := writeEntry("_rels/.rels", xlsxRootRelsXML); err != nil {
-		return nil, err
-	}
-	if err := writeEntry("xl/workbook.xml", xlsxWorkbookXML); err != nil {
-		return nil, err
-	}
-	if err := writeEntry("xl/_rels/workbook.xml.rels", xlsxWorkbookRelsXML); err != nil {
-		return nil, err
-	}
-	if err := writeEntry("xl/styles.xml", xlsxStylesXML); err != nil {
-		return nil, err
+		return "", fmt.Errorf("xlsx save requires a list or record")
 	}
 
 	var sheet bytes.Buffer
@@ -472,14 +583,7 @@ func encodeXLSX(v any) ([]byte, error) {
 		rowNum++
 	}
 	sheet.WriteString(`</sheetData></worksheet>`)
-
-	if err := writeEntry("xl/worksheets/sheet1.xml", sheet.String()); err != nil {
-		return nil, err
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return sheet.String(), nil
 }
 
 func xmlEscapeText(s string) string {
@@ -488,29 +592,9 @@ func xmlEscapeText(s string) string {
 	return b.String()
 }
 
-const xlsxContentTypesXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-	`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
-	`<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
-	`<Default Extension="xml" ContentType="application/xml"/>` +
-	`<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
-	`<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
-	`<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
-	`</Types>`
-
 const xlsxRootRelsXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
 	`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
 	`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
-	`</Relationships>`
-
-const xlsxWorkbookXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-	`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
-	`<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>` +
-	`</workbook>`
-
-const xlsxWorkbookRelsXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-	`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-	`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
-	`<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
 	`</Relationships>`
 
 const xlsxStylesXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +

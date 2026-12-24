@@ -293,11 +293,22 @@ func (r *runtime) tick() error {
 	}
 	return nil
 }
+func (r *runtime) nowUTC() time.Time {
+	if r != nil && r.clock != nil {
+		return r.clock.Now().UTC()
+	}
+	return time.Now().UTC()
+}
 func (r *runtime) eval(s string, item any) (any, error) {
+	if val, handled, err := evalDateSugar(s, r.nowUTC(), func(sub string) (any, error) {
+		return r.eval(sub, item)
+	}); handled {
+		return val, err
+	}
 	if regexp.MustCompile(`\bnow\b`).MatchString(s) {
 		const name = "__runtime_now"
 		old, had := r.env[name]
-		r.env[name] = r.clock.Now().UTC()
+		r.env[name] = r.nowUTC()
 		defer func() {
 			if had {
 				r.env[name] = old
@@ -306,6 +317,12 @@ func (r *runtime) eval(s string, item any) (any, error) {
 			}
 		}()
 		s = regexp.MustCompile(`\bnow\b`).ReplaceAllString(s, name)
+	}
+	if dateTodayWordRe.MatchString(s) {
+		if _, had := r.env["today"]; !had {
+			r.env["today"] = r.nowUTC().Format("2006-01-02")
+			defer delete(r.env, "today")
+		}
 	}
 	return evaluateWithTypes(s, r.env, item, r.types, r.definitions)
 }
@@ -1431,6 +1448,81 @@ func (r *runtime) execute(s *Statement) error {
 			r.env[m[3]] = v
 		}
 		return e
+	case "readSheet":
+		path, e := r.path(m[1])
+		if e != nil {
+			return e
+		}
+		sheetName, e := r.text(m[2])
+		if e != nil {
+			return e
+		}
+		raw, e := os.ReadFile(path)
+		if e != nil {
+			return e
+		}
+		v, e := decodeXLSXSheet(raw, sheetName)
+		if e == nil {
+			r.env[m[3]] = v
+		}
+		return e
+	case "readFolder":
+		format := m[1]
+		dirPath, e := r.path(m[2])
+		if e != nil {
+			return e
+		}
+		pat := ""
+		if m[3] != "" {
+			pat, e = r.text(m[3])
+			if e != nil {
+				return e
+			}
+			if strings.ContainsAny(pat, "/\\") {
+				return fmt.Errorf("matching pattern must be a filename glob")
+			}
+		}
+		entries, e := os.ReadDir(dirPath)
+		if e != nil {
+			return e
+		}
+		var matched []string
+		for _, entry := range entries {
+			if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+				continue
+			}
+			name := entry.Name()
+			if pat != "" {
+				ok, err := filepath.Match(pat, name)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					continue
+				}
+			} else if !folderFileMatchesFormat(name, format) {
+				continue
+			}
+			matched = append(matched, name)
+		}
+		sort.Strings(matched)
+		combined := []any{}
+		for _, name := range matched {
+			full := filepath.Join(dirPath, name)
+			v, err := readData(full, format)
+			if err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			if list, ok := v.([]any); ok {
+				combined = append(combined, list...)
+			} else if format == "text" || format == "docx" {
+				combined = append(combined, map[string]any{"file": name, "content": v})
+			} else {
+				combined = append(combined, v)
+			}
+		}
+		r.env[m[4]] = combined
+		return nil
 	case "readFile", "writeFile", "appendFile", "checkExists", "inspectEntry", "listEntries", "walkThrough", "streamFiles", "watchFolder", "copyEntry", "moveEntry", "createFoldersThrough", "removeFile", "removeEmptyFolder", "removeFolder", "folder":
 		return r.executeFileForm(s, m)
 	case "find":
@@ -1598,24 +1690,67 @@ func (r *runtime) execute(s *Statement) error {
 		}
 		r.env[m[1]] = out
 		return nil
+	case "addColumn":
+		a, e := r.list(m[2])
+		if e != nil {
+			return e
+		}
+		colName := m[1]
+		for i, v := range a {
+			rec, ok := v.(map[string]any)
+			if !ok {
+				return fmt.Errorf("add column %s requires a list of records (item %d is %T)", colName, i, v)
+			}
+			val, err := r.eval(m[3], rec)
+			if err != nil {
+				return err
+			}
+			rec[colName] = val
+		}
+		return nil
 	case "group":
 		a, e := r.list(m[1])
 		if e != nil {
 			return e
 		}
+		// Support multi-key grouping: "group rows by department, status called g"
+		// or "group rows by department and status called g".
+		rawKeys := splitGroupKeyExprs(m[2])
 		groups := []any{}
 		indices := map[string]int{}
 		for _, v := range a {
-			k, e := r.eval(m[2], v)
-			if e != nil {
-				return e
+			if len(rawKeys) <= 1 {
+				k, e := r.eval(m[2], v)
+				if e != nil {
+					return e
+				}
+				key := fmt.Sprintf("%T:%s", k, display(k))
+				idx, ok := indices[key]
+				if !ok {
+					idx = len(groups)
+					indices[key] = idx
+					groups = append(groups, map[string]any{"key": k, "items": []any{}})
+				}
+				g := groups[idx].(map[string]any)
+				g["items"] = append(g["items"].([]any), v)
+				continue
 			}
-			key := fmt.Sprintf("%T:%s", k, display(k))
-			idx, ok := indices[key]
+			keyParts := make([]string, len(rawKeys))
+			keyMap := make(map[string]any, len(rawKeys))
+			for i, rk := range rawKeys {
+				kv, e := r.eval(rk, v)
+				if e != nil {
+					return e
+				}
+				keyParts[i] = display(kv)
+				keyMap[strings.TrimSpace(rk)] = kv
+			}
+			joined := strings.Join(keyParts, " / ")
+			idx, ok := indices[joined]
 			if !ok {
 				idx = len(groups)
-				indices[key] = idx
-				groups = append(groups, map[string]any{"key": k, "items": []any{}})
+				indices[joined] = idx
+				groups = append(groups, map[string]any{"key": joined, "keys": keyMap, "items": []any{}})
 			}
 			g := groups[idx].(map[string]any)
 			g["items"] = append(g["items"].([]any), v)
@@ -1839,6 +1974,39 @@ func (r *runtime) execute(s *Statement) error {
 		}
 		r.env[m[2]] = append(a, v)
 		return nil
+	case "saveSheets":
+		v, e := r.eval(m[1], nil)
+		if e != nil {
+			return e
+		}
+		sheetsMap, ok := v.(map[string]any)
+		if !ok {
+			return fmt.Errorf("save sheets requires a record mapping sheet names to lists or records")
+		}
+		path, e := r.path(m[2])
+		if e != nil {
+			return e
+		}
+		data, e := encodeXLSXMultiSheet(sheetsMap)
+		if e != nil {
+			return e
+		}
+		flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
+		for _, h := range s.Body {
+			if h.Kind == "handler" && h.Text == "on existing replace" {
+				flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+			}
+		}
+		f, e := os.OpenFile(path, flags, 0644)
+		if e != nil {
+			return e
+		}
+		_, e = f.Write(data)
+		ce := f.Close()
+		if e != nil {
+			return e
+		}
+		return ce
 	case "save":
 		v, e := r.eval(m[1], nil)
 		if e != nil {
@@ -1892,6 +2060,78 @@ func (r *runtime) execute(s *Statement) error {
 			return e
 		}
 		return ce
+	case "runScript":
+		if r.opts.scriptDepth >= 8 {
+			return fmt.Errorf("run script exceeded maximum nesting depth of 8")
+		}
+		scriptPath, e := r.path(m[1])
+		if e != nil {
+			return e
+		}
+		rawBytes, e := os.ReadFile(scriptPath)
+		if e != nil {
+			return fmt.Errorf("run script %s: %w", filepath.Base(scriptPath), e)
+		}
+		childSrc := string(rawBytes)
+		childProg, childDiags := LoadProgram(scriptPath, childSrc)
+		if childProg == nil {
+			return fmt.Errorf("run script %s: source did not parse", filepath.Base(scriptPath))
+		}
+		// Automatically lower noncanonical natural-English child scripts locally (0.0s Pass 1 / local neural).
+		if len(childDiags) > 0 {
+			childCfg, cfgErr := EffectiveConfig(childSrc, r.opts.Dir)
+			if cfgErr != nil {
+				return fmt.Errorf("run script %s: %w", filepath.Base(scriptPath), cfgErr)
+			}
+			childCfg.Interpretation = "assisted"
+			childCfg.Requests = 0
+			zeroBudget, _ := NewRequestBudget(0, nil)
+			an, anErr := Analyze(r.ctx, childSrc, AnalyzeOptions{
+				Modules:    childProg.Modules,
+				Config:     childCfg,
+				Budget:     zeroBudget,
+				Bucket:     BudgetRuntime,
+				Dir:        r.opts.Dir,
+				Neural:     r.opts.Neural,
+			})
+			if anErr != nil || an == nil || strings.TrimSpace(an.Canonical) == "" {
+				if anErr != nil {
+					return fmt.Errorf("run script %s: %w", filepath.Base(scriptPath), anErr)
+				}
+				return fmt.Errorf("run script %s: could not lower child script locally", filepath.Base(scriptPath))
+			}
+			childProg, childDiags = LoadProgram(scriptPath, an.Canonical)
+			if childProg == nil || len(childDiags) > 0 {
+				return fmt.Errorf("run script %s: lowered script has diagnostics", filepath.Base(scriptPath))
+			}
+		}
+		var childBuf bytes.Buffer
+		childStdout := io.Writer(&childBuf)
+		if r.opts.Stdout != nil {
+			childStdout = io.MultiWriter(r.opts.Stdout, &childBuf)
+		}
+		childOpts := r.opts
+		childOpts.CommandPath = nil
+		childOpts.Args = nil
+		childOpts.Resolution = nil
+		childOpts.Locked = false
+		childOpts.SourcePath = scriptPath
+		childOpts.Stdout = childStdout
+		childOpts.scriptDepth = r.opts.scriptDepth + 1
+		childRes, childErr := Run(r.ctx, childProg, childOpts)
+		if childErr != nil {
+			return fmt.Errorf("run script %s: %w", filepath.Base(scriptPath), childErr)
+		}
+		if m[2] != "" {
+			r.env[m[2]] = map[string]any{
+				"ok":        true,
+				"script":    filepath.Base(scriptPath),
+				"output":    childBuf.String(),
+				"steps":     childRes.Steps,
+				"variables": childRes.Variables,
+			}
+		}
+		return nil
 	case "show":
 		expr := m[1]
 		if before, after, ok := splitOutside(expr, " as table"); ok {
@@ -2462,8 +2702,30 @@ func readData(path, format string) (any, error) {
 		return decodeCSV(data)
 	case "xlsx":
 		return decodeXLSX(data)
+	case "docx":
+		return decodeDOCX(data)
 	}
 	return nil, fmt.Errorf("unknown format %s", format)
+}
+
+func folderFileMatchesFormat(name, format string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	switch format {
+	case "csv":
+		return ext == ".csv"
+	case "json":
+		return ext == ".json"
+	case "lines of json":
+		return ext == ".jsonl" || ext == ".ndjson"
+	case "xlsx":
+		return ext == ".xlsx"
+	case "docx":
+		return ext == ".docx"
+	case "text":
+		return ext == ".txt" || ext == ".md" || ext == ".log"
+	default:
+		return false
+	}
 }
 
 func decodeCSV(data []byte) ([]any, error) {

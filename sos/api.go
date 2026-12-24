@@ -171,7 +171,8 @@ type Options struct {
 	// to resolve open IntentGraph nodes (needs_info or ambiguous).
 	IntentAnswers map[int]string
 	// attached. It is nil for ordinary runs.
-	Debugger Debugger
+	Debugger    Debugger
+	scriptDepth int
 }
 type Result struct {
 	// Usage reports live provider admissions; replay adds no new usage.

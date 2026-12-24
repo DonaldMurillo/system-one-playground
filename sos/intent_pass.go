@@ -1593,6 +1593,8 @@ func inferFileFormatAndStem(quotedPath string) (format string, stem string) {
 		format = "csv"
 	case ".xlsx":
 		format = "xlsx"
+	case ".docx":
+		format = "docx"
 	case ".txt", ".log", ".md":
 		format = "text"
 	default:
