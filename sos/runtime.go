@@ -1811,6 +1811,32 @@ func (r *runtime) execute(s *Statement) error {
 		}
 		r.env[m[4]] = diffed
 		return nil
+	case "join":
+		leftList, e := r.list(m[2])
+		if e != nil {
+			return e
+		}
+		rightList, e := r.list(m[3])
+		if e != nil {
+			return e
+		}
+		joined, e := joinRows(leftList, rightList, m[4], m[1])
+		if e != nil {
+			return e
+		}
+		r.env[m[5]] = joined
+		return nil
+	case "chart":
+		rows, e := r.list(m[1])
+		if e != nil {
+			return e
+		}
+		svg, e := renderSVGChart(rows, m[2], m[3], m[4], "")
+		if e != nil {
+			return e
+		}
+		r.env[m[5]] = svg
+		return nil
 	case "extract":
 		pat, e := r.regexPattern(m[2])
 		if e != nil {
@@ -2153,6 +2179,9 @@ func (r *runtime) execute(s *Statement) error {
 		case "pdf":
 			title := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 			data, e = encodePDFReport(v, title)
+		case "docx":
+			title := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+			data, e = encodeDOCX(v, title)
 		default:
 			data = []byte(display(v))
 		}

@@ -57,6 +57,11 @@ pre{background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:1rem;w
 				b.WriteString("</tr>\n")
 			}
 			b.WriteString("</tbody>\n</table>\n")
+			if chartSVG := maybeAutoHTMLChart(v); chartSVG != "" {
+				b.WriteString("<div style=\"margin:1.5rem 0\">\n")
+				b.WriteString(chartSVG)
+				b.WriteString("</div>\n")
+			}
 		} else {
 			b.WriteString("<ul>\n")
 			for _, item := range v {
@@ -77,12 +82,18 @@ pre{background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:1rem;w
 		b.WriteString("</dl>\n")
 	default:
 		text := reportCellString(v)
-		for _, para := range strings.Split(text, "\n\n") {
-			para = strings.TrimSpace(para)
-			if para == "" {
-				continue
+		if strings.HasPrefix(strings.TrimSpace(text), "<svg") {
+			b.WriteString("<div style=\"margin:1rem 0\">\n")
+			b.WriteString(text)
+			b.WriteString("</div>\n")
+		} else {
+			for _, para := range strings.Split(text, "\n\n") {
+				para = strings.TrimSpace(para)
+				if para == "" {
+					continue
+				}
+				fmt.Fprintf(&b, "<p>%s</p>\n", strings.ReplaceAll(html.EscapeString(para), "\n", "<br>"))
 			}
-			fmt.Fprintf(&b, "<p>%s</p>\n", strings.ReplaceAll(html.EscapeString(para), "\n", "<br>"))
 		}
 	}
 

@@ -622,6 +622,19 @@ func analyze(p *Program) []Diagnostic {
 					add(s, "unknown name "+m[2])
 				}
 				names[m[4]] = true
+			case "join":
+				if !names[m[2]] {
+					add(s, "unknown name "+m[2])
+				}
+				if !names[m[3]] {
+					add(s, "unknown name "+m[3])
+				}
+				names[m[5]] = true
+			case "chart":
+				if !names[m[1]] {
+					add(s, "unknown name "+m[1])
+				}
+				names[m[5]] = true
 			case "extract":
 				checkExpr(s, m[2], false)
 				checkExpr(s, m[3], false)

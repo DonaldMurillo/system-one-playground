@@ -29,6 +29,8 @@ const (
 	opLocalClassify   clauseOpKind = "local_classify"
 	opLocalJudge      clauseOpKind = "local_judge"
 	opZip             clauseOpKind = "zip"
+	opJoin            clauseOpKind = "join"
+	opChart           clauseOpKind = "chart"
 	opFilter          clauseOpKind = "filter"
 	opDedupe          clauseOpKind = "dedupe"
 	opTransform       clauseOpKind = "transform"
@@ -68,7 +70,7 @@ type clauseOp struct {
 }
 
 var (
-	ccSplitActionVerbRe = regexp.MustCompile(`(?i)^(?:then\s+|also\s+)?(?:read|load|open|fetch|get|send\s+a\s+get|make\s+an?\s+http|try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)|check|accept|filter|keep|drop|deduplicate|dedupe|remove\s+(?:any\s+|all\s+)?duplicates?|trim|lowercase|uppercase|convert|merge|combine|join|group|pivot|diff|extract|classify|judge|zip|unzip|sort|order|rank|take|pick|select|pull|add\s+(?:a\s+)?column|add\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|apply\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|increase|raise|decrease|reduce|calculate|compute|count|sum|average|format|render|generate|append|reload|save|write|export|dump|print|show|display|if\s+(?:the\s+)?(?:web\s+)?request\s+fails|if\s+it\s+fails)\b`)
+	ccSplitActionVerbRe = regexp.MustCompile(`(?i)^(?:then\s+|also\s+)?(?:read|load|open|fetch|get|send\s+a\s+get|make\s+an?\s+http|try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)|check|accept|filter|keep|drop|deduplicate|dedupe|remove\s+(?:any\s+|all\s+)?duplicates?|trim|lowercase|uppercase|convert|merge|combine|inner\s+join|left\s+join|anti\s+join|join|group|pivot|diff|chart|plot|extract|classify|judge|zip|unzip|sort|order|rank|take|pick|select|pull|add\s+(?:a\s+)?column|add\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|apply\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|increase|raise|decrease|reduce|calculate|compute|count|sum|average|format|render|generate|append|reload|save|write|export|dump|print|show|display|if\s+(?:the\s+)?(?:web\s+)?request\s+fails|if\s+it\s+fails)\b`)
 	ccEnvNamedRe        = regexp.MustCompile(`\b([A-Z][A-Z0-9_]{2,})\b`)
 	ccEnvDefaultValRe   = regexp.MustCompile(`(?i)\b(?:default(?:ing|s)?\s+to|default|falling\s+back\s+to|fall\s+back\s+to|or\s+use)\s+(?:\$STR(\d+)|["']([^"']+)["']|([A-Za-z0-9_.-]+))`)
 	ccCLIFlagAnyRe      = regexp.MustCompile(`(?i)--([A-Za-z][A-Za-z0-9_-]*)\b`)
@@ -92,6 +94,8 @@ var (
 	ccLocalClassifyRe   = regexp.MustCompile(`(?i)^classify\s+(?:each\s+)?(?:row|item|ticket|record|email|message)s?(?:\s+by\s+([A-Za-z_][A-Za-z0-9_]*))?\s+(?:as|into)\s+(.+)$`)
 	ccLocalJudgeRe      = regexp.MustCompile(`(?i)^judge\s+(?:whether|if)\s+(.+)$`)
 	ccZipRe             = regexp.MustCompile(`(?i)^zip\s+(?:the\s+)?(?:folder\s+|directory\s+|file\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))\s+(?:into|to)\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+\.zip))`)
+	ccExplicitJoinRe    = regexp.MustCompile(`(?i)\b(inner|left|anti)\s+join\b[^.!?\n]*?\b(?:on|by)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	ccChartRe           = regexp.MustCompile(`(?i)\b(?:chart|plot)\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:value|showing|of)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:as\s+(?:a\s+)?)?(bar|line|pie)\b`)
 )
 
 func buildSchemaHygieneMuts(norm string, schema []string) []string {
@@ -225,8 +229,8 @@ func (g *IntentGraph) planComposableClauses(nodes *[]*semNode, dir string) {
 		}
 		if op.kind == opReadFolder || op.kind == opAddColumn || op.kind == opPivot ||
 			op.kind == opDiff || op.kind == opExtract || op.kind == opLocalClassify ||
-			op.kind == opLocalJudge || op.kind == opZip ||
-			(op.kind == opSave && (op.format == "html" || op.format == "pdf")) {
+			op.kind == opLocalJudge || op.kind == opZip || op.kind == opJoin || op.kind == opChart ||
+			(op.kind == opSave && (op.format == "html" || op.format == "pdf" || op.format == "docx")) {
 			hasPowerOp = true
 		}
 		if op.kind == opFilter {
@@ -657,6 +661,37 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}}, true
 	}
 
+	// 7b. Explicit inner / left / anti join ("anti join invoices.csv with payments.json on client")
+	if sub := ccExplicitJoinRe.FindStringSubmatch(norm); len(sub) == 3 {
+		mode := strings.ToLower(strings.TrimSpace(sub[1]))
+		keyF := strings.TrimSpace(sub[2])
+		var out []clauseOp
+		var files [][4]string // [lit, fmt, stem, key]
+		for _, s := range mask.Strings {
+			f, st := inferFileFormatAndStem(s)
+			if f == "" || f == "text" || !isSafeVarName(st) {
+				continue
+			}
+			sc := peekLocalFileSchema(ctx.dir, s)
+			if len(sc) == 0 {
+				continue
+			}
+			files = append(files, [4]string{s, f, st, resolveFieldAlias(keyF, sc)})
+		}
+		if len(files) >= 2 {
+			f1, f2 := files[0], files[1]
+			ctx.seenFiles[f1[0]] = true
+			ctx.seenFiles[f2[0]] = true
+			out = append(out,
+				clauseOp{kind: opReadFile, domain: "io", fileLit: f1[0], format: f1[1], stem: f1[2]},
+				clauseOp{kind: opReadFile, domain: "io", fileLit: f2[0], format: f2[1], stem: f2[2]},
+				clauseOp{kind: opJoin, domain: "join", text: clause, op: mode, stem: f1[2], value: f2[2], field: f1[3]},
+			)
+			ctx.setActive("joined_rows", peekLocalFileSchema(ctx.dir, f1[0]))
+			return out, true
+		}
+	}
+
 	// 8. Merge / combine / join / match two files ("merge with sales.csv on customer", "match products between old.csv and new.csv using their sku")
 	if _, isMerge := matchLexiconConcept(norm, "collection.merge"); isMerge || strings.Contains(norm, "merge ") || strings.Contains(norm, "join ") ||
 		(strings.Contains(norm, "match ") && strings.Contains(norm, "between ")) {
@@ -895,6 +930,17 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 				fileLit: fmt.Sprintf("%q", src), fileLit2: fmt.Sprintf("%q", dst),
 			}}, true
 		}
+	}
+
+	// 9i. SVG chart ("chart by department value total as bar")
+	if sub := ccChartRe.FindStringSubmatch(norm); len(sub) == 4 && ctx.activeCol != "" {
+		xF := resolveFieldAlias(sub[1], ctx.activeSchema)
+		yF := resolveFieldAlias(sub[2], ctx.activeSchema)
+		kind := strings.ToLower(strings.TrimSpace(sub[3]))
+		return []clauseOp{{
+			kind: opChart, domain: "chart", text: clause,
+			field: xF, field2: yF, op: kind,
+		}}, true
 	}
 
 	// 10. Transform: tax/discount/increase/decrease percent, duration minutes, or schema-grounded trim/lowercase hygiene
@@ -1445,6 +1491,15 @@ func emitComposableOps(ops []clauseOp) ([]string, []SemanticMatch, string, bool)
 			activeCol = "local_judgment"
 		case opZip:
 			body = append(body, fmt.Sprintf("zip %s into %s", op.fileLit, op.fileLit2))
+		case opJoin:
+			body = append(body, fmt.Sprintf("%s join %s with %s on %s called joined_rows", op.op, op.stem, op.value, op.field))
+			activeCol = "joined_rows"
+		case opChart:
+			if activeCol == "" {
+				return nil, nil, "", false
+			}
+			body = append(body, fmt.Sprintf("chart %s by %s value %s as %s called chart_svg", activeCol, op.field, op.field2, op.op))
+			activeCol = "chart_svg"
 		case opFilter:
 			if activeCol == "" || len(op.conds) == 0 {
 				return nil, nil, "", false
