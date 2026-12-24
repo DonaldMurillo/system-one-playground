@@ -108,6 +108,7 @@ var forms = []struct{ kind, pattern string }{
 	{"for", `^for each (\w+) in (.+?)(?: numbered from (\d+))?:$`},
 	{"while", `^while (.+):$`},
 	{"repeat", `^repeat (.+) times:$`},
+	{"retry", `^retry (.+) times(?: waiting (.+))?:$`},
 	{"when", `^when (.+):$`},
 	{"otherwise", `^otherwise:$`},
 	{"take", `^take (first|last) (.+) items from (.+) called (\w+)$`},
@@ -197,7 +198,7 @@ func Keywords() []string {
 }
 
 func originalKeywords() []string {
-	return []string{"stream", "streaming", "from", "send", "close stream", "stop reading", "collect at most", "finish", "fail", "recover", "pass failure on", "capture", "rethrow", "map", "evaluate", "describe", "choices", "read", "keep", "sort", "group", "save", "show", "make", "assign", "remember", "find", "for each", "when", "otherwise", "classify", "jev", "called", "where", "by", "as", "optional", "into", "on failure", "may fail with", "returning", "to", "call", "return", "while", "repeat", "judge", "score", "create folder", "take", "append", "require", "expect", "define", "failure", "command", "option", "argument", "switch", "using", "ask", "accept", "model", "on uncertain", "on existing", "package", "import", "export", "get text from", "get JSON from", "post as JSON to", "send an HTTP request to", "listen for HTTP requests on", "read text body from", "read JSON body from", "respond to"}
+	return []string{"stream", "streaming", "from", "send", "close stream", "stop reading", "collect at most", "finish", "fail", "recover", "pass failure on", "capture", "rethrow", "map", "evaluate", "describe", "choices", "read", "keep", "sort", "group", "save", "show", "make", "assign", "remember", "find", "for each", "when", "otherwise", "classify", "jev", "called", "where", "by", "as", "optional", "into", "on failure", "may fail with", "returning", "to", "call", "return", "while", "repeat", "retry", "judge", "score", "create folder", "take", "append", "require", "expect", "define", "failure", "command", "option", "argument", "switch", "using", "ask", "accept", "model", "on uncertain", "on existing", "package", "import", "export", "get text from", "get JSON from", "post as JSON to", "send an HTTP request to", "listen for HTTP requests on", "read text body from", "read JSON body from", "respond to"}
 }
 
 func classifyLine(text string) string {
@@ -478,8 +479,8 @@ func Parse(source string) (*Program, []Diagnostic) {
 		*fr.list = append(*fr.list, st)
 		if kind == "otherwise" {
 			siblings := *fr.list
-			if len(siblings) < 2 || (siblings[len(siblings)-2].Kind != "when" && siblings[len(siblings)-2].Kind != "invalid") {
-				ds = append(ds, Diagnostic{i + 1, indent + 1, "otherwise must follow when at the same indentation"})
+			if len(siblings) < 2 || (siblings[len(siblings)-2].Kind != "when" && siblings[len(siblings)-2].Kind != "retry" && siblings[len(siblings)-2].Kind != "invalid") {
+				ds = append(ds, Diagnostic{i + 1, indent + 1, "otherwise must follow when or retry at the same indentation"})
 			}
 		}
 		if kind == "handler" && (fr.parent == nil || fr.parent.Kind == "command" || fr.parent.Kind == "for") {
@@ -525,7 +526,7 @@ func Parse(source string) (*Program, []Diagnostic) {
 					ds = append(ds, Diagnostic{s.Line, 1, "unexpected line under this stream construction: " + s.Text})
 				}
 			}
-			block := semanticCriterionDeclRe.MatchString(s.Text) || s.Kind == "map" || s.Kind == "for" || s.Kind == "streamFor" || s.Kind == "while" || s.Kind == "repeat" || s.Kind == "when" || s.Kind == "otherwise" || s.Kind == "to" || s.Kind == "command" || s.Kind == "schema" || s.Kind == "define" || s.Kind == "failure" || (s.Kind == "fail" && strings.HasSuffix(s.Text, ":")) || s.Kind == "classify" || s.Kind == "score" || (s.Kind == "judge" && strings.HasSuffix(s.Text, ":")) || s.Kind == "httpRequest" || s.Kind == "httpListen" || s.Kind == "deadline" || s.Kind == "scheduleStream" || s.Kind == "timerEvery" || s.Kind == "findCalendar" || s.Kind == "scheduleNotExist" || s.Kind == "scheduleOccursTwice" || s.Kind == "dayNotExist" || strings.HasSuffix(s.Text, "with:") || strings.HasSuffix(s.Text, "jev:") || s.Kind == "handler" && strings.HasSuffix(s.Text, ":") || streamHandlingBlock(s.Kind)
+			block := semanticCriterionDeclRe.MatchString(s.Text) || s.Kind == "map" || s.Kind == "for" || s.Kind == "streamFor" || s.Kind == "while" || s.Kind == "repeat" || s.Kind == "retry" || s.Kind == "when" || s.Kind == "otherwise" || s.Kind == "to" || s.Kind == "command" || s.Kind == "schema" || s.Kind == "define" || s.Kind == "failure" || (s.Kind == "fail" && strings.HasSuffix(s.Text, ":")) || s.Kind == "classify" || s.Kind == "score" || (s.Kind == "judge" && strings.HasSuffix(s.Text, ":")) || s.Kind == "httpRequest" || s.Kind == "httpListen" || s.Kind == "deadline" || s.Kind == "scheduleStream" || s.Kind == "timerEvery" || s.Kind == "findCalendar" || s.Kind == "scheduleNotExist" || s.Kind == "scheduleOccursTwice" || s.Kind == "dayNotExist" || strings.HasSuffix(s.Text, "with:") || strings.HasSuffix(s.Text, "jev:") || s.Kind == "handler" && strings.HasSuffix(s.Text, ":") || streamHandlingBlock(s.Kind)
 			if block && len(s.Body) == 0 && s.Kind != "failure" && !streamHandlingOptionalBody(s.Kind) {
 				ds = append(ds, Diagnostic{s.Line, 1, "expected an indented body"})
 			}

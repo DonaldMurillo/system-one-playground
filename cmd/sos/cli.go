@@ -185,6 +185,7 @@ func cmdModule(args []string, stdout, stderr io.Writer) int {
 
 type runOptions struct {
 	interactive    bool
+	dryRun         bool
 	model          string
 	neuralModel    string
 	maxCalls       string
@@ -198,7 +199,7 @@ type runOptions struct {
 }
 
 func isRunFlag(arg string) bool {
-	for _, f := range []string{"-i", "--interactive", "--model", "--neural-model", "--max-calls", "--timeout", "--record", "--replay", "--resolution"} {
+	for _, f := range []string{"-i", "--interactive", "--dry-run", "--model", "--neural-model", "--max-calls", "--timeout", "--record", "--replay", "--resolution"} {
 		if arg == f || strings.HasPrefix(arg, f+"=") {
 			return true
 		}
@@ -239,6 +240,9 @@ parse:
 			return 0
 		case arg == "-i" || arg == "--interactive":
 			opts.interactive = true
+			i++
+		case arg == "--dry-run":
+			opts.dryRun = true
 			i++
 		case arg == "--model" || strings.HasPrefix(arg, "--model="):
 			var ok bool
@@ -426,6 +430,7 @@ parse:
 		Model:         opts.model,
 		Neural:        neuralTr,
 		IntentAnswers: intentAnswers,
+		DryRun:        opts.dryRun,
 		Record:        opts.record,
 		Replay:        opts.replay,
 		Streams:       streamController,
@@ -438,6 +443,12 @@ parse:
 	if result != nil {
 		reportUsage(stderr, result.Usage, runErr)
 		reportInterpretations(stderr, result.Analysis)
+		if opts.dryRun && runErr == nil {
+			fmt.Fprintf(stdout, "[dry-run] %d planned effect(s):\n", len(result.PlannedEffects))
+			for idx, eff := range result.PlannedEffects {
+				fmt.Fprintf(stdout, "  %d. line %d [%s]: %s (%s)\n", idx+1, eff.Line, eff.Kind, eff.Summary, eff.Target)
+			}
+		}
 		if runErr == nil && !fromCache && opts.resolution == "" && result.Analysis != nil && result.Analysis.Canonical != "" && len(result.Analysis.Diagnostics) == 0 {
 			storeCachedResolution(program.Source, policy, opts.model, result.Analysis)
 		}

@@ -705,6 +705,23 @@ func analyze(p *Program) []Diagnostic {
 				if s.Kind == "append" && !names[m[2]] {
 					add(s, "unknown list "+m[2])
 				}
+			case "retry":
+				checkExpr(s, m[1], false)
+				if m[2] != "" {
+					checkExpr(s, m[2], false)
+				}
+				oldAttempt := names["attempt"]
+				names["attempt"] = true
+				walk(s.Body)
+				names["attempt"] = oldAttempt
+				if i+1 < len(sts) && sts[i+1].Kind == "otherwise" {
+					oldErr := names["last_error"]
+					names["last_error"] = true
+					walk(sts[i+1].Body)
+					names["last_error"] = oldErr
+					i++
+				}
+				continue
 			case "finish", "recover":
 				if m[1] != "" {
 					checkExpr(s, m[1], false)
@@ -1285,7 +1302,7 @@ func checkStreamOwnership(p *Program, actions map[string]*Statement) []Diagnosti
 			case "to":
 				actionOwned := map[string]*streamOwnershipState{}
 				walk(s.Body, actionOwned, false, true)
-			case "when":
+			case "when", "retry":
 				before := clone(owned)
 				thenState := clone(owned)
 				walk(s.Body, thenState, inStreamLoop, true)

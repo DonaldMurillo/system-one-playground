@@ -170,19 +170,36 @@ type Options struct {
 	// IntentAnswers supplies explicit user answers keyed by 1-based source line
 	// to resolve open IntentGraph nodes (needs_info or ambiguous).
 	IntentAnswers map[int]string
+	// DryRun executes the script without mutating the filesystem, KV stores, or
+	// firing mutating HTTP/OpenAPI requests, recording each skipped effect in
+	// Result.PlannedEffects.
+	DryRun bool
 	// attached. It is nil for ordinary runs.
 	Debugger    Debugger
 	scriptDepth int
 }
+
+// PlannedEffect describes a single mutating side effect intercepted while
+// running with Options.DryRun enabled.
+type PlannedEffect struct {
+	Line    int    `json:"line"`
+	Kind    string `json:"kind"`
+	Target  string `json:"target"`
+	Format  string `json:"format,omitempty"`
+	Bytes   int    `json:"bytes,omitempty"`
+	Summary string `json:"summary"`
+}
+
 type Result struct {
 	// Usage reports live provider admissions; replay adds no new usage.
-	Analysis  *Analysis      `json:"analysis,omitempty"`
-	Usage     BudgetSnapshot `json:"usage"`
-	Variables map[string]any `json:"variables"`
-	Traces    []Trace        `json:"traces"`
-	Steps     int            `json:"steps"`
-	Failure   map[string]any `json:"failure,omitempty"`
-	Streams   []StreamEvent  `json:"streams,omitempty"`
+	Analysis       *Analysis       `json:"analysis,omitempty"`
+	Usage          BudgetSnapshot  `json:"usage"`
+	Variables      map[string]any  `json:"variables"`
+	Traces         []Trace         `json:"traces"`
+	Steps          int             `json:"steps"`
+	Failure        map[string]any  `json:"failure,omitempty"`
+	Streams        []StreamEvent   `json:"streams,omitempty"`
+	PlannedEffects []PlannedEffect `json:"plannedEffects,omitempty"`
 }
 
 // StopError is explicit application termination requested by `stop`. It is
