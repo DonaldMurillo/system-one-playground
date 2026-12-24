@@ -270,6 +270,38 @@ func (g *IntentGraph) planComposableClauses(nodes *[]*semNode, dir string) {
 		}
 	}
 
+	if msLines, msReason, ok := compileMultiSheetExcelEnglish(joined, dir); ok {
+		if _, err := validateNeuralLoweringLines(msLines); err == nil {
+			head := list[0]
+			if headNd := g.NodeAtLine(head.line.num); headNd != nil {
+				headNd.Role = "pipeline.multisheet_xlsx"
+				headNd.Status = IntentSettled
+				headNd.Lowering = msLines
+				headNd.Trace = IntentTrace{
+					Stage:      "dirty_office",
+					Confidence: 1.0,
+					Reason:     msReason,
+				}
+				for _, tail := range list[1:] {
+					head.extraLines = append(head.extraLines, tail.line.num)
+					if tnd := g.NodeAtLine(tail.line.num); tnd != nil {
+						tnd.Role = "workflow.step"
+						tnd.Status = IntentSettled
+						tnd.Lowering = nil
+						tnd.Trace = IntentTrace{
+							Stage:      "dirty_office",
+							Confidence: 1.0,
+							Reason:     fmt.Sprintf("composed into multi-sheet Excel pipeline at line %d", head.line.num),
+						}
+						g.AddEdge(tnd.ID, headNd.ID, EdgeFlowsTo, "multisheet_step")
+					}
+				}
+				*nodes = []*semNode{head}
+				return
+			}
+		}
+	}
+
 	clauses := splitEnglishIntoClauses(joined)
 	if len(clauses) < 2 {
 		return

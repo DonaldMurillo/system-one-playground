@@ -72,10 +72,18 @@ func peekLocalFileSchema(dir, quotedPath string) []string {
 	case ".csv":
 		r := csv.NewReader(bytes.NewReader(raw))
 		r.FieldsPerRecord = -1
-		headers, err := r.Read()
-		if err != nil || len(headers) == 0 {
+		var sample [][]string
+		for len(sample) < 15 {
+			row, err := r.Read()
+			if err != nil {
+				break
+			}
+			sample = append(sample, row)
+		}
+		if len(sample) == 0 {
 			return nil
 		}
+		_, headers := detectTabularHeaderRow(sample)
 		return cleanSchemaFields(headers)
 	case ".jsonl", ".ndjson":
 		sc := bufio.NewScanner(bytes.NewReader(raw))
