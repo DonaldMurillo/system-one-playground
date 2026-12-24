@@ -337,6 +337,15 @@ func (r *runtime) text(s string) (string, error) {
 	}
 	return x, nil
 }
+func (r *runtime) regexPattern(s string) (string, error) {
+	trimmed := strings.TrimSpace(s)
+	if len(trimmed) >= 2 && trimmed[0] == '"' && trimmed[len(trimmed)-1] == '"' {
+		if unq, err := strconv.Unquote(trimmed); err == nil {
+			return unq, nil
+		}
+	}
+	return r.text(s)
+}
 func (r *runtime) path(s string) (string, error) {
 	v, e := r.text(s)
 	if e != nil {
@@ -1515,8 +1524,15 @@ func (r *runtime) execute(s *Statement) error {
 			}
 			if list, ok := v.([]any); ok {
 				combined = append(combined, list...)
-			} else if format == "text" || format == "docx" {
+			} else if format == "text" || format == "docx" || format == "pdf" {
 				combined = append(combined, map[string]any{"file": name, "content": v})
+			} else if format == "eml" {
+				if rec, ok := v.(map[string]any); ok {
+					rec["file"] = name
+					combined = append(combined, rec)
+				} else {
+					combined = append(combined, v)
+				}
 			} else {
 				combined = append(combined, v)
 			}
@@ -1756,6 +1772,93 @@ func (r *runtime) execute(s *Statement) error {
 			g["items"] = append(g["items"].([]any), v)
 		}
 		r.env[m[3]] = groups
+		return nil
+	case "pivot":
+		list, e := r.list(m[1])
+		if e != nil {
+			return e
+		}
+		aggOp := m[4]
+		valField := m[5]
+		if m[6] != "" {
+			aggOp = m[6]
+			valField = ""
+		}
+		pivoted, e := pivotRows(list, m[2], m[3], aggOp, valField)
+		if e != nil {
+			return e
+		}
+		r.env[m[7]] = pivoted
+		return nil
+	case "diff":
+		oldList, e := r.list(m[1])
+		if e != nil {
+			return e
+		}
+		newList, e := r.list(m[2])
+		if e != nil {
+			return e
+		}
+		diffed, e := diffRows(oldList, newList, m[3])
+		if e != nil {
+			return e
+		}
+		r.env[m[4]] = diffed
+		return nil
+	case "extract":
+		pat, e := r.regexPattern(m[2])
+		if e != nil {
+			return e
+		}
+		srcVal, e := r.eval(m[3], nil)
+		if e != nil {
+			return e
+		}
+		srcText := display(srcVal)
+		re, e := regexp.Compile(pat)
+		if e != nil {
+			return fmt.Errorf("extract: invalid pattern %q: %w", pat, e)
+		}
+		if strings.TrimSpace(m[1]) == "first" {
+			sub := re.FindStringSubmatch(srcText)
+			if len(sub) == 0 {
+				r.env[m[4]] = ""
+			} else if len(sub) > 1 {
+				r.env[m[4]] = sub[1]
+			} else {
+				r.env[m[4]] = sub[0]
+			}
+			return nil
+		}
+		all := re.FindAllStringSubmatch(srcText, -1)
+		out := make([]any, 0, len(all))
+		for _, sub := range all {
+			if len(sub) > 1 {
+				out = append(out, sub[1])
+			} else if len(sub) == 1 {
+				out = append(out, sub[0])
+			}
+		}
+		r.env[m[4]] = out
+		return nil
+	case "replace":
+		pat, e := r.regexPattern(m[1])
+		if e != nil {
+			return e
+		}
+		srcVal, e := r.eval(m[2], nil)
+		if e != nil {
+			return e
+		}
+		repl, e := r.text(m[3])
+		if e != nil {
+			return e
+		}
+		re, e := regexp.Compile(pat)
+		if e != nil {
+			return fmt.Errorf("replace: invalid pattern %q: %w", pat, e)
+		}
+		r.env[m[4]] = re.ReplaceAllString(display(srcVal), repl)
 		return nil
 	case "merge":
 		leftList, e := r.list(m[1])
@@ -2704,6 +2807,10 @@ func readData(path, format string) (any, error) {
 		return decodeXLSX(data)
 	case "docx":
 		return decodeDOCX(data)
+	case "pdf":
+		return decodePDF(data)
+	case "eml":
+		return decodeEML(data)
 	}
 	return nil, fmt.Errorf("unknown format %s", format)
 }
@@ -2721,6 +2828,10 @@ func folderFileMatchesFormat(name, format string) bool {
 		return ext == ".xlsx"
 	case "docx":
 		return ext == ".docx"
+	case "pdf":
+		return ext == ".pdf"
+	case "eml":
+		return ext == ".eml"
 	case "text":
 		return ext == ".txt" || ext == ".md" || ext == ".log"
 	default:

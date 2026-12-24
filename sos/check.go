@@ -609,6 +609,28 @@ func analyze(p *Program) []Diagnostic {
 					checkExpr(s, keyExpr, true)
 				}
 				names[m[3]] = true
+			case "pivot":
+				if !names[m[1]] {
+					add(s, "unknown name "+m[1])
+				}
+				names[m[7]] = true
+			case "diff":
+				if !names[m[1]] {
+					add(s, "unknown name "+m[1])
+				}
+				if !names[m[2]] {
+					add(s, "unknown name "+m[2])
+				}
+				names[m[4]] = true
+			case "extract":
+				checkExpr(s, m[2], false)
+				checkExpr(s, m[3], false)
+				names[m[4]] = true
+			case "replace":
+				checkExpr(s, m[1], false)
+				checkExpr(s, m[2], false)
+				checkExpr(s, m[3], false)
+				names[m[4]] = true
 			case "merge":
 				if !names[m[1]] {
 					add(s, "unknown name "+m[1])
