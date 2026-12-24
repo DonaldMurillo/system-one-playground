@@ -759,6 +759,33 @@ func analyze(p *Program) []Diagnostic {
 						checkExpr(s, v, false)
 					}
 				}
+			case "renderTemplate":
+				checkExpr(s, m[2], false)
+				checkExpr(s, m[3], false)
+				names[m[4]] = true
+			case "zipArchive":
+				checkExpr(s, m[1], false)
+				checkExpr(s, m[2], false)
+				if m[3] != "" {
+					names[m[3]] = true
+				}
+			case "unzipArchive":
+				checkExpr(s, m[1], false)
+				checkExpr(s, m[2], false)
+				if m[3] != "" {
+					names[m[3]] = true
+				}
+			case "kvStore":
+				checkExpr(s, m[1], false)
+				checkExpr(s, m[2], false)
+				checkExpr(s, m[3], false)
+			case "kvLoad":
+				checkExpr(s, m[1], false)
+				checkExpr(s, m[2], false)
+				if m[3] != "" {
+					checkExpr(s, m[3], false)
+				}
+				names[m[4]] = true
 			case "ask", "model", "accept":
 				checkExpr(s, m[1], s.Kind == "ask")
 			case "using": // names here refer to fields of the explicitly selected item

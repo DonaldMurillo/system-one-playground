@@ -28,6 +28,7 @@ const (
 	opExtract         clauseOpKind = "extract"
 	opLocalClassify   clauseOpKind = "local_classify"
 	opLocalJudge      clauseOpKind = "local_judge"
+	opZip             clauseOpKind = "zip"
 	opFilter          clauseOpKind = "filter"
 	opDedupe          clauseOpKind = "dedupe"
 	opTransform       clauseOpKind = "transform"
@@ -67,7 +68,7 @@ type clauseOp struct {
 }
 
 var (
-	ccSplitActionVerbRe = regexp.MustCompile(`(?i)^(?:then\s+|also\s+)?(?:read|load|open|fetch|get|send\s+a\s+get|make\s+an?\s+http|try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)|check|accept|filter|keep|drop|deduplicate|dedupe|remove\s+(?:any\s+|all\s+)?duplicates?|trim|lowercase|uppercase|convert|merge|combine|join|group|pivot|diff|extract|classify|judge|sort|order|rank|take|pick|select|pull|add\s+(?:a\s+)?column|add\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|apply\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|increase|raise|decrease|reduce|calculate|compute|count|sum|average|format|render|generate|append|reload|save|write|export|dump|print|show|display|if\s+(?:the\s+)?(?:web\s+)?request\s+fails|if\s+it\s+fails)\b`)
+	ccSplitActionVerbRe = regexp.MustCompile(`(?i)^(?:then\s+|also\s+)?(?:read|load|open|fetch|get|send\s+a\s+get|make\s+an?\s+http|try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)|check|accept|filter|keep|drop|deduplicate|dedupe|remove\s+(?:any\s+|all\s+)?duplicates?|trim|lowercase|uppercase|convert|merge|combine|join|group|pivot|diff|extract|classify|judge|zip|unzip|sort|order|rank|take|pick|select|pull|add\s+(?:a\s+)?column|add\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|apply\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|increase|raise|decrease|reduce|calculate|compute|count|sum|average|format|render|generate|append|reload|save|write|export|dump|print|show|display|if\s+(?:the\s+)?(?:web\s+)?request\s+fails|if\s+it\s+fails)\b`)
 	ccEnvNamedRe        = regexp.MustCompile(`\b([A-Z][A-Z0-9_]{2,})\b`)
 	ccEnvDefaultValRe   = regexp.MustCompile(`(?i)\b(?:default(?:ing|s)?\s+to|default|falling\s+back\s+to|fall\s+back\s+to|or\s+use)\s+(?:\$STR(\d+)|["']([^"']+)["']|([A-Za-z0-9_.-]+))`)
 	ccCLIFlagAnyRe      = regexp.MustCompile(`(?i)--([A-Za-z][A-Za-z0-9_-]*)\b`)
@@ -90,6 +91,7 @@ var (
 	ccExtractRe         = regexp.MustCompile(`(?i)^extract\s+(first\s+)?(?:pattern\s+|regex\s+)?(?:"([^"]+)"|'([^']+)')`)
 	ccLocalClassifyRe   = regexp.MustCompile(`(?i)^classify\s+(?:each\s+)?(?:row|item|ticket|record|email|message)s?(?:\s+by\s+([A-Za-z_][A-Za-z0-9_]*))?\s+(?:as|into)\s+(.+)$`)
 	ccLocalJudgeRe      = regexp.MustCompile(`(?i)^judge\s+(?:whether|if)\s+(.+)$`)
+	ccZipRe             = regexp.MustCompile(`(?i)^zip\s+(?:the\s+)?(?:folder\s+|directory\s+|file\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))\s+(?:into|to)\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+\.zip))`)
 )
 
 func buildSchemaHygieneMuts(norm string, schema []string) []string {
@@ -222,7 +224,9 @@ func (g *IntentGraph) planComposableClauses(nodes *[]*semNode, dir string) {
 			features[op.domain] = true
 		}
 		if op.kind == opReadFolder || op.kind == opAddColumn || op.kind == opPivot ||
-			op.kind == opDiff || op.kind == opExtract || op.kind == opLocalClassify || op.kind == opLocalJudge {
+			op.kind == opDiff || op.kind == opExtract || op.kind == opLocalClassify ||
+			op.kind == opLocalJudge || op.kind == opZip ||
+			(op.kind == opSave && (op.format == "html" || op.format == "pdf")) {
 			hasPowerOp = true
 		}
 		if op.kind == opFilter {
@@ -869,6 +873,30 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 		}
 	}
 
+	// 9h. Zip archive ("zip reports into monthly_pack.zip")
+	if sub := ccZipRe.FindStringSubmatch(clause); len(sub) == 7 {
+		src := sub[1]
+		if src == "" {
+			src = sub[2]
+		}
+		if src == "" {
+			src = sub[3]
+		}
+		dst := sub[4]
+		if dst == "" {
+			dst = sub[5]
+		}
+		if dst == "" {
+			dst = sub[6]
+		}
+		if src != "" && dst != "" {
+			return []clauseOp{{
+				kind: opZip, domain: "zip", text: clause,
+				fileLit: fmt.Sprintf("%q", src), fileLit2: fmt.Sprintf("%q", dst),
+			}}, true
+		}
+	}
+
 	// 10. Transform: tax/discount/increase/decrease percent, duration minutes, or schema-grounded trim/lowercase hygiene
 	if sub := domPercentTaxRe.FindStringSubmatch(norm); len(sub) == 3 && ctx.activeCol != "" {
 		pctStr := resolveMaskedNumberToken(sub[1], mask)
@@ -1415,6 +1443,8 @@ func emitComposableOps(ops []clauseOp) ([]string, []SemanticMatch, string, bool)
 				`  model "local"`,
 			)
 			activeCol = "local_judgment"
+		case opZip:
+			body = append(body, fmt.Sprintf("zip %s into %s", op.fileLit, op.fileLit2))
 		case opFilter:
 			if activeCol == "" || len(op.conds) == 0 {
 				return nil, nil, "", false

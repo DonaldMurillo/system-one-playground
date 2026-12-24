@@ -351,6 +351,12 @@ func (r *runtime) path(s string) (string, error) {
 	if e != nil {
 		return "", e
 	}
+	return r.resolvePathString(v)
+}
+func (r *runtime) resolvePathString(v string) (string, error) {
+	if strings.TrimSpace(v) == "" {
+		return "", fmt.Errorf("path cannot be empty")
+	}
 	if filepath.IsAbs(v) {
 		return filepath.Clean(v), nil
 	}
@@ -2141,6 +2147,12 @@ func (r *runtime) execute(s *Statement) error {
 			data, e = encodeCSV(v)
 		case "xlsx":
 			data, e = encodeXLSX(v)
+		case "html":
+			title := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+			data = []byte(encodeHTMLReport(v, title))
+		case "pdf":
+			title := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+			data, e = encodePDFReport(v, title)
 		default:
 			data = []byte(display(v))
 		}
@@ -2163,6 +2175,121 @@ func (r *runtime) execute(s *Statement) error {
 			return e
 		}
 		return ce
+	case "renderTemplate":
+		var tplStr string
+		if m[1] == "template" {
+			tplPath, e := r.path(m[2])
+			if e != nil {
+				return e
+			}
+			raw, e := os.ReadFile(tplPath)
+			if e != nil {
+				return e
+			}
+			tplStr = string(raw)
+		} else {
+			var e error
+			tplStr, e = r.text(m[2])
+			if e != nil {
+				return e
+			}
+		}
+		dataVal, e := r.eval(m[3], nil)
+		if e != nil {
+			return e
+		}
+		r.env[m[4]] = renderTemplateText(tplStr, dataVal)
+		return nil
+	case "zipArchive":
+		srcVal, e := r.eval(m[1], nil)
+		if e != nil {
+			return e
+		}
+		dstPath, e := r.path(m[2])
+		if e != nil {
+			return e
+		}
+		var resolved []string
+		switch sv := srcVal.(type) {
+		case string:
+			p, err := r.resolvePathString(sv)
+			if err != nil {
+				return err
+			}
+			resolved = append(resolved, p)
+		case []any:
+			for _, item := range sv {
+				p, err := r.resolvePathString(display(item))
+				if err != nil {
+					return err
+				}
+				resolved = append(resolved, p)
+			}
+		default:
+			return fmt.Errorf("zip requires a file path, folder path, or list of paths")
+		}
+		count, e := createZipArchive(r.opts.Dir, resolved, dstPath)
+		if e != nil {
+			return e
+		}
+		if m[3] != "" {
+			r.env[m[3]] = float64(count)
+		}
+		return nil
+	case "unzipArchive":
+		srcPath, e := r.path(m[1])
+		if e != nil {
+			return e
+		}
+		destDir, e := r.path(m[2])
+		if e != nil {
+			return e
+		}
+		files, e := extractZipArchive(srcPath, destDir)
+		if e != nil {
+			return e
+		}
+		if m[3] != "" {
+			r.env[m[3]] = files
+		}
+		return nil
+	case "kvStore":
+		key, e := r.text(m[1])
+		if e != nil {
+			return e
+		}
+		val, e := r.eval(m[2], nil)
+		if e != nil {
+			return e
+		}
+		storePath, e := r.path(m[3])
+		if e != nil {
+			return e
+		}
+		return kvStoreSet(storePath, key, val)
+	case "kvLoad":
+		key, e := r.text(m[1])
+		if e != nil {
+			return e
+		}
+		storePath, e := r.path(m[2])
+		if e != nil {
+			return e
+		}
+		var defVal any
+		hasDef := m[3] != ""
+		if hasDef {
+			defVal, e = r.eval(m[3], nil)
+			if e != nil {
+				return e
+			}
+		}
+		val, e := kvStoreGet(storePath, key, defVal, hasDef)
+		if e != nil {
+			return e
+		}
+		r.env[m[4]] = val
+		return nil
 	case "runScript":
 		if r.opts.scriptDepth >= 8 {
 			return fmt.Errorf("run script exceeded maximum nesting depth of 8")
