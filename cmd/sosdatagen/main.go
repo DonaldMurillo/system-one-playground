@@ -45,6 +45,8 @@ type rawExample struct {
 	reason      string
 	checkSuffix string
 	records     map[string][]string
+	repairPrev  []string
+	repairErr   string
 }
 
 func main() {
@@ -113,6 +115,7 @@ func generateDataset(outDir, benchPath string, trainCount, valCount int, seed in
 		{95, genV9Frontiers},
 		{110, genV10ScaleCommsCatalog},
 		{190, genV11OODParaphrase},
+		{180, genV12SchemaRepair},
 	}
 	totalWeight := 0
 	for _, g := range generators {
@@ -154,7 +157,12 @@ func generateDataset(outDir, benchPath string, trainCount, valCount int, seed in
 				scope.Records[k] = append([]string(nil), v...)
 			}
 		}
-		prompt := sos.FormatNeuralPrompt(scope, mask.Masked)
+		var prompt string
+		if ex.repairErr != "" && len(ex.repairPrev) > 0 {
+			prompt = sos.FormatNeuralRepairPrompt(scope, mask.Masked, ex.repairPrev, ex.repairErr)
+		} else {
+			prompt = sos.FormatNeuralPrompt(scope, mask.Masked)
+		}
 
 		if blockedPrompts[prompt] {
 			stats.SkippedLeak++
