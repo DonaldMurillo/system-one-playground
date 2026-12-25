@@ -51,6 +51,7 @@ type runtime struct {
 	streamOutput     chan<- any
 	streamItemType   TypeRef
 	timers           *TimerGovernor
+	snapshot         *WorkspaceSnapshot
 }
 type returnValue struct {
 	value    any
@@ -222,6 +223,11 @@ func Run(ctx context.Context, p *Program, opts Options) (result *Result, err err
 		}
 	}
 	r := &runtime{shared: &executionState{}, logicalPath: logicalPath, ctx: ctx, clock: clockOrDefault(opts.Clock), timers: NewTimerGovernor(TimerLimits{}), p: p, opts: opts, replay: replay, env: map[string]any{}, functions: map[string]*Statement{}, schemas: map[string]*Statement{}, definitions: p.Definitions, failures: p.Failures, types: map[string]TypeRef{}, imports: map[string]*Module{}, result: &Result{Traces: []Trace{}}}
+	if opts.Snapshot && !opts.DryRun {
+		if ws, wsErr := BeginWorkspaceSnapshot(opts.Dir, filepath.Base(opts.SourcePath)); wsErr == nil {
+			r.snapshot = ws
+		}
+	}
 	if p.Modules != nil {
 		r.imports = p.Modules.Aliases
 		r.vocab = p.Modules.vocab
@@ -270,6 +276,10 @@ func Run(ctx context.Context, p *Program, opts Options) (result *Result, err err
 		r.result.Usage = opts.Budget.Snapshot()
 		if opts.Streams != nil {
 			r.result.Streams = opts.Streams.Snapshots()
+		}
+		if r.snapshot != nil {
+			_ = r.snapshot.Finalize()
+			r.result.SnapshotID = r.snapshot.ID()
 		}
 		result = r.result
 		var typed *typedFailure
@@ -490,6 +500,7 @@ func (r *runtime) block(sts []*Statement) error {
 				return err
 			}
 		}
+		preExplain := r.captureExplainBefore(s)
 		var err error
 		if s.Kind == "retry" {
 			hasOtherwise := i+1 < len(sts) && sts[i+1].Kind == "otherwise"
@@ -508,6 +519,9 @@ func (r *runtime) block(sts []*Statement) error {
 			err = r.execFuzzyJoin(s)
 		} else {
 			err = r.execute(s)
+		}
+		if err == nil && preExplain.track {
+			r.recordExplainAfter(s, preExplain)
 		}
 		if err != nil {
 			var ret returnValue
@@ -2268,6 +2282,7 @@ func (r *runtime) execute(s *Statement) error {
 				return err
 			}
 		}
+		r.snapshotBeforeWrite(path)
 		flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 		for _, h := range s.Body {
 			if h.Kind == "handler" && h.Text == "on existing replace" {
@@ -2342,6 +2357,7 @@ func (r *runtime) execute(s *Statement) error {
 				return err
 			}
 		}
+		r.snapshotBeforeWrite(path)
 		flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 		for _, h := range s.Body {
 			if h.Kind == "handler" && h.Text == "on existing replace" {
@@ -2720,6 +2736,9 @@ func (r *runtime) executeFileForm(s *Statement, m []string) error {
 			r.recordDryRun(s.Line, "write_file", p, "text", 0, fmt.Sprintf("would write file %s", filepath.Base(p)))
 			return nil
 		}
+		if p, perr := r.path(m[3]); perr == nil {
+			r.snapshotBeforeWrite(p)
+		}
 		action := "write_text"
 		if m[2] != "" {
 			action = "write_text_atomically"
@@ -2730,6 +2749,9 @@ func (r *runtime) executeFileForm(s *Statement, m []string) error {
 			p, _ := r.path(m[2])
 			r.recordDryRun(s.Line, "append_file", p, "text", 0, fmt.Sprintf("would append to %s", filepath.Base(p)))
 			return nil
+		}
+		if p, perr := r.path(m[2]); perr == nil {
+			r.snapshotBeforeWrite(p)
 		}
 		return call("append_text", []string{m[2], m[1]}, "")
 	case "checkExists":

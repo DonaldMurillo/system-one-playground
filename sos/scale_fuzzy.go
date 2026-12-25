@@ -355,6 +355,7 @@ func (r *runtime) execAppendRows(s *Statement) error {
 	if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
 		return err
 	}
+	r.snapshotBeforeWrite(targetPath)
 	switch format {
 	case "csv":
 		var existingHeaders []string

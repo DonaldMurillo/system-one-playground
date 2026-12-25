@@ -174,6 +174,11 @@ type Options struct {
 	// firing mutating HTTP/OpenAPI requests, recording each skipped effect in
 	// Result.PlannedEffects.
 	DryRun bool
+	// Explain records a step-by-step row-count and timing waterfall in Result.ExplainSteps.
+	Explain bool
+	// Snapshot captures pre-write backups of touched local files under .sos/snapshots/
+	// so runs can be safely undone via RollbackSnapshot.
+	Snapshot bool
 	// attached. It is nil for ordinary runs.
 	Debugger    Debugger
 	scriptDepth int
@@ -200,6 +205,8 @@ type Result struct {
 	Failure        map[string]any  `json:"failure,omitempty"`
 	Streams        []StreamEvent   `json:"streams,omitempty"`
 	PlannedEffects []PlannedEffect `json:"plannedEffects,omitempty"`
+	ExplainSteps   []ExplainStep   `json:"explainSteps,omitempty"`
+	SnapshotID     string          `json:"snapshotId,omitempty"`
 }
 
 // StopError is explicit application termination requested by `stop`. It is
