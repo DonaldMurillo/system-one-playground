@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	opFileMentionRe  = regexp.MustCompile(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|tsv|xlsx|json|jsonl|html|htm|docx|pptx|pdf|txt|md))\b`)
+	opFileMentionRe  = regexp.MustCompile(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|tsv|xlsx|json|jsonl|html|htm|docx|pptx|pdf|eml|mbox|ics|txt|md))\b`)
 	opParenFormulaRe = regexp.MustCompile(`(?i)(?:([A-Za-z_][A-Za-z0-9_ ]{1,36}?)\s+)?\(\s*([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s+(times|multiplied\s+by|\*|plus|\+|minus|-|divided\s+by|\/)\s+([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s*\)`)
 	opJoinHintRe     = regexp.MustCompile(`(?i)\b(?:match\s+up|join|combine|merge)\b`)
 	opJoinKeyRe      = regexp.MustCompile(`(?i)\b(?:using|on|by)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
@@ -140,7 +140,7 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 		full := filepath.Join(dir, f)
 		if st, err := os.Stat(full); err == nil && !st.IsDir() {
 			ext := strings.ToLower(filepath.Ext(f))
-			if ext == ".csv" || ext == ".tsv" || ext == ".xlsx" || ext == ".json" || ext == ".jsonl" || ext == ".docx" || ext == ".pdf" {
+			if ext == ".csv" || ext == ".tsv" || ext == ".xlsx" || ext == ".json" || ext == ".jsonl" || ext == ".docx" || ext == ".pdf" || ext == ".mbox" || ext == ".ics" || ext == ".eml" {
 				if !seenIn[f] {
 					seenIn[f] = true
 					inputFiles = append(inputFiles, f)

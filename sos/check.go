@@ -668,6 +668,24 @@ func analyze(p *Program) []Diagnostic {
 				}
 				names = old
 				continue
+			case "extractAttachments":
+				checkExpr(s, m[1], false)
+				checkExpr(s, m[2], false)
+				if m[3] != "" {
+					names[m[3]] = true
+				}
+			case "storeTable":
+				if !names[m[1]] {
+					add(s, "unknown name "+m[1])
+				}
+				checkExpr(s, m[2], false)
+			case "loadTable":
+				checkExpr(s, m[1], false)
+				names[m[2]] = true
+			case "listTables":
+				names[m[1]] = true
+			case "dropTable":
+				checkExpr(s, m[1], false)
 			case "chart":
 				if !names[m[1]] {
 					add(s, "unknown name "+m[1])

@@ -156,6 +156,14 @@ func peekLocalFileProfile(dir, filePath string) *localFileProfile {
 				rows = list
 			}
 		}
+	case ".mbox":
+		rows, _ = decodeMBOX(raw)
+	case ".ics":
+		rows, _ = decodeICS(raw)
+	case ".eml":
+		if rec, eerr := decodeEML(raw); eerr == nil {
+			rows = []any{rec}
+		}
 	case ".jsonl":
 		for _, line := range bytes.Split(raw, []byte("\n")) {
 			line = bytes.TrimSpace(line)

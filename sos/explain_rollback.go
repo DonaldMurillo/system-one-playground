@@ -167,6 +167,20 @@ func (r *runtime) captureExplainBefore(s *Statement) explainPreState {
 		st.outVar = m[1]
 		st.target = strings.Trim(m[3], `"`)
 		st.rowsBefore = envRowCount(r.env, m[1])
+	case "extractAttachments":
+		st.track = true
+		st.outVar = m[3]
+		st.target = strings.Trim(m[2], `"`)
+	case "storeTable":
+		st.track = true
+		st.inVar = m[1]
+		st.outVar = m[1]
+		st.target = strings.Trim(m[2], `"`)
+		st.rowsBefore = envRowCount(r.env, m[1])
+	case "loadTable":
+		st.track = true
+		st.outVar = m[2]
+		st.target = strings.Trim(m[1], `"`)
 	}
 	return st
 }
@@ -176,7 +190,7 @@ func (r *runtime) recordExplainAfter(s *Statement, pre explainPreState) {
 		return
 	}
 	rowsAfter := envRowCount(r.env, pre.outVar)
-	if s.Kind == "save" || s.Kind == "appendRows" {
+	if s.Kind == "save" || s.Kind == "appendRows" || s.Kind == "storeTable" {
 		rowsAfter = pre.rowsBefore
 	}
 	rejected := envRowCount(r.env, pre.rejectVar)
@@ -187,6 +201,12 @@ func (r *runtime) recordExplainAfter(s *Statement, pre explainPreState) {
 	switch s.Kind {
 	case "read", "readSheet", "readFolder":
 		summary = fmt.Sprintf("loaded %d rows into %s", rowsAfter, pre.outVar)
+	case "loadTable":
+		summary = fmt.Sprintf("loaded %d rows from catalog table %s into %s", rowsAfter, pre.target, pre.outVar)
+	case "storeTable":
+		summary = fmt.Sprintf("stored %d rows into catalog table %s", rowsAfter, pre.target)
+	case "extractAttachments":
+		summary = fmt.Sprintf("extracted %d attachments into %s", rowsAfter, pre.target)
 	case "keep":
 		summary = fmt.Sprintf("kept %d of %d rows in %s", rowsAfter, pre.rowsBefore, pre.outVar)
 	case "sort":
