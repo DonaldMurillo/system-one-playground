@@ -30,8 +30,8 @@ var (
 	refKeepWhereRe     = regexp.MustCompile(`(?i)\b(?:keep\s+only|only\s+keep|filter(?:\s+for)?)\s+(?:rows?|records?|items?|tickets?|invoices?|entries?)?\s*(?:where|with)\s+(.+)$`)
 	refSortRe          = regexp.MustCompile(`(?i)\bsort(?:\s+(?:it|them|the\s+list|rows?|records?|results?))?\s+by\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(?:from\s+)?(ascending|asc|descending|desc|highest\s+first|lowest\s+first|highest\s+to\s+lowest|lowest\s+to\s+highest))?`)
 	refTopNRe          = regexp.MustCompile(`(?i)\b(?:(?:just\s+)?keep\s+(?:only\s+)?(?:the\s+)?|take\s+(?:the\s+)?|limit\s+(?:to\s+)?(?:the\s+)?)(?:(top|first|last|bottom)\s+)?(\d+)\b`)
-	refSaveInsteadRe   = regexp.MustCompile(`(?i)\b(?:save|write|export|output|change\s+output)\b[^.;\n]*?\b(?:to|as|in|into|called|named)\s+("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|json|xlsx|html|pdf|docx|md|txt))\b`)
-	refFormatInsteadRe = regexp.MustCompile(`(?i)\b(?:save|export|output|switch|convert)\b[^.;\n]*?\b(?:as|to)\s+(?:a\s+|an\s+)?(csv|json|xlsx|excel|html|pdf|docx|word|markdown|md|text)\b(?:\s+instead)?`)
+	refSaveInsteadRe   = regexp.MustCompile(`(?i)\b(?:save|write|export|output|change\s+output)\b[^.;\n]*?\b(?:to|as|in|into|called|named)\s+("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|json|xlsx|html|pdf|docx|pptx|md|txt))\b`)
+	refFormatInsteadRe = regexp.MustCompile(`(?i)\b(?:save|export|output|switch|convert)\b[^.;\n]*?\b(?:as|to)\s+(?:a\s+|an\s+)?(csv|json|xlsx|excel|html|pdf|docx|word|pptx|powerpoint|slides|markdown|md|text)\b(?:\s+instead)?`)
 	refDedupeRe        = regexp.MustCompile(`(?i)\b(?:dedupe|deduplicate|remove\s+duplicates?)\s+(?:by|on)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	refAddColRe        = regexp.MustCompile(`(?i)\badd\s+(?:a\s+)?(?:computed\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+column\s+(?:equal\s+to|as|=)\s+(.+?)$`)
 	refChartRe         = regexp.MustCompile(`(?i)\b(?:add|create|include|make)\s+(?:a\s+|an\s+)?(bar|line|pie)\s+chart\s+(?:of|showing|for)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:by|per|across)\s+([A-Za-z_][A-Za-z0-9_]*)(?:[^.;\n]*?\b(?:to|in|as)\s+("[^"]+"|[A-Za-z0-9_./-]+\.html))?`)
@@ -39,7 +39,7 @@ var (
 	refReadStmtRe      = regexp.MustCompile(`^read\s+"([^"]+)"\s+as\s+\S+\s+called\s+([A-Za-z_][A-Za-z0-9_]*)$`)
 	refReadFolderRe    = regexp.MustCompile(`^read\s+all\s+\S+\s+files\s+in\s+"([^"]+)"(?:\s+matching\s+"[^"]+")?\s+called\s+([A-Za-z_][A-Za-z0-9_]*)$`)
 	refCallCalledRe    = regexp.MustCompile(`^call\s+\S+(?:\s+with\s+.+)?\s+called\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	refSaveStmtRe      = regexp.MustCompile(`^save\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+(json|text|csv|xlsx|html|pdf|docx)\s+in\s+"([^"]+)"$`)
+	refSaveStmtRe      = regexp.MustCompile(`^save\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+(json|text|csv|xlsx|html|pdf|docx|pptx)\s+in\s+"([^"]+)"$`)
 )
 
 // RefineScript applies a plain-English follow-up instruction to an existing
@@ -456,6 +456,8 @@ func normalizeRefinedFormat(raw string) (sosFmt, ext string) {
 		return "xlsx", ".xlsx"
 	case "word", "docx":
 		return "docx", ".docx"
+	case "powerpoint", "pptx", "slides":
+		return "pptx", ".pptx"
 	case "pdf":
 		return "pdf", ".pdf"
 	case "html":

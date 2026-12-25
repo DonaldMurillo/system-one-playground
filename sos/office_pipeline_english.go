@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	opFileMentionRe  = regexp.MustCompile(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|tsv|xlsx|json|jsonl|html|htm|docx|pdf|txt|md))\b`)
+	opFileMentionRe  = regexp.MustCompile(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|tsv|xlsx|json|jsonl|html|htm|docx|pptx|pdf|txt|md))\b`)
 	opParenFormulaRe = regexp.MustCompile(`(?i)(?:([A-Za-z_][A-Za-z0-9_ ]{1,36}?)\s+)?\(\s*([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s+(times|multiplied\s+by|\*|plus|\+|minus|-|divided\s+by|\/)\s+([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s*\)`)
 	opJoinHintRe     = regexp.MustCompile(`(?i)\b(?:match\s+up|join|combine|merge)\b`)
 	opJoinKeyRe      = regexp.MustCompile(`(?i)\b(?:using|on|by)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
@@ -140,7 +140,7 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 		full := filepath.Join(dir, f)
 		if st, err := os.Stat(full); err == nil && !st.IsDir() {
 			ext := strings.ToLower(filepath.Ext(f))
-			if ext == ".csv" || ext == ".tsv" || ext == ".xlsx" || ext == ".json" || ext == ".jsonl" {
+			if ext == ".csv" || ext == ".tsv" || ext == ".xlsx" || ext == ".json" || ext == ".jsonl" || ext == ".docx" || ext == ".pdf" {
 				if !seenIn[f] {
 					seenIn[f] = true
 					inputFiles = append(inputFiles, f)
@@ -163,6 +163,17 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 		return nil, "", false
 	}
 
+	readFormatFor := func(file string, p *localFileProfile) (string, string) {
+		fmtName, stem := inferFileFormatAndStem(file)
+		ext := strings.ToLower(filepath.Ext(file))
+		if ext == ".docx" && p != nil && len(p.Columns) > 0 {
+			fmtName = "docx_table"
+		} else if ext == ".pdf" && p != nil && len(p.Columns) > 0 {
+			fmtName = "pdf_table"
+		}
+		return fmtName, stem
+	}
+
 	var lines []string
 	var activeCol string
 	prof := newLocalFileProfile()
@@ -170,13 +181,13 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 	// 2. Read 1 or 2 input files (with inner join when 2 inputs + join cue).
 	if len(inputFiles) >= 2 && opJoinHintRe.MatchString(joined) {
 		f1, f2 := inputFiles[0], inputFiles[1]
-		fmt1, stem1 := inferFileFormatAndStem(f1)
-		fmt2, stem2 := inferFileFormatAndStem(f2)
+		p1 := peekLocalFileProfile(dir, f1)
+		p2 := peekLocalFileProfile(dir, f2)
+		fmt1, stem1 := readFormatFor(f1, p1)
+		fmt2, stem2 := readFormatFor(f2, p2)
 		if fmt1 == "" || fmt2 == "" || !isSafeVarName(stem1) || !isSafeVarName(stem2) {
 			return nil, "", false
 		}
-		p1 := peekLocalFileProfile(dir, f1)
-		p2 := peekLocalFileProfile(dir, f2)
 		joinKey := findJoinKey(joined, p1, p2)
 		if joinKey == "" {
 			return nil, "", false
@@ -191,13 +202,14 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 		prof.merge(p2)
 	} else {
 		f1 := inputFiles[0]
-		fmt1, stem1 := inferFileFormatAndStem(f1)
+		p1 := peekLocalFileProfile(dir, f1)
+		fmt1, stem1 := readFormatFor(f1, p1)
 		if fmt1 == "" || !isSafeVarName(stem1) {
 			return nil, "", false
 		}
 		lines = append(lines, fmt.Sprintf("read %q as %s called %s", f1, fmt1, stem1))
 		activeCol = stem1
-		prof.merge(peekLocalFileProfile(dir, f1))
+		prof.merge(p1)
 	}
 
 	// 3. Date standardization (e.g. "standardize the ClaimDate column to YYYY-MM-DD dates")

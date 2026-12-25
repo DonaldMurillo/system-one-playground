@@ -145,6 +145,10 @@ func peekLocalFileProfile(dir, filePath string) *localFileProfile {
 		rows, _ = decodeCSV(raw)
 	case ".xlsx":
 		rows, _ = decodeXLSX(raw)
+	case ".docx":
+		rows, _ = decodeDOCXTables(raw)
+	case ".pdf":
+		rows, _ = decodePDFTables(raw)
 	case ".json":
 		var parsed any
 		if json.Unmarshal(raw, &parsed) == nil {
