@@ -67,6 +67,7 @@ func decodeEML(data []byte) (map[string]any, error) {
 
 	return map[string]any{
 		"from":        from,
+		"sender":      from,
 		"to":          to,
 		"cc":          cc,
 		"subject":     subject,

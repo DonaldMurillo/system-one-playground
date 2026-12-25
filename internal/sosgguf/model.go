@@ -69,6 +69,7 @@ type Model struct {
 	ropeSin []float32
 
 	workers int
+	pool    *burstPool
 
 	// Mutable inference state guarded by mu.
 	mu       sync.Mutex
@@ -269,7 +270,8 @@ func LoadModelFromGGUF(f *GGUFFile) (*Model, error) {
 		valCache[l] = make([]float32, maxSeq*kvDim)
 	}
 
-	return &Model{
+	pool := newBurstPool(workers)
+	m := &Model{
 		Config:     cfg,
 		Tokenizer:  tok,
 		tokenEmbd:  tokEmbd,
@@ -279,6 +281,7 @@ func LoadModelFromGGUF(f *GGUFFile) (*Model, error) {
 		ropeCos:    ropeCos,
 		ropeSin:    ropeSin,
 		workers:    workers,
+		pool:       pool,
 		x:          make([]float32, dim),
 		xb:         make([]float32, dim),
 		xb2:        make([]float32, dim),
@@ -291,7 +294,11 @@ func LoadModelFromGGUF(f *GGUFFile) (*Model, error) {
 		logits:     make([]float32, vocabSize),
 		keyCache:   keyCache,
 		valCache:   valCache,
-	}, nil
+	}
+	runtime.SetFinalizer(m, func(m *Model) {
+		m.pool.close()
+	})
+	return m, nil
 }
 
 func loadF32Vector(f *GGUFFile, name string, wantLen int) ([]float32, error) {
@@ -351,6 +358,8 @@ func (m *Model) WarmPrefix(prefixText string) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pool.beginBurst()
+	defer m.pool.endBurst()
 
 	for pos, tokID := range toks {
 		m.forward(tokID, pos, false)
@@ -394,6 +403,8 @@ func (m *Model) Generate(ctx context.Context, promptText string, maxNewTokens in
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pool.beginBurst()
+	defer m.pool.endBurst()
 
 	// Reuse cached KV prefix if promptIDs starts with m.prefixTokens.
 	startPos := 0
@@ -472,6 +483,8 @@ func (m *Model) ScoreCandidates(ctx context.Context, promptText string, candidat
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pool.beginBurst()
+	defer m.pool.endBurst()
 
 	startPos := 0
 	if len(m.prefixTokens) > 0 && len(promptIDs) > len(m.prefixTokens) && intsHasPrefix(promptIDs, m.prefixTokens) {
@@ -586,10 +599,8 @@ func (m *Model) forward(tokID, pos int, computeLogits bool) {
 		// 1. Attention RMSNorm.
 		rmsNorm(m.xb, m.x, lw.attnNorm, cfg.RMSEpsilon)
 
-		// 2. Q, K, V projections.
-		m.matVecQ8(m.q, lw.wq, m.xb)
-		m.matVecQ8(m.k, lw.wk, m.xb)
-		m.matVecQ8(m.v, lw.wv, m.xb)
+		// 2. Q, K, V projections (fused parallel dispatch sharing m.xb).
+		m.matVecTriple(m.q, lw.wq, m.k, lw.wk, m.v, lw.wv, m.xb)
 
 		// 3. Interleaved Llama RoPE on Q and K heads.
 		applyRoPE(m.q, cfg.NHeads, cfg.HeadDim, cfg.RopeDim, cosTbl, sinTbl)
@@ -646,8 +657,7 @@ func (m *Model) forward(tokID, pos int, computeLogits bool) {
 
 		// 7. FFN RMSNorm + SwiGLU + residual connection.
 		rmsNorm(m.xb, m.x, lw.ffnNorm, cfg.RMSEpsilon)
-		m.matVecQ8(m.hb, lw.wGate, m.xb)
-		m.matVecQ8(m.hb2, lw.wUp, m.xb)
+		m.matVecPair(m.hb, lw.wGate, m.hb2, lw.wUp, m.xb)
 		for i := 0; i < cfg.HiddenDim; i++ {
 			v := m.hb[i]
 			silu := v / (1.0 + float32(math.Exp(float64(-v))))
@@ -704,44 +714,112 @@ func dequantRowQ8_0(dst []float32, mat q8Matrix, row int) {
 }
 
 func (m *Model) matVecQ8(dst []float32, mat q8Matrix, x []float32) {
-	workers := m.workers
-	if workers <= 1 || mat.rows < 128 {
+	if m.pool == nil || m.workers <= 1 || mat.rows < 128 {
 		matVecRange(dst, mat, x, 0, mat.rows)
 		return
 	}
-	if workers > mat.rows {
-		workers = mat.rows
-	}
-	chunk := (mat.rows + workers - 1) / workers
-	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
+	m.pool.dispatch(func(w, workers int) {
+		chunk := (mat.rows + workers - 1) / workers
 		start := w * chunk
 		if start >= mat.rows {
-			break
+			return
 		}
 		end := start + chunk
 		if end > mat.rows {
 			end = mat.rows
 		}
-		if w == workers-1 || end == mat.rows {
-			matVecRange(dst, mat, x, start, end)
-			break
-		}
-		wg.Add(1)
-		go func(s, e int) {
-			defer wg.Done()
-			matVecRange(dst, mat, x, s, e)
-		}(start, end)
+		matVecRange(dst, mat, x, start, end)
+	})
+}
+
+func (m *Model) matVecPair(dst0 []float32, mat0 q8Matrix, dst1 []float32, mat1 q8Matrix, x []float32) {
+	total := mat0.rows + mat1.rows
+	if m.pool == nil || m.workers <= 1 || total < 128 {
+		matVecRange(dst0, mat0, x, 0, mat0.rows)
+		matVecRange(dst1, mat1, x, 0, mat1.rows)
+		return
 	}
-	wg.Wait()
+	m.pool.dispatch(func(w, workers int) {
+		chunk := (total + workers - 1) / workers
+		s := w * chunk
+		if s >= total {
+			return
+		}
+		e := s + chunk
+		if e > total {
+			e = total
+		}
+		if s < mat0.rows {
+			e0 := e
+			if e0 > mat0.rows {
+				e0 = mat0.rows
+			}
+			matVecRange(dst0, mat0, x, s, e0)
+		}
+		if e > mat0.rows {
+			s1 := s - mat0.rows
+			if s1 < 0 {
+				s1 = 0
+			}
+			matVecRange(dst1, mat1, x, s1, e-mat0.rows)
+		}
+	})
+}
+
+func (m *Model) matVecTriple(dst0 []float32, mat0 q8Matrix, dst1 []float32, mat1 q8Matrix, dst2 []float32, mat2 q8Matrix, x []float32) {
+	r0 := mat0.rows
+	r01 := r0 + mat1.rows
+	total := r01 + mat2.rows
+	if m.pool == nil || m.workers <= 1 || total < 128 {
+		matVecRange(dst0, mat0, x, 0, mat0.rows)
+		matVecRange(dst1, mat1, x, 0, mat1.rows)
+		matVecRange(dst2, mat2, x, 0, mat2.rows)
+		return
+	}
+	m.pool.dispatch(func(w, workers int) {
+		chunk := (total + workers - 1) / workers
+		s := w * chunk
+		if s >= total {
+			return
+		}
+		e := s + chunk
+		if e > total {
+			e = total
+		}
+		if s < r0 {
+			e0 := e
+			if e0 > r0 {
+				e0 = r0
+			}
+			matVecRange(dst0, mat0, x, s, e0)
+		}
+		if e > r0 && s < r01 {
+			s1 := s - r0
+			if s1 < 0 {
+				s1 = 0
+			}
+			e1 := e - r0
+			if e1 > mat1.rows {
+				e1 = mat1.rows
+			}
+			matVecRange(dst1, mat1, x, s1, e1)
+		}
+		if e > r01 {
+			s2 := s - r01
+			if s2 < 0 {
+				s2 = 0
+			}
+			matVecRange(dst2, mat2, x, s2, e-r01)
+		}
+	})
 }
 
 func matVecRange(dst []float32, mat q8Matrix, x []float32, startRow, endRow int) {
 	if mat.ttype == GGMLTypeQ4_0 {
-		matVecQ4Range(dst, mat, x, startRow, endRow)
+		matVecQ4RangeFast(dst, mat, x, startRow, endRow)
 		return
 	}
-	matVecQ8Range(dst, mat, x, startRow, endRow)
+	matVecQ8RangeFast(dst, mat, x, startRow, endRow)
 }
 
 var q4NibbleLUT = [16]float32{
@@ -750,6 +828,10 @@ var q4NibbleLUT = [16]float32{
 }
 
 func matVecQ4Range(dst []float32, mat q8Matrix, x []float32, startRow, endRow int) {
+	matVecQ4RangeFast(dst, mat, x, startRow, endRow)
+}
+
+func matVecQ4RangePure(dst []float32, mat q8Matrix, x []float32, startRow, endRow int) {
 	nBlocks := mat.cols / q4BlockSize
 	rowBytes := mat.rowBytes
 	data := mat.data
@@ -841,7 +923,7 @@ func matVecQ4Range(dst []float32, mat q8Matrix, x []float32, startRow, endRow in
 	}
 }
 
-func matVecQ8Range(dst []float32, mat q8Matrix, x []float32, startRow, endRow int) {
+func matVecQ8RangePure(dst []float32, mat q8Matrix, x []float32, startRow, endRow int) {
 	nBlocks := mat.cols / q8BlockSize
 	rowBytes := mat.rowBytes
 	data := mat.data
