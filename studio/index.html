@@ -75,6 +75,8 @@
         <button class="tab" data-tab="vocabulary" role="tab" type="button">Vocabulary</button>
         <button class="tab" data-tab="interpretation" role="tab" type="button">Interpretation</button>
         <button class="tab" data-tab="intent" role="tab" type="button">Intent Graph <span id="intent-count" class="count is-clear"></span></button>
+        <button class="tab" data-tab="chat" role="tab" type="button">Chat Refine</button>
+        <button class="tab" data-tab="dag" role="tab" type="button">DAG</button>
         <button class="tab" data-tab="connectors" role="tab" type="button">Connectors</button>
         <button class="tab" data-tab="ops" role="tab" type="button">Ops</button>
       </nav>
@@ -103,6 +105,27 @@
       </section>
       <section id="panel-interpretation" class="panel"><div id="interpretation" class="pre">Use Analyze to interpret the current script on demand.</div></section>
       <section id="panel-intent" class="panel"><div id="intent-graph" class="ig-host">Open the Intent Graph tab to inspect program structure, entities, envelope traits, and open questions.</div></section>
+      <section id="panel-chat" class="panel">
+        <div class="wf-connectors">
+          <div class="wf-conn-head"><strong>Conversational Script Refiner</strong><button id="chat-clear" class="btn" type="button">Clear Thread</button></div>
+          <div id="chat-thread" class="wf-conn-list">Ask for follow-up edits in plain English (e.g. "exclude Canceled rows", "sort by amount descending", "save to deck.pptx instead").</div>
+          <form id="chat-form" class="wf-conn-form">
+            <div class="wf-conn-row">
+              <input id="chat-input" class="input" placeholder="Tell Studio how to refine this script…" autocomplete="off" required />
+              <button class="btn" type="submit">Preview</button>
+              <button id="chat-apply-run" class="btn btn-accent" type="button">Apply &amp; Run</button>
+            </div>
+            <span id="chat-status" class="wf-status"></span>
+          </form>
+        </div>
+      </section>
+      <section id="panel-dag" class="panel">
+        <div class="wf-connectors">
+          <div class="wf-conn-head"><strong>Workspace Module &amp; Pipeline DAG</strong><button id="dag-refresh" class="btn" type="button">Refresh DAG</button></div>
+          <div id="dag-summary" class="wf-status"></div>
+          <div id="dag-canvas" class="wf-conn-list">Open the DAG tab to inspect local modules, scripts, data files, and catalog tables.</div>
+        </div>
+      </section>
       <section id="panel-connectors" class="panel">
         <div class="wf-connectors">
           <div class="wf-conn-head"><strong>OpenAPI Connectors</strong><button id="conn-refresh" class="btn" type="button">Refresh</button></div>
@@ -126,6 +149,8 @@
         <div class="wf-connectors">
           <div class="wf-conn-head"><strong>Snapshots &amp; Undo</strong><button id="ops-refresh" class="btn" type="button">Refresh</button></div>
           <div id="ops-snapshots" class="wf-conn-list">No snapshots recorded yet.</div>
+          <div class="wf-conn-head"><strong>Local Table Catalog (.sos/catalog)</strong></div>
+          <div id="ops-catalog" class="wf-conn-list">No local catalog tables stored yet.</div>
           <div class="wf-conn-head"><strong>Local Daemon (Watchers &amp; Schedules)</strong><button id="ops-daemon-tick" class="btn btn-accent" type="button">Run Tick Now</button></div>
           <div id="ops-daemon" class="wf-conn-list">No daemon jobs registered.</div>
           <form id="ops-recipe-form" class="wf-conn-form">

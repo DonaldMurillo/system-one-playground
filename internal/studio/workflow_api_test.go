@@ -122,3 +122,58 @@ func TestStudioDryRunPreviewsRefineAndConnectorsAPI(t *testing.T) {
 		t.Fatalf("daemon tick failed: %+v", tickResp)
 	}
 }
+
+func TestStudioDAGAndCatalogAPI(t *testing.T) {
+	s, ts := newTestServer(t)
+	_ = os.MkdirAll(filepath.Join(s.dir, "pricing"), 0o755)
+	_ = os.WriteFile(filepath.Join(s.dir, "pricing", "pricing.sos"), []byte("package pricing\nexport to apply_markup with f:\n  read f as csv called rows\n  return rows\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(s.dir, "pipeline.sos"), []byte("import \"./pricing\" as pricing\nread \"items.csv\" as csv called items\nstore items in table \"priced_items\" key sku\nsave items as xlsx in \"out.xlsx\"\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(s.dir, "items.csv"), []byte("sku,price\nA1,10\nA2,25\n"), 0o644)
+
+	// 1. GET /api/dag discovers module import, data read/save, and catalog edges
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/dag", nil)
+	req.Header.Set("X-Studio-Token", s.Token())
+	res, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/dag: %v", err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"pricing/pricing.sos"`) || !strings.Contains(string(raw), `"import"`) || !strings.Contains(string(raw), `"store"`) {
+		t.Fatalf("unexpected /api/dag response: %d %s", res.StatusCode, string(raw))
+	}
+
+	// 2. Store rows into local catalog, then inspect and drop via /api/catalog
+	runBody, _ := json.Marshal(map[string]any{"path": "store.sos", "source": "read \"items.csv\" as csv called items\nstore items in table \"priced_items\" key sku\n"})
+	runRes, runJSON := post(t, ts, s.Token(), "/api/run", string(runBody))
+	if runRes.StatusCode != http.StatusOK || runJSON["ok"] != true {
+		t.Fatalf("store run failed: %d %+v", runRes.StatusCode, runJSON)
+	}
+	catReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/catalog", nil)
+	catReq.Header.Set("X-Studio-Token", s.Token())
+	catRes, err := ts.Client().Do(catReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer catRes.Body.Close()
+	catRaw, _ := io.ReadAll(catRes.Body)
+	if !strings.Contains(string(catRaw), `"priced_items"`) {
+		t.Fatalf("expected priced_items in /api/catalog: %s", string(catRaw))
+	}
+	inspectReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/catalog?table=priced_items", nil)
+	inspectReq.Header.Set("X-Studio-Token", s.Token())
+	inspectRes, err := ts.Client().Do(inspectReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inspectRes.Body.Close()
+	inspectRaw, _ := io.ReadAll(inspectRes.Body)
+	if !strings.Contains(string(inspectRaw), `"A1"`) {
+		t.Fatalf("expected row A1 in /api/catalog?table=priced_items: %s", string(inspectRaw))
+	}
+	dropBody, _ := json.Marshal(map[string]any{"action": "drop", "table": "priced_items"})
+	dropRes, dropJSON := post(t, ts, s.Token(), "/api/catalog", string(dropBody))
+	if dropRes.StatusCode != http.StatusOK || dropJSON["ok"] != true {
+		t.Fatalf("drop table failed: %d %+v", dropRes.StatusCode, dropJSON)
+	}
+}
