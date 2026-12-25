@@ -494,6 +494,8 @@ func (r *runtime) block(sts []*Statement) error {
 		if s.Kind == "retry" {
 			hasOtherwise := i+1 < len(sts) && sts[i+1].Kind == "otherwise"
 			err = r.executeRetry(s, hasOtherwise)
+		} else if s.Kind == "watchInbox" {
+			err = r.execWatchInbox(s)
 		} else {
 			err = r.execute(s)
 		}
