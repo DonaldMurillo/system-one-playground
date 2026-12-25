@@ -18,7 +18,7 @@ var (
 	opQuotedNameRe   = regexp.MustCompile(`"([^"]{2,40})"|'([^']{2,40})'`)
 	opFanOutFolderRe = regexp.MustCompile(`(?i)\b(?:split|break)\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b[^.!?\n]*?\b(?:separate|own)\b[^.!?\n]*?\b(csv|json|xlsx|html|docx)\b[^.!?\n]*?\b(?:inside|in|into|under)\s+(?:a\s+|the\s+)?([A-Za-z0-9_.-]+)\s+(?:folder|directory)\b`)
 	opGroupCueRe     = regexp.MustCompile(`(?i)\b(?:group(?:ed)?\s+by|for\s+each|each\s+(?:department|category|company|person|team|region|client|customer|vendor|rep|owner|warehouse|segment)|by\s+(?:department|category|company|person|team|region|client|customer|vendor|rep|owner))\b`)
-	opSortCueRe      = regexp.MustCompile(`(?i)\b(?:sort|order|rank|put\s+the\s+(?:biggest|highest|largest|priciest|most\s+expensive|top|oldest|lowest|smallest))\b`)
+	opSortCueRe      = regexp.MustCompile(`(?i)\b(?:sort(?:s|ed)?|order(?:s|ed)?|rank(?:s|ed)?|put\s+the\s+(?:biggest|highest|largest|priciest|most\s+expensive|top|oldest|lowest|smallest))\b`)
 	opTopNCueRe      = regexp.MustCompile(`(?i)\b(?:top|first|only\s+the\s+top|just\s+keep\s+the\s+top)\s+(\d+)\b`)
 	opShortfallCueRe = regexp.MustCompile(`(?i)\b(?:how\s+many\s+(?:units\s+)?(?:we'?re\s+|are\s+)?short|shortfall|bring\s+them\s+back\s+up\s+to)\b`)
 )
@@ -626,7 +626,7 @@ func inferSortSpec(text string, prof *localFileProfile, derivedCols []string) (s
 	// 1. Check explicit "sort ... by <phrase>" or "biggest/highest/priciest <phrase> at the top"
 	patterns := []*regexp.Regexp{
 		regexp.MustCompile(`(?i)\b(?:biggest|highest|largest|priciest|most\s+expensive|oldest)\s+([A-Za-z_][A-Za-z0-9_ ]{1,30}?)\s+(?:at\s+the\s+top|first|to\s+lowest)`),
-		regexp.MustCompile(`(?i)\bsort(?:ed)?\b[^.,;]*?\bby\s+(?:the\s+)?(?:highest\s+|lowest\s+)?([A-Za-z_][A-Za-z0-9_ ]{1,30}?)(?:\s+(?:from|descending|ascending|desc|asc|first|at\s+the\s+top)|[.,;]|$)`),
+		regexp.MustCompile(`(?i)\bsort(?:s|ed)?\b[^.,;]*?\bby\s+(?:the\s+)?(?:highest\s+|lowest\s+)?([A-Za-z_][A-Za-z0-9_ ]{1,30}?)(?:\s+(?:from|descending|ascending|desc|asc|first|at\s+the\s+top)|[.,;]|$)`),
 	}
 	for _, re := range patterns {
 		if m := re.FindStringSubmatch(text); len(m) == 2 {
