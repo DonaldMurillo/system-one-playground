@@ -67,6 +67,9 @@
 	,"onCommand:sysonescript.splitBook"
 	,"onCommand:sysonescript.intentGraph"
 	,"onCommand:sysonescript.dryRun"
+	,"onCommand:sysonescript.preflight"
+	,"onCommand:sysonescript.runReadOnly"
+	,"onCommand:sysonescript.runAutoSnapshot"
 	,"onCommand:sysonescript.refine"
 	,"onCommand:sysonescript.traceFile"
 	,"onCommand:sysonescript.rollbackSnapshot"
@@ -265,6 +268,24 @@
         "command": "sysonescript.dryRun",
         "title": "SysOneScript: Dry-Run File (Preview Effects)",
         "shortTitle": "Dry-Run",
+        "category": "SysOneScript"
+      },
+      {
+        "command": "sysonescript.preflight",
+        "title": "SysOneScript: Pre-Flight Diff (Sandbox Dry-Run)",
+        "shortTitle": "Pre-Flight Diff",
+        "category": "SysOneScript"
+      },
+      {
+        "command": "sysonescript.runReadOnly",
+        "title": "SysOneScript: Run File (Read-Only Sandbox)",
+        "shortTitle": "Run Read-Only",
+        "category": "SysOneScript"
+      },
+      {
+        "command": "sysonescript.runAutoSnapshot",
+        "title": "SysOneScript: Run File (With Auto-Snapshot)",
+        "shortTitle": "Run with Auto-Snapshot",
         "category": "SysOneScript"
       },
       {

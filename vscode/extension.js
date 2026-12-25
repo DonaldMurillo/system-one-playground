@@ -1502,6 +1502,42 @@ async function dryRunFile(resource) {
   runPanelProcess('dry-run', buildDryRunArgs(rel, scriptArgs), root, `Dry-Run ${rel}`)
 }
 
+async function runWithSafetyFlags(resource, flags, label) {
+  if (!requireTrustedWorkspace()) return
+  const file = fileFor(resource) || fileFor(vscode.window.activeTextEditor?.document.uri)
+  if (!file || !isSysOneScript({ fileName: file, languageId: LANGUAGE_ID })) {
+    vscode.window.showInformationMessage(`Choose a .sos file for ${label}.`)
+    return
+  }
+  const root = projectFor(file)
+  if (!root) {
+    vscode.window.showErrorMessage('Open a SysOneScript project folder first.')
+    return
+  }
+  if (!await saveWorkspace()) {
+    vscode.window.showWarningMessage(`${label} canceled because the workspace could not be saved.`)
+    return
+  }
+  const scriptArgs = await promptScriptArguments(file, label)
+  if (scriptArgs === undefined) return
+  const rel = relativeScript(root, file)
+  const args = ['run', ...flags, rel]
+  if (Array.isArray(scriptArgs) && scriptArgs.length) args.push('--', ...scriptArgs)
+  runPanelProcess('run', args, root, `${label} ${rel}`)
+}
+
+async function preflightFile(resource) {
+  return runWithSafetyFlags(resource, ['--preflight'], 'Pre-Flight Diff')
+}
+
+async function runReadOnlyFile(resource) {
+  return runWithSafetyFlags(resource, ['--read-only'], 'Read-Only Run')
+}
+
+async function runAutoSnapshotFile(resource) {
+  return runWithSafetyFlags(resource, ['--auto-snapshot'], 'Auto-Snapshot Run')
+}
+
 async function traceActiveDocument(resource) {
   if (!requireTrustedWorkspace()) return
   const file = fileFor(resource) || fileFor(vscode.window.activeTextEditor?.document.uri)
@@ -1932,6 +1968,9 @@ function activate(context) {
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.splitBook', splitBookActiveDocument))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.intentGraph', inspectIntentGraphActiveDocument))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.dryRun', dryRunFile))
+  context.subscriptions.push(vscode.commands.registerCommand('sysonescript.preflight', preflightFile))
+  context.subscriptions.push(vscode.commands.registerCommand('sysonescript.runReadOnly', runReadOnlyFile))
+  context.subscriptions.push(vscode.commands.registerCommand('sysonescript.runAutoSnapshot', runAutoSnapshotFile))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.refine', refineActiveDocument))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.importConnector', importOpenAPIConnector))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.traceFile', traceActiveDocument))

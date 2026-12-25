@@ -118,6 +118,8 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("/api/catalog", s.guard(s.handleCatalog))
 	mux.HandleFunc("/api/sandbox", s.guard(s.handleSandbox))
 	mux.HandleFunc("/api/preflight", s.guard(s.handlePreflight))
+	mux.HandleFunc("/api/discover", s.guard(s.handleDiscover))
+	mux.HandleFunc("/api/preview", s.guard(s.handlePreview))
 	mux.HandleFunc("/api/run", s.guard(s.handleRun))
 	mux.HandleFunc("/api/cancel", s.guard(s.handleCancel))
 	mux.HandleFunc("/api/streams", s.guard(s.handleStreams))
