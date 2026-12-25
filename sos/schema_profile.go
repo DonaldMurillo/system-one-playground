@@ -476,7 +476,7 @@ func wordBoundaryContains(haystackLow, needleLow string) bool {
 }
 
 var (
-	profNegLeadRe     = regexp.MustCompile(`(?i)\b(?:drops?|excludes?|removes?|scratch(?:es)?|omits?|ignores?|skips?|without|not|no|aren'?t|isn'?t|haven'?t|hasn'?t|filters?\s+out)\b`)
+	profNegLeadRe     = regexp.MustCompile(`(?i)\b(?:drops?|excludes?|removes?|scratch(?:es)?|omits?|ignores?|skips?|without|not|no|aren'?t|isn'?t|haven'?t|hasn'?t|filters?\s+out|strips?\s+out|toss(?:es)?\s+out|throws?\s+out|clears?\s+out|leaves?\s+out|weeds?\s+out|cuts?\s+out)\b`)
 	profCmpAtLeastRe  = regexp.MustCompile(`(?i)(?:([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s+(?:is\s+|are\s+|has\s+been\s+|have\s+been\s+|open\s+for\s+|for\s+|worth\s+)?)?(at\s+least|more\s+than|greater\s+than|over|above|under|below|less\s+than|at\s+most|>=|<=|>|<)\s*(\$?\d[\d,]*(?:\.\d+)?)(?:\s+(days?\s+overdue|hours?\s+open|days?|hours?))?`)
 	profYearOnlyRe    = regexp.MustCompile(`(?i)\b(?:from|in|for|during|year)\s+(20\d{2}|19\d{2})\b`)
 	profColBelowColRe = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_ ]{1,30}?)\s+(?:has\s+dipped\s+below|dipped\s+below|is\s+below|below|is\s+less\s+than|less\s+than|under|<)\s+(?:the\s+|our\s+|their\s+)?([A-Za-z_][A-Za-z0-9_ ]{1,30}?)(?:[.,;?!]|$)`)
@@ -500,19 +500,47 @@ func (p *localFileProfile) inferFiltersFromText(text string) []string {
 		seen[c] = true
 		conds = append(conds, c)
 	}
+	hasClauseNegationBefore := func(pos int) bool {
+		beforeStart := maxInt(0, pos-75)
+		beforeText := text[beforeStart:pos]
+		if idx := strings.LastIndexAny(beforeText, ".?!;\n—–"); idx >= 0 {
+			beforeText = beforeText[idx+1:]
+		}
+		// If a comma separates a new positive clause ("..., keep only ..."), trim at that comma.
+		if cidx := strings.LastIndex(beforeText, ","); cidx >= 0 {
+			afterComma := strings.ToLower(beforeText[cidx+1:])
+			if regexp.MustCompile(`\b(?:keep|only|sort|order|rank|save|export|group|roll\s+up|then)\b`).MatchString(afterComma) {
+				beforeText = beforeText[cidx+1:]
+			}
+		}
+		return profNegLeadRe.MatchString(beforeText)
+	}
 
 	low := strings.ToLower(text)
 
-	// 1. Boolean & Yes/No columns ("unapproved", "haven't discontinued", "paid invoices")
+	// 1. Boolean & Yes/No columns ("unapproved", "haven't discontinued", "toss out ... resolved", "paid invoices")
 	for _, col := range p.Columns {
 		cLow := strings.ToLower(col)
+		colRef := col
+		if !isSafeVarName(col) {
+			colRef = fmt.Sprintf("%q of item", col)
+		}
 		if p.BoolCols[col] {
-			// Check negated form: "un<col>", "not <col>", "without <col>"
+			// Check negated form: "un<col>", "not <col>", "without <col>", or clause-level "toss out ... <col>"
+			colWordRe := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(cLow) + `\b`)
+			clauseNeg := false
+			for _, loc := range colWordRe.FindAllStringIndex(text, -1) {
+				if hasClauseNegationBefore(loc[0]) {
+					clauseNeg = true
+					break
+				}
+			}
 			if wordBoundaryContains(low, "un"+cLow) ||
+				clauseNeg ||
 				regexp.MustCompile(`(?i)\b(?:not|non|no|without|never|haven'?t|hasn'?t)\s+(?:been\s+)?`+regexp.QuoteMeta(cLow)+`\b`).MatchString(low) {
-				addCond(fmt.Sprintf("%s == false", col))
+				addCond(fmt.Sprintf("%s == false", colRef))
 			} else if wordBoundaryContains(low, cLow) {
-				addCond(fmt.Sprintf("%s == true", col))
+				addCond(fmt.Sprintf("%s == true", colRef))
 			}
 			continue
 		}
@@ -526,12 +554,20 @@ func (p *localFileProfile) inferFiltersFromText(text string) []string {
 					noVal = v
 				}
 			}
+			colWordRe := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(cLow) + `\b`)
+			clauseNeg := false
+			for _, loc := range colWordRe.FindAllStringIndex(text, -1) {
+				if hasClauseNegationBefore(loc[0]) {
+					clauseNeg = true
+					break
+				}
+			}
 			negRe := regexp.MustCompile(`(?i)\b(?:un` + regexp.QuoteMeta(cLow) + `|(?:not|non|no|without|never|haven'?t|hasn'?t|aren'?t|isn'?t)\s+(?:been\s+)?` + regexp.QuoteMeta(cLow) + `)\b`)
-			if negRe.MatchString(low) {
-				addCond(fmt.Sprintf("%s == %q", col, noVal))
+			if negRe.MatchString(low) || clauseNeg {
+				addCond(fmt.Sprintf("%s == %q", colRef, noVal))
 			} else if regexp.MustCompile(`(?i)\b(?:only\s+|filter[^.,;]*?\bto\s+|keep[^.,;]*?\b)` + regexp.QuoteMeta(cLow) + `\b`).MatchString(low) ||
 				regexp.MustCompile(`(?i)\b`+regexp.QuoteMeta(cLow)+`\s+(?:invoices?|orders?|rows?|records?|claims?|items?|tickets?)\b`).MatchString(low) {
-				addCond(fmt.Sprintf("%s == %q", col, yesVal))
+				addCond(fmt.Sprintf("%s == %q", colRef, yesVal))
 			}
 		}
 	}
@@ -552,11 +588,17 @@ func (p *localFileProfile) inferFiltersFromText(text string) []string {
 			strings.Contains(cLow, "note") || strings.Contains(cLow, "merchant") || strings.Contains(cLow, "client") ||
 			strings.Contains(cLow, "customer") || strings.Contains(cLow, "vendor") || strings.Contains(cLow, "account") ||
 			strings.Contains(cLow, "person") || strings.Contains(cLow, "employee") || strings.Contains(cLow, "owner") ||
-			strings.Contains(cLow, "assignee") || strings.Contains(cLow, "item") || strings.Contains(cLow, "sku") ||
-			strings.Contains(cLow, "warehouse") || strings.Contains(cLow, "department") || strings.Contains(cLow, "region") ||
-			strings.Contains(cLow, "category") || strings.Contains(cLow, "team") {
+			strings.Contains(cLow, "assignee") || strings.Contains(cLow, "item") || strings.Contains(cLow, "sku") {
 			continue
 		}
+		strictGroupCol := strings.Contains(cLow, "warehouse") || strings.Contains(cLow, "department") ||
+			strings.Contains(cLow, "region") || strings.Contains(cLow, "category") || strings.Contains(cLow, "team")
+
+		colRef := col
+		if !isSafeVarName(col) {
+			colRef = fmt.Sprintf("%q of item", col)
+		}
+		var posVals []string
 		for _, val := range vals {
 			vLow := strings.ToLower(strings.TrimSpace(val))
 			if len(vLow) < 3 {
@@ -593,20 +635,17 @@ func (p *localFileProfile) inferFiltersFromText(text string) []string {
 						continue
 					}
 				}
-				beforeStart := maxInt(0, loc[0]-45)
-				beforeText := text[beforeStart:loc[0]]
-				// Check whether preceded by a negation verb in the same clause
-				if idx := strings.LastIndexAny(beforeText, ".,;—–"); idx >= 0 {
-					beforeText = beforeText[idx+1:]
-				}
-				if profNegLeadRe.MatchString(beforeText) {
+				if hasClauseNegationBefore(loc[0]) {
 					matchedFilter = true
 					isNegated = true
 					break
 				}
-				// Positive filter context: near keep/filter/only/look for/racking up/marked/priority/status/tickets/invoices/charges
 				ctxWin := strings.ToLower(text[maxInt(0, loc[0]-50):minInt(len(text), loc[1]+35)])
-				if regexp.MustCompile(`(?i)\b(?:keep|only|filter|look\s+for|find|marked|status|priority|tickets?|invoices?|charges?|rows?|records?|items?|deals?|claims?)\b`).MatchString(ctxWin) {
+				if strictGroupCol {
+					if regexp.MustCompile(`(?i)\b(?:keep\s+only|only\s+(?:the\s+)?|filter\b|where\b)`).MatchString(ctxWin) {
+						matchedFilter = true
+					}
+				} else if regexp.MustCompile(`(?i)\b(?:keep|only|filter|look\s+for|find|marked|status|priority|tickets?|invoices?|charges?|rows?|records?|items?|deals?|claims?)\b`).MatchString(ctxWin) {
 					matchedFilter = true
 				}
 			}
@@ -614,10 +653,15 @@ func (p *localFileProfile) inferFiltersFromText(text string) []string {
 				continue
 			}
 			if isNegated {
-				addCond(fmt.Sprintf("%s != %q", col, val))
+				addCond(fmt.Sprintf("%s != %q", colRef, val))
 			} else {
-				addCond(fmt.Sprintf("%s == %q", col, val))
+				posVals = append(posVals, fmt.Sprintf("%s == %q", colRef, val))
 			}
+		}
+		if len(posVals) == 1 {
+			addCond(posVals[0])
+		} else if len(posVals) >= 2 {
+			addCond("(" + strings.Join(posVals, " or ") + ")")
 		}
 	}
 
