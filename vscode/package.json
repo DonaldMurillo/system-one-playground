@@ -72,6 +72,8 @@
 	,"onCommand:sysonescript.rollbackSnapshot"
 	,"onCommand:sysonescript.scaffoldRecipe"
 	,"onCommand:sysonescript.daemonStatus"
+	,"onCommand:sysonescript.listCatalogTables"
+	,"onCommand:sysonescript.inspectCatalogTable"
 	,"onCommand:sysonescript.importConnector"
   ],
   "main": "./extension.js",
@@ -299,6 +301,18 @@
         "command": "sysonescript.daemonStatus",
         "title": "SysOneScript: Local Daemon Jobs & History",
         "shortTitle": "Daemon Status",
+        "category": "SysOneScript"
+      },
+      {
+        "command": "sysonescript.listCatalogTables",
+        "title": "SysOneScript: List Local Catalog Tables",
+        "shortTitle": "Catalog Tables",
+        "category": "SysOneScript"
+      },
+      {
+        "command": "sysonescript.inspectCatalogTable",
+        "title": "SysOneScript: Inspect Local Catalog Table",
+        "shortTitle": "Inspect Table",
         "category": "SysOneScript"
       },
       {

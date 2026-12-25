@@ -1596,6 +1596,48 @@ async function showDaemonStatus(resource) {
   }
 }
 
+async function listCatalogTables(resource) {
+  if (!requireTrustedWorkspace()) return
+  const root = resourcePath(resource) ? projectFor(resource) : panelProjectRoot()
+  if (!root) {
+    vscode.window.showErrorMessage('Open a SysOneScript project folder first.')
+    return
+  }
+  try {
+    const out = await captureRunner(['catalog', 'list'], root)
+    extensionState.output.clear()
+    extensionState.output.appendLine('=== SysOneScript Local Table Catalog ===')
+    extensionState.output.appendLine(out)
+    extensionState.output.show(true)
+  } catch (error) {
+    vscode.window.showErrorMessage(`Catalog list failed: ${error.message}`)
+  }
+}
+
+async function inspectCatalogTable(resource) {
+  if (!requireTrustedWorkspace()) return
+  const root = resourcePath(resource) ? projectFor(resource) : panelProjectRoot()
+  if (!root) {
+    vscode.window.showErrorMessage('Open a SysOneScript project folder first.')
+    return
+  }
+  const table = await vscode.window.showInputBox({
+    prompt: 'Local catalog table name to inspect',
+    placeHolder: 'e.g. vendors',
+    ignoreFocusOut: true,
+  })
+  if (!table || !table.trim()) return
+  try {
+    const out = await captureRunner(['catalog', 'inspect', table.trim(), '--limit', '20'], root)
+    extensionState.output.clear()
+    extensionState.output.appendLine(`=== Catalog Table: ${table.trim()} ===`)
+    extensionState.output.appendLine(out)
+    extensionState.output.show(true)
+  } catch (error) {
+    vscode.window.showErrorMessage(`Catalog inspect failed: ${error.message}`)
+  }
+}
+
 async function refineActiveDocument(resource) {
   if (!requireTrustedWorkspace()) return
   const file = fileFor(resource) || fileFor(vscode.window.activeTextEditor?.document.uri)
@@ -1896,6 +1938,8 @@ function activate(context) {
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.rollbackSnapshot', rollbackLatestSnapshot))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.scaffoldRecipe', scaffoldRecipeModule))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.daemonStatus', showDaemonStatus))
+  context.subscriptions.push(vscode.commands.registerCommand('sysonescript.listCatalogTables', listCatalogTables))
+  context.subscriptions.push(vscode.commands.registerCommand('sysonescript.inspectCatalogTable', inspectCatalogTable))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.restartServer', restartServer))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.selectEntrypoint', selectEntrypoint))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.runProject', runProject))

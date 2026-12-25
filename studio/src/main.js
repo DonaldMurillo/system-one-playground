@@ -1209,6 +1209,44 @@ async function refreshOpsPanel() {
         }
       }
     }
+    const catHost = $('ops-catalog')
+    if (catHost) {
+      const cr = await api('/api/catalog')
+      catHost.textContent = ''
+      const tables = cr.tables || []
+      if (!tables.length) {
+        catHost.textContent = 'No local catalog tables stored yet.'
+      } else {
+        for (const t of tables) {
+          const row = document.createElement('div')
+          row.className = 'wf-conn-item'
+          const txt = document.createElement('span')
+          txt.textContent = `${t.name} · ${t.rowCount} row(s)${t.keyColumn ? ' · key=' + t.keyColumn : ''} · [${(t.columns || []).slice(0, 4).join(', ')}]`
+          row.append(txt)
+          const inspectBtn = document.createElement('button')
+          inspectBtn.className = 'btn'
+          inspectBtn.type = 'button'
+          inspectBtn.textContent = 'Inspect'
+          inspectBtn.addEventListener('click', async () => {
+            const ir = await api(`/api/catalog?table=${encodeURIComponent(t.name)}`)
+            if (ir.ok) {
+              showOutput(`Catalog table ${ir.table} (${ir.rowCount} rows):\n` + JSON.stringify(ir.rows || [], null, 2), null)
+              document.querySelector('[data-tab="output"]')?.click()
+            }
+          })
+          const dropBtn = document.createElement('button')
+          dropBtn.className = 'btn'
+          dropBtn.type = 'button'
+          dropBtn.textContent = 'Drop'
+          dropBtn.addEventListener('click', async () => {
+            await api('/api/catalog', { action: 'drop', table: t.name })
+            refreshOpsPanel()
+          })
+          row.append(inspectBtn, dropBtn)
+          catHost.append(row)
+        }
+      }
+    }
   } catch (_) {}
 }
 
@@ -1228,6 +1266,199 @@ if ($('ops-recipe-form')) $('ops-recipe-form').addEventListener('submit', async 
 })
 const opsTabBtn = document.querySelector('[data-tab="ops"]')
 if (opsTabBtn) opsTabBtn.addEventListener('click', () => refreshOpsPanel())
+
+// ---- Conversational Multi-Turn Script Refiner (Wave 21) ----
+const chatHistory = []
+function renderChatThread() {
+  const host = $('chat-thread')
+  if (!host) return
+  host.textContent = ''
+  if (!chatHistory.length) {
+    host.textContent = 'Ask for follow-up edits in plain English (e.g. "exclude Canceled rows", "sort by amount descending", "save to deck.pptx instead").'
+    return
+  }
+  for (let i = 0; i < chatHistory.length; i++) {
+    const turn = chatHistory[i]
+    const card = document.createElement('div')
+    card.className = 'wf-conn-card'
+    const head = document.createElement('div')
+    head.className = 'wf-card-title'
+    head.textContent = `Turn ${i + 1}: ${turn.instruction}`
+    const meta = document.createElement('div')
+    meta.className = 'wf-conn-meta'
+    meta.textContent = (turn.changes || []).join(' · ') || 'Preview only'
+    const diffPre = document.createElement('pre')
+    diffPre.className = 'ig-lowering'
+    diffPre.textContent = turn.diff || '(no diff)'
+    const bar = document.createElement('div')
+    bar.className = 'wf-conn-actions'
+    if (turn.refined) {
+      const applyBtn = document.createElement('button')
+      applyBtn.type = 'button'
+      applyBtn.className = 'btn btn-accent'
+      applyBtn.textContent = 'Apply & Run'
+      applyBtn.addEventListener('click', () => {
+        editor.setValue(turn.refined)
+        scheduleCheck()
+        document.querySelector('[data-tab="output"]')?.click()
+        executeScript(false)
+      })
+      bar.append(applyBtn)
+    }
+    if (turn.original) {
+      const revBtn = document.createElement('button')
+      revBtn.type = 'button'
+      revBtn.className = 'btn'
+      revBtn.textContent = 'Revert'
+      revBtn.addEventListener('click', () => {
+        editor.setValue(turn.original)
+        scheduleCheck()
+      })
+      bar.append(revBtn)
+    }
+    card.append(head, meta, diffPre, bar)
+    host.append(card)
+  }
+}
+
+async function runChatTurn(applyAndRun) {
+  const input = $('chat-input')
+  const status = $('chat-status')
+  const instruction = input ? input.value.trim() : ''
+  if (!instruction) return
+  if (status) status.textContent = 'Refining…'
+  try {
+    const original = editor.getValue()
+    const r = await api('/api/refine', { source: original, instruction })
+    if (!r.ok) {
+      if (status) status.textContent = r.error || 'Refinement failed'
+      return
+    }
+    chatHistory.push({ instruction, original, refined: r.refined, diff: r.diff, changes: r.changes || [] })
+    renderChatThread()
+    if (input) input.value = ''
+    if (status) status.textContent = `Applied ${(r.changes || []).length} change(s)`
+    if (applyAndRun && r.refined) {
+      editor.setValue(r.refined)
+      scheduleCheck()
+      document.querySelector('[data-tab="output"]')?.click()
+      await executeScript(false)
+    }
+  } catch (e) {
+    if (status) status.textContent = e.message
+  }
+}
+if ($('chat-form')) $('chat-form').addEventListener('submit', (e) => { e.preventDefault(); runChatTurn(false) })
+if ($('chat-apply-run')) $('chat-apply-run').addEventListener('click', () => runChatTurn(true))
+if ($('chat-clear')) $('chat-clear').addEventListener('click', () => { chatHistory.length = 0; renderChatThread() })
+
+// ---- Visual Workspace Module & Pipeline DAG (Wave 21) ----
+async function refreshWorkspaceDAG() {
+  const canvas = $('dag-canvas')
+  const summary = $('dag-summary')
+  if (!canvas) return
+  try {
+    const r = await api('/api/dag')
+    if (summary) summary.textContent = r.summary || ''
+    const nodes = r.nodes || []
+    const edges = r.edges || []
+    canvas.textContent = ''
+    if (!nodes.length) {
+      canvas.textContent = 'No .sos scripts, local modules, or catalog tables found in this workspace yet.'
+      return
+    }
+    // Group into columns: data/catalog inputs -> modules -> scripts -> data/catalog outputs
+    const outTargets = new Set(edges.filter(e => e.label === 'save' || e.label === 'store').map(e => e.to))
+    const cols = [[], [], [], []]
+    for (const n of nodes) {
+      if (n.kind === 'module') cols[1].push(n)
+      else if (n.kind === 'script') cols[2].push(n)
+      else if (outTargets.has(n.id)) cols[3].push(n)
+      else cols[0].push(n)
+    }
+    const nonEmptyCols = cols.filter(c => c.length > 0)
+    const colW = 190, rowH = 54, padX = 16, padY = 24
+    const maxRows = Math.max(...nonEmptyCols.map(c => c.length), 1)
+    const width = Math.max(460, nonEmptyCols.length * colW + padX * 2)
+    const height = Math.max(160, maxRows * rowH + padY * 2)
+    const pos = new Map()
+    nonEmptyCols.forEach((col, ci) => {
+      col.forEach((n, ri) => {
+        pos.set(n.id, { x: padX + ci * colW, y: padY + ri * rowH, w: 158, h: 36, node: n })
+      })
+    })
+    const svgNS = 'http://www.w3.org/2000/svg'
+    const svg = document.createElementNS(svgNS, 'svg')
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`)
+    svg.setAttribute('width', '100%')
+    svg.style.background = '#11161d'
+    svg.style.borderRadius = '8px'
+    svg.style.border = '1px solid #263140'
+    const defs = document.createElementNS(svgNS, 'defs')
+    const marker = document.createElementNS(svgNS, 'marker')
+    marker.setAttribute('id', 'dag-arrow')
+    marker.setAttribute('markerWidth', '8')
+    marker.setAttribute('markerHeight', '8')
+    marker.setAttribute('refX', '7')
+    marker.setAttribute('refY', '3.5')
+    marker.setAttribute('orient', 'auto')
+    const poly = document.createElementNS(svgNS, 'polygon')
+    poly.setAttribute('points', '0 0, 8 3.5, 0 7')
+    poly.setAttribute('fill', '#6e86a8')
+    marker.appendChild(poly)
+    defs.appendChild(marker)
+    svg.appendChild(defs)
+
+    for (const e of edges) {
+      const a = pos.get(e.from)
+      const b = pos.get(e.to)
+      if (!a || !b) continue
+      const x1 = a.x + a.w
+      const y1 = a.y + a.h / 2
+      const x2 = b.x
+      const y2 = b.y + b.h / 2
+      const line = document.createElementNS(svgNS, 'path')
+      const mx = (x1 + x2) / 2
+      line.setAttribute('d', `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`)
+      line.setAttribute('fill', 'none')
+      line.setAttribute('stroke', e.label === 'import' ? '#f59e0b' : '#6e86a8')
+      line.setAttribute('stroke-width', '1.6')
+      line.setAttribute('marker-end', 'url(#dag-arrow)')
+      svg.appendChild(line)
+    }
+
+    const fillFor = { script: '#1e3a5f', module: '#3b2e5a', data: '#1f3b32', catalog: '#4a3219' }
+    for (const p of pos.values()) {
+      const g = document.createElementNS(svgNS, 'g')
+      const rect = document.createElementNS(svgNS, 'rect')
+      rect.setAttribute('x', String(p.x))
+      rect.setAttribute('y', String(p.y))
+      rect.setAttribute('width', String(p.w))
+      rect.setAttribute('height', String(p.h))
+      rect.setAttribute('rx', '6')
+      rect.setAttribute('fill', fillFor[p.node.kind] || '#243040')
+      rect.setAttribute('stroke', '#475a73')
+      const txt = document.createElementNS(svgNS, 'text')
+      txt.setAttribute('x', String(p.x + 8))
+      txt.setAttribute('y', String(p.y + 22))
+      txt.setAttribute('fill', '#e6edf3')
+      txt.setAttribute('font-size', '11')
+      txt.setAttribute('font-family', 'ui-monospace, monospace')
+      const lbl = p.node.label || p.node.id
+      txt.textContent = lbl.length > 21 ? lbl.slice(0, 20) + '…' : lbl
+      const title = document.createElementNS(svgNS, 'title')
+      title.textContent = `${p.node.kind}: ${lbl}${(p.node.actions || []).length ? ' (' + p.node.actions.join(', ') + ')' : ''}`
+      g.append(title, rect, txt)
+      svg.appendChild(g)
+    }
+    canvas.appendChild(svg)
+  } catch (e) {
+    canvas.textContent = 'Could not load DAG: ' + e.message
+  }
+}
+if ($('dag-refresh')) $('dag-refresh').addEventListener('click', () => refreshWorkspaceDAG())
+const dagTabBtn = document.querySelector('[data-tab="dag"]')
+if (dagTabBtn) dagTabBtn.addEventListener('click', () => refreshWorkspaceDAG())
 
 function renderHTMLPreviews(previews) {
   const host = $('html-previews')

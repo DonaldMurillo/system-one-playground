@@ -111,6 +111,8 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("/api/rollback", s.guard(s.handleRollback))
 	mux.HandleFunc("/api/daemon", s.guard(s.handleDaemon))
 	mux.HandleFunc("/api/recipes/scaffold", s.guard(s.handleScaffoldRecipe))
+	mux.HandleFunc("/api/dag", s.guard(s.handleDAG))
+	mux.HandleFunc("/api/catalog", s.guard(s.handleCatalog))
 	mux.HandleFunc("/api/run", s.guard(s.handleRun))
 	mux.HandleFunc("/api/cancel", s.guard(s.handleCancel))
 	mux.HandleFunc("/api/streams", s.guard(s.handleStreams))
