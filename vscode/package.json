@@ -68,6 +68,10 @@
 	,"onCommand:sysonescript.intentGraph"
 	,"onCommand:sysonescript.dryRun"
 	,"onCommand:sysonescript.refine"
+	,"onCommand:sysonescript.traceFile"
+	,"onCommand:sysonescript.rollbackSnapshot"
+	,"onCommand:sysonescript.scaffoldRecipe"
+	,"onCommand:sysonescript.daemonStatus"
 	,"onCommand:sysonescript.importConnector"
   ],
   "main": "./extension.js",
@@ -271,6 +275,30 @@
         "command": "sysonescript.importConnector",
         "title": "SysOneScript: Import OpenAPI Connector",
         "shortTitle": "Import Connector",
+        "category": "SysOneScript"
+      },
+      {
+        "command": "sysonescript.traceFile",
+        "title": "SysOneScript: Trace Execution (Row Timeline)",
+        "shortTitle": "Trace Timeline",
+        "category": "SysOneScript"
+      },
+      {
+        "command": "sysonescript.rollbackSnapshot",
+        "title": "SysOneScript: Rollback Latest Snapshot",
+        "shortTitle": "Rollback Snapshot",
+        "category": "SysOneScript"
+      },
+      {
+        "command": "sysonescript.scaffoldRecipe",
+        "title": "SysOneScript: Scaffold Reusable Recipe Module",
+        "shortTitle": "Scaffold Recipe",
+        "category": "SysOneScript"
+      },
+      {
+        "command": "sysonescript.daemonStatus",
+        "title": "SysOneScript: Local Daemon Jobs & History",
+        "shortTitle": "Daemon Status",
         "category": "SysOneScript"
       },
       {

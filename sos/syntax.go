@@ -43,7 +43,7 @@ var forms = []struct{ kind, pattern string }{
 	{"pivot", `^pivot (\w+) by ([A-Za-z_]\w*) across ([A-Za-z_]\w*) (?:(summing|averaging) ([A-Za-z_]\w*)|(counting)) called (\w+)$`},
 	{"diff", `^diff (\w+) against (\w+) on ([A-Za-z_]\w*) called (\w+)$`},
 	{"join", `^(inner|left|anti) join (\w+) with (\w+) on ([A-Za-z_]\w*) called ([A-Za-z_]\w*)$`},
-	{"fuzzyJoin", `^fuzzy join (\w+) with (\w+) on ([A-Za-z_]\w*|"[^"]+")(?: threshold (.+?))? called ([A-Za-z_]\w*)$`},
+	{"fuzzyJoin", `^fuzzy join (\w+) with (\w+) on ([A-Za-z_]\w*|"[^"]+")(?:\s*=\s*([A-Za-z_]\w*|"[^"]+"))?(?: threshold (.+?))? called ([A-Za-z_]\w*)$`},
 	{"dedupe", `^dedupe (\w+) by ([A-Za-z_]\w*|"[^"]+")(?: fuzzy (.+?))? called ([A-Za-z_]\w*)$`},
 	{"chart", `^chart (\w+) by ([A-Za-z_]\w*) value ([A-Za-z_]\w*) as (bar|line|pie) called ([A-Za-z_]\w*)$`},
 	{"extract", `^extract (first )?(.+?) from (.+) called ([A-Za-z_]\w*)$`},

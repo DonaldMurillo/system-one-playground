@@ -1502,6 +1502,100 @@ async function dryRunFile(resource) {
   runPanelProcess('dry-run', buildDryRunArgs(rel, scriptArgs), root, `Dry-Run ${rel}`)
 }
 
+async function traceActiveDocument(resource) {
+  if (!requireTrustedWorkspace()) return
+  const file = fileFor(resource) || fileFor(vscode.window.activeTextEditor?.document.uri)
+  if (!file || !isSysOneScript({ fileName: file, languageId: LANGUAGE_ID })) {
+    vscode.window.showInformationMessage('Open a .sos file to inspect its execution row timeline.')
+    return
+  }
+  const root = projectFor(file)
+  if (!root) {
+    vscode.window.showErrorMessage('Open a SysOneScript project folder first.')
+    return
+  }
+  if (!await saveWorkspace()) return
+  const rel = relativeScript(root, file)
+  try {
+    const out = await captureRunner(['trace', rel], root)
+    extensionState.output.clear()
+    extensionState.output.appendLine(`SysOneScript Execution Timeline · ${rel}`)
+    extensionState.output.appendLine('')
+    extensionState.output.appendLine(out)
+    extensionState.output.show(true)
+  } catch (error) {
+    vscode.window.showErrorMessage(`SysOneScript trace failed: ${error.message}`)
+  }
+}
+
+async function rollbackLatestSnapshot(resource) {
+  if (!requireTrustedWorkspace()) return
+  const root = resourcePath(resource) ? projectFor(resource) : panelProjectRoot()
+  if (!root) {
+    vscode.window.showErrorMessage('Open a SysOneScript project folder first.')
+    return
+  }
+  const choice = await vscode.window.showWarningMessage(
+    'Rollback the latest local SysOneScript snapshot (restores overwritten files and deletes newly created outputs)?',
+    'Rollback',
+    'Cancel'
+  )
+  if (choice !== 'Rollback') return
+  try {
+    const out = await captureRunner(['rollback', 'latest'], root)
+    extensionState.output.clear()
+    extensionState.output.appendLine(out)
+    extensionState.output.show(true)
+    vscode.window.showInformationMessage('Rolled back latest SysOneScript snapshot.')
+  } catch (error) {
+    vscode.window.showErrorMessage(`Rollback failed: ${error.message}`)
+  }
+}
+
+async function scaffoldRecipeModule(resource) {
+  if (!requireTrustedWorkspace()) return
+  const root = resourcePath(resource) ? projectFor(resource) : panelProjectRoot()
+  if (!root) {
+    vscode.window.showErrorMessage('Open a SysOneScript project folder first.')
+    return
+  }
+  const pkg = await vscode.window.showInputBox({ prompt: 'Local package folder name', placeHolder: 'e.g. billing', ignoreFocusOut: true })
+  if (!pkg || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(pkg.trim())) return
+  const action = await vscode.window.showInputBox({ prompt: 'Exported recipe action name', placeHolder: 'e.g. clean_invoices', ignoreFocusOut: true })
+  if (!action || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(action.trim())) return
+  const pkgDir = path.join(root, pkg.trim())
+  const modFile = path.join(pkgDir, `${pkg.trim()}.sos`)
+  fs.mkdirSync(pkgDir, { recursive: true })
+  fs.writeFileSync(modFile, `package ${pkg.trim()}\nexport ${action.trim()}\n\nto ${action.trim()} with file_path:\n  read file_path as csv called rows\n  return rows\n`, 'utf8')
+  const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(modFile))
+  await vscode.window.showTextDocument(doc)
+  vscode.window.showInformationMessage(`Scaffolded reusable recipe module ./${pkg.trim()}/${pkg.trim()}.sos`)
+}
+
+async function showDaemonStatus(resource) {
+  if (!requireTrustedWorkspace()) return
+  const root = resourcePath(resource) ? projectFor(resource) : panelProjectRoot()
+  if (!root) {
+    vscode.window.showErrorMessage('Open a SysOneScript project folder first.')
+    return
+  }
+  try {
+    const jobs = await captureRunner(['daemon', 'list'], root)
+    const hist = await captureRunner(['daemon', 'history', '--limit', '10'], root)
+    const alerts = await captureRunner(['daemon', 'alerts', '--limit', '10'], root)
+    extensionState.output.clear()
+    extensionState.output.appendLine('=== SysOneScript Local Daemon Jobs ===')
+    extensionState.output.appendLine(jobs)
+    extensionState.output.appendLine('=== Recent History ===')
+    extensionState.output.appendLine(hist)
+    extensionState.output.appendLine('=== Alerts ===')
+    extensionState.output.appendLine(alerts)
+    extensionState.output.show(true)
+  } catch (error) {
+    vscode.window.showErrorMessage(`Daemon status failed: ${error.message}`)
+  }
+}
+
 async function refineActiveDocument(resource) {
   if (!requireTrustedWorkspace()) return
   const file = fileFor(resource) || fileFor(vscode.window.activeTextEditor?.document.uri)
@@ -1798,6 +1892,10 @@ function activate(context) {
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.dryRun', dryRunFile))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.refine', refineActiveDocument))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.importConnector', importOpenAPIConnector))
+  context.subscriptions.push(vscode.commands.registerCommand('sysonescript.traceFile', traceActiveDocument))
+  context.subscriptions.push(vscode.commands.registerCommand('sysonescript.rollbackSnapshot', rollbackLatestSnapshot))
+  context.subscriptions.push(vscode.commands.registerCommand('sysonescript.scaffoldRecipe', scaffoldRecipeModule))
+  context.subscriptions.push(vscode.commands.registerCommand('sysonescript.daemonStatus', showDaemonStatus))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.restartServer', restartServer))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.selectEntrypoint', selectEntrypoint))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.runProject', runProject))

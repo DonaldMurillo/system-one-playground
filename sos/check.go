@@ -637,10 +637,10 @@ func analyze(p *Program) []Diagnostic {
 				if !names[m[2]] {
 					add(s, "unknown name "+m[2])
 				}
-				if m[4] != "" {
-					checkExpr(s, m[4], false)
+				if m[5] != "" {
+					checkExpr(s, m[5], false)
 				}
-				names[m[5]] = true
+				names[m[6]] = true
 			case "dedupe":
 				if !names[m[1]] {
 					add(s, "unknown name "+m[1])

@@ -662,7 +662,20 @@ func inferSortSpec(text string, prof *localFileProfile, derivedCols []string) (s
 			}
 		}
 	}
-	// 2. Fallback: last derived column if prompt asks for "biggest/highest/priciest ... at the top"
+	// 2. Chronological / date-based sort cues ("earliest to latest date", "chronological order", "oldest to newest")
+	if strings.Contains(low, "earliest") || strings.Contains(low, "latest") ||
+		strings.Contains(low, "chronolog") || strings.Contains(low, "oldest") ||
+		strings.Contains(low, "newest") || strings.Contains(low, "by date") {
+		for _, c := range prof.Columns {
+			if prof.DateCols[c] {
+				return c, dir
+			}
+		}
+		if dc := prof.resolveColumn("date"); dc != "" {
+			return dc, dir
+		}
+	}
+	// 3. Fallback: last derived column if prompt asks for "biggest/highest/priciest ... at the top"
 	if len(derivedCols) > 0 && (strings.Contains(low, "at the top") || strings.Contains(low, "highest") || strings.Contains(low, "priciest") || strings.Contains(low, "biggest")) {
 		return derivedCols[len(derivedCols)-1], dir
 	}
