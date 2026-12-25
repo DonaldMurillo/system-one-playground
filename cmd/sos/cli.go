@@ -92,6 +92,12 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		return cmdRefine(rest, stdout, stderr)
 	case "explain":
 		return cmdExplain(rest, stdout, stderr)
+	case "trace":
+		return cmdTrace(rest, stdout, stderr)
+	case "snapshots":
+		return cmdSnapshots(rest, stdout, stderr)
+	case "rollback":
+		return cmdRollback(rest, stdout, stderr)
 	case "canonicalize":
 		return cmdCanonicalize(rest, stdout, stderr)
 	case "config":
@@ -190,6 +196,8 @@ func cmdModule(args []string, stdout, stderr io.Writer) int {
 type runOptions struct {
 	interactive    bool
 	dryRun         bool
+	explain        bool
+	snapshot       bool
 	model          string
 	neuralModel    string
 	maxCalls       string
@@ -203,7 +211,7 @@ type runOptions struct {
 }
 
 func isRunFlag(arg string) bool {
-	for _, f := range []string{"-i", "--interactive", "--dry-run", "--model", "--neural-model", "--max-calls", "--timeout", "--record", "--replay", "--resolution"} {
+	for _, f := range []string{"-i", "--interactive", "--dry-run", "--explain", "--snapshot", "--model", "--neural-model", "--max-calls", "--timeout", "--record", "--replay", "--resolution"} {
 		if arg == f || strings.HasPrefix(arg, f+"=") {
 			return true
 		}
@@ -247,6 +255,12 @@ parse:
 			i++
 		case arg == "--dry-run":
 			opts.dryRun = true
+			i++
+		case arg == "--explain":
+			opts.explain = true
+			i++
+		case arg == "--snapshot":
+			opts.snapshot = true
 			i++
 		case arg == "--model" || strings.HasPrefix(arg, "--model="):
 			var ok bool
@@ -425,6 +439,7 @@ parse:
 	result, runErr := sos.Run(ctx, program, sos.Options{
 		Resolution: saved, Locked: saved != nil && !fromCache,
 		Dir:           dir,
+		SourcePath:    file,
 		Args:          selection.Values,
 		CommandPath:   selection.Path,
 		Stdin:         os.Stdin,
@@ -435,6 +450,8 @@ parse:
 		Neural:        neuralTr,
 		IntentAnswers: intentAnswers,
 		DryRun:        opts.dryRun,
+		Explain:       opts.explain,
+		Snapshot:      opts.snapshot,
 		Record:        opts.record,
 		Replay:        opts.replay,
 		Streams:       streamController,
@@ -447,6 +464,12 @@ parse:
 	if result != nil {
 		reportUsage(stderr, result.Usage, runErr)
 		reportInterpretations(stderr, result.Analysis)
+		if opts.explain && len(result.ExplainSteps) > 0 {
+			fmt.Fprint(stderr, sos.FormatExplainTimeline(result.ExplainSteps))
+		}
+		if opts.snapshot && result.SnapshotID != "" {
+			fmt.Fprintf(stderr, "[snapshot] saved %s (undo with: sos rollback %s)\n", result.SnapshotID, result.SnapshotID)
+		}
 		if opts.dryRun && runErr == nil {
 			fmt.Fprintf(stdout, "[dry-run] %d planned effect(s):\n", len(result.PlannedEffects))
 			for idx, eff := range result.PlannedEffects {
