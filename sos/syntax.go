@@ -110,6 +110,10 @@ var forms = []struct{ kind, pattern string }{
 	{"repeat", `^repeat (.+) times:$`},
 	{"retry", `^retry (.+) times(?: waiting (.+))?:$`},
 	{"watchInbox", `^watch folder (.+?)(?: matching (.+?))?(?: tracking (.+?))?(?: every (.+?))? called ([A-Za-z_]\w*):$`},
+	{"validate", `^validate (\w+) called ([A-Za-z_]\w*)(?: rejects ([A-Za-z_]\w*))?:$`},
+	{"validateRule", `^(required|unique|email|positive|nonnegative|number|date)\s+([A-Za-z_]\w*)$`},
+	{"validateBound", `^(min|max)\s+([A-Za-z_]\w*)\s+(.+)$`},
+	{"validateIn", `^allow\s+([A-Za-z_]\w*)\s+in\s+(.+)$`},
 	{"when", `^when (.+):$`},
 	{"otherwise", `^otherwise:$`},
 	{"take", `^take (first|last) (.+) items from (.+) called (\w+)$`},
@@ -527,7 +531,7 @@ func Parse(source string) (*Program, []Diagnostic) {
 					ds = append(ds, Diagnostic{s.Line, 1, "unexpected line under this stream construction: " + s.Text})
 				}
 			}
-			block := semanticCriterionDeclRe.MatchString(s.Text) || s.Kind == "map" || s.Kind == "for" || s.Kind == "streamFor" || s.Kind == "while" || s.Kind == "repeat" || s.Kind == "retry" || s.Kind == "watchInbox" || s.Kind == "when" || s.Kind == "otherwise" || s.Kind == "to" || s.Kind == "command" || s.Kind == "schema" || s.Kind == "define" || s.Kind == "failure" || (s.Kind == "fail" && strings.HasSuffix(s.Text, ":")) || s.Kind == "classify" || s.Kind == "score" || (s.Kind == "judge" && strings.HasSuffix(s.Text, ":")) || s.Kind == "httpRequest" || s.Kind == "httpListen" || s.Kind == "deadline" || s.Kind == "scheduleStream" || s.Kind == "timerEvery" || s.Kind == "findCalendar" || s.Kind == "scheduleNotExist" || s.Kind == "scheduleOccursTwice" || s.Kind == "dayNotExist" || strings.HasSuffix(s.Text, "with:") || strings.HasSuffix(s.Text, "jev:") || s.Kind == "handler" && strings.HasSuffix(s.Text, ":") || streamHandlingBlock(s.Kind)
+			block := semanticCriterionDeclRe.MatchString(s.Text) || s.Kind == "map" || s.Kind == "for" || s.Kind == "streamFor" || s.Kind == "while" || s.Kind == "repeat" || s.Kind == "retry" || s.Kind == "watchInbox" || s.Kind == "validate" || s.Kind == "when" || s.Kind == "otherwise" || s.Kind == "to" || s.Kind == "command" || s.Kind == "schema" || s.Kind == "define" || s.Kind == "failure" || (s.Kind == "fail" && strings.HasSuffix(s.Text, ":")) || s.Kind == "classify" || s.Kind == "score" || (s.Kind == "judge" && strings.HasSuffix(s.Text, ":")) || s.Kind == "httpRequest" || s.Kind == "httpListen" || s.Kind == "deadline" || s.Kind == "scheduleStream" || s.Kind == "timerEvery" || s.Kind == "findCalendar" || s.Kind == "scheduleNotExist" || s.Kind == "scheduleOccursTwice" || s.Kind == "dayNotExist" || strings.HasSuffix(s.Text, "with:") || strings.HasSuffix(s.Text, "jev:") || s.Kind == "handler" && strings.HasSuffix(s.Text, ":") || streamHandlingBlock(s.Kind)
 			if block && len(s.Body) == 0 && s.Kind != "failure" && !streamHandlingOptionalBody(s.Kind) {
 				ds = append(ds, Diagnostic{s.Line, 1, "expected an indented body"})
 			}
