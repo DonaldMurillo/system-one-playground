@@ -4,17 +4,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
 var (
-	recDefineRe       = regexp.MustCompile(`(?is)^(?:define|create|make)\s+(?:a\s+)?(?:reusable\s+)?(?:recipe|function|action|helper)\s+(?:called|named)\s+([A-Za-z_][A-Za-z0-9_]*)\s+that\s+(?:takes|accepts)\s+(?:a\s+|an\s+)?([A-Za-z_][A-Za-z0-9_ ]{1,60}?)\s*[,:]\s*(.+?)\.\s*(?:then\s+)?(.+)$`)
-	recRunOnRe        = regexp.MustCompile(`(?i)\b(?:run|call|apply)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:on|with)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\b[^.;]*?\b(?:save|write|export|into|to)\b[^.;]*?\b(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
-	recRunMultiRe     = regexp.MustCompile(`(?i)\bon\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\b[^.;,\n]{0,60}?\b(?:into|to)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
-	recUseModuleRe    = regexp.MustCompile(`(?is)^(?:use|import)\s+(?:\./)?([A-Za-z_][A-Za-z0-9_-]*)(?:\.sos)?\s+(?:to\s+(?:run|call)|and\s+(?:run|call))\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:on|with)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\s*(?:,\s*(?:then\s+)?|\s+and\s+)(.+)$`)
-	recModulePathRe   = regexp.MustCompile(`(?i)(?:\./)([A-Za-z_][A-Za-z0-9_-]*)(?:/([A-Za-z_][A-Za-z0-9_-]*)\.sos)?\b`)
-	recExportDeclRe   = regexp.MustCompile(`(?m)^export\s+([A-Za-z_][A-Za-z0-9_]*)\s*$`)
+	recDefineRe       = mustCompileLazy(`(?is)^(?:define|create|make)\s+(?:a\s+)?(?:reusable\s+)?(?:recipe|function|action|helper)\s+(?:called|named)\s+([A-Za-z_][A-Za-z0-9_]*)\s+that\s+(?:takes|accepts)\s+(?:a\s+|an\s+)?([A-Za-z_][A-Za-z0-9_ ]{1,60}?)\s*[,:]\s*(.+?)\.\s*(?:then\s+)?(.+)$`)
+	recRunOnRe        = mustCompileLazy(`(?i)\b(?:run|call|apply)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:on|with)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\b[^.;]*?\b(?:save|write|export|into|to)\b[^.;]*?\b(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
+	recRunMultiRe     = mustCompileLazy(`(?i)\bon\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\b[^.;,\n]{0,60}?\b(?:into|to)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
+	recUseModuleRe    = mustCompileLazy(`(?is)^(?:use|import)\s+(?:\./)?([A-Za-z_][A-Za-z0-9_-]*)(?:\.sos)?\s+(?:to\s+(?:run|call)|and\s+(?:run|call))\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:on|with)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\s*(?:,\s*(?:then\s+)?|\s+and\s+)(.+)$`)
+	recModulePathRe   = mustCompileLazy(`(?i)(?:\./)([A-Za-z_][A-Za-z0-9_-]*)(?:/([A-Za-z_][A-Za-z0-9_-]*)\.sos)?\b`)
+	recExportDeclRe   = mustCompileLazy(`(?m)^export\s+([A-Za-z_][A-Za-z0-9_]*)\s*$`)
 )
 
 // WriteRecipeModule writes a valid, importable local SysOneScript package at

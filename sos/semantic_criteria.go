@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -31,7 +30,7 @@ type criterionDecl struct {
 	problems  []string
 }
 
-var criterionFieldRe = regexp.MustCompile(`^[A-Za-z_]\w*$`)
+var criterionFieldRe = mustCompileLazy(`^[A-Za-z_]\w*$`)
 
 // parseCriterionDecl validates a declaration and its members. Every problem
 // is source-located on the declaration line; the canonical lowering exists

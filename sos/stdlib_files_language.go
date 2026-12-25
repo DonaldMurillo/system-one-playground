@@ -3,7 +3,6 @@ package sos
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -128,10 +127,10 @@ var fileContinuationForms = []struct {
 	{"fsLinks", `^(?:without )?following symbolic links$`},
 }
 
-var fileContinuationPatterns = func() map[string]*regexp.Regexp {
-	out := map[string]*regexp.Regexp{}
+var fileContinuationPatterns = func() map[string]*lazyRegexp {
+	out := map[string]*lazyRegexp{}
 	for _, form := range fileContinuationForms {
-		out[form.kind] = regexp.MustCompile(form.pattern)
+		out[form.kind] = mustCompileLazy(form.pattern)
 	}
 	return out
 }()
@@ -595,7 +594,7 @@ func canonicalizeFileCompatibility(source string) string {
 	return strings.Join(lines, "\n")
 }
 
-var fileCompatCallRe = regexp.MustCompile(`^(?:call )?files\.(read|write) with (.+)$`)
+var fileCompatCallRe = mustCompileLazy(`^(?:call )?files\.(read|write) with (.+)$`)
 
 func canonicalizeFileCompatLine(text string) (string, bool) {
 	m := fileCompatCallRe.FindStringSubmatch(text)

@@ -2,13 +2,12 @@ package sos
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 )
 
 var (
-	tplSectionOpenRe = regexp.MustCompile(`\{\{([#^])([A-Za-z0-9_.-]+)\}\}`)
-	tplVarRe         = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}`)
+	tplSectionOpenRe = mustCompileLazy(`\{\{([#^])([A-Za-z0-9_.-]+)\}\}`)
+	tplVarRe         = mustCompileLazy(`\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}`)
 )
 
 // renderTemplateText renders a lightweight Mustache-style template with:

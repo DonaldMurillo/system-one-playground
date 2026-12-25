@@ -9,11 +9,10 @@ import (
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net/mail"
-	"regexp"
 	"strings"
 )
 
-var emlHTMLTagRe = regexp.MustCompile(`(?s)<[^>]+>`)
+var emlHTMLTagRe = mustCompileLazy(`(?s)<[^>]+>`)
 
 // decodeEML parses a standard RFC 5322 / MIME .eml email file using pure Go
 // stdlib into a structured record:

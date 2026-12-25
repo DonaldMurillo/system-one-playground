@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -217,9 +216,9 @@ func evalLocalScore(stateText string, stateTokens []string, stateExpanded map[st
 }
 
 var (
-	localActionOwnerRe = regexp.MustCompile(`(?i)(?:^|[\n\r]|[-*•]\s*)\s*([A-Z][a-z]{2,15})\s+(?:to|will|should|needs?\s+to|must)\s+[a-z]{3,}`)
-	localDeadlineCueRe = regexp.MustCompile(`(?i)\b(?:by\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|eod|end\s+of|tomorrow|next\s+week|q[1-4]|\d{1,2}/\d{1,2}|\d{4}-\d{2}-\d{2})|deadline|due\s+(?:date|by|on)|before\s+(?:friday|monday|eod|launch))\b`)
-	localNegationRe    = regexp.MustCompile(`(?i)\b(?:no|not|never|without|none|zero|neither|nothing|doesn't|does\s+not|didn't|did\s+not|isn't|is\s+not|aren't|are\s+not|won't|will\s+not|can't|cannot)\b`)
+	localActionOwnerRe = mustCompileLazy(`(?i)(?:^|[\n\r]|[-*•]\s*)\s*([A-Z][a-z]{2,15})\s+(?:to|will|should|needs?\s+to|must)\s+[a-z]{3,}`)
+	localDeadlineCueRe = mustCompileLazy(`(?i)\b(?:by\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|eod|end\s+of|tomorrow|next\s+week|q[1-4]|\d{1,2}/\d{1,2}|\d{4}-\d{2}-\d{2})|deadline|due\s+(?:date|by|on)|before\s+(?:friday|monday|eod|launch))\b`)
+	localNegationRe    = mustCompileLazy(`(?i)\b(?:no|not|never|without|none|zero|neither|nothing|doesn't|does\s+not|didn't|did\s+not|isn't|is\s+not|aren't|are\s+not|won't|will\s+not|can't|cannot)\b`)
 )
 
 func evalLocalNoul(state any, stateText string, stateTokens []string, stateExpanded map[string]float64, question string) float64 {

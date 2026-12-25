@@ -5,18 +5,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 )
 
 var (
-	oaUsingRe       = regexp.MustCompile(`(?is)^using\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_-]*)(?:\s+connector|\s+api|\s+module)?(?:\s+defined\s+in\s+("[^"]+"|[A-Za-z0-9_./-]+\.(?:json|yaml|yml)))?\s*,\s*(.+)$`)
-	oaWithKVRe      = regexp.MustCompile(`(?i)\b(?:with|where)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=|is|as)?\s*("[^"]+"|'[^']+'|[A-Za-z0-9_.-]+)`)
-	oaWithFieldLit  = regexp.MustCompile(`(?i)\bwith\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+("[^"]+"|'[^']+')`)
-	oaQuotedRe      = regexp.MustCompile(`"([^"]+)"|'([^']+)'`)
-	oaTrailingRe    = regexp.MustCompile(`(?is)^(.+?)(?:,\s*(?:then\s+)?|\s+and\s+)(save|write|export|keep|filter|sort|group|summarize|take|print|show)\b(.+)$`)
-	oaForEachPostRe = regexp.MustCompile(`(?is)(?:,\s*and\s+|\band\s+)(?:post|send|create|call|submit|trigger)\b(.+)$`)
+	oaUsingRe       = mustCompileLazy(`(?is)^using\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_-]*)(?:\s+connector|\s+api|\s+module)?(?:\s+defined\s+in\s+("[^"]+"|[A-Za-z0-9_./-]+\.(?:json|yaml|yml)))?\s*,\s*(.+)$`)
+	oaWithKVRe      = mustCompileLazy(`(?i)\b(?:with|where)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=|is|as)?\s*("[^"]+"|'[^']+'|[A-Za-z0-9_.-]+)`)
+	oaWithFieldLit  = mustCompileLazy(`(?i)\bwith\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+("[^"]+"|'[^']+')`)
+	oaQuotedRe      = mustCompileLazy(`"([^"]+)"|'([^']+)'`)
+	oaTrailingRe    = mustCompileLazy(`(?is)^(.+?)(?:,\s*(?:then\s+)?|\s+and\s+)(save|write|export|keep|filter|sort|group|summarize|take|print|show)\b(.+)$`)
+	oaForEachPostRe = mustCompileLazy(`(?is)(?:,\s*and\s+|\band\s+)(?:post|send|create|call|submit|trigger)\b(.+)$`)
 )
 
 // compileOpenAPIEnglish lowers natural-English prompts referencing an
@@ -436,7 +435,7 @@ func formatSOSArgLiteral(val, baseType string) string {
 	}
 }
 
-var oaRefFieldRe = regexp.MustCompile(`(?i)\b(?:where|by|on|summing|averaging|totaling)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
+var oaRefFieldRe = mustCompileLazy(`(?i)\b(?:where|by|on|summing|averaging|totaling)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
 
 func inferReferencedFieldsFromProse(text string) []string {
 	seen := map[string]bool{}

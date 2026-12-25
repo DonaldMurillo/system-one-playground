@@ -9,18 +9,18 @@ import (
 )
 
 var (
-	opFileMentionRe  = regexp.MustCompile(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|tsv|xlsx|json|jsonl|html|htm|docx|pptx|pdf|eml|mbox|ics|txt|md))\b`)
-	opParenFormulaRe = regexp.MustCompile(`(?i)(?:([A-Za-z_][A-Za-z0-9_ ]{1,36}?)\s+)?\(\s*([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s+(times|multiplied\s+by|\*|plus|\+|minus|-|divided\s+by|\/)\s+([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s*\)`)
-	opJoinHintRe     = regexp.MustCompile(`(?i)\b(?:match\s+up|join|combine|merge)\b`)
-	opJoinKeyRe      = regexp.MustCompile(`(?i)\b(?:using|on|by)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
-	opDateNormRe     = regexp.MustCompile(`(?i)\b(?:standardize|normalize|convert|format)\b[^.,;]*?\b(?:date|yyyy-mm-dd)\b|\byyyy-mm-dd\b`)
-	opMultiSheetRe   = regexp.MustCompile(`(?i)\b(?:two|2|multiple|separate)\s+(?:tabs?|sheets?|worksheets?)\b`)
-	opQuotedNameRe   = regexp.MustCompile(`"([^"]{2,40})"|'([^']{2,40})'`)
-	opFanOutFolderRe = regexp.MustCompile(`(?i)\b(?:split|break)\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b[^.!?\n]*?\b(?:separate|own)\b[^.!?\n]*?\b(csv|json|xlsx|html|docx)\b[^.!?\n]*?\b(?:inside|in|into|under)\s+(?:a\s+|the\s+)?([A-Za-z0-9_.-]+)\s+(?:folder|directory)\b`)
-	opGroupCueRe     = regexp.MustCompile(`(?i)\b(?:group(?:ed)?\s+by|for\s+each|each\s+(?:department|category|company|person|team|region|client|customer|vendor|rep|owner|warehouse|segment)|by\s+(?:department|category|company|person|team|region|client|customer|vendor|rep|owner))\b`)
-	opSortCueRe      = regexp.MustCompile(`(?i)\b(?:sort(?:s|ed)?|order(?:s|ed)?|rank(?:s|ed)?|put\s+the\s+(?:biggest|highest|largest|priciest|most\s+expensive|top|oldest|lowest|smallest))\b`)
-	opTopNCueRe      = regexp.MustCompile(`(?i)\b(?:top|first|only\s+the\s+top|just\s+keep\s+the\s+top)\s+(\d+)\b`)
-	opShortfallCueRe = regexp.MustCompile(`(?i)\b(?:how\s+many\s+(?:units\s+)?(?:we'?re\s+|are\s+)?short|shortfall|bring\s+them\s+back\s+up\s+to)\b`)
+	opFileMentionRe  = mustCompileLazy(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|tsv|xlsx|json|jsonl|html|htm|docx|pptx|pdf|eml|mbox|ics|txt|md))\b`)
+	opParenFormulaRe = mustCompileLazy(`(?i)(?:([A-Za-z_][A-Za-z0-9_ ]{1,36}?)\s+)?\(\s*([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s+(times|multiplied\s+by|\*|plus|\+|minus|-|divided\s+by|\/)\s+([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s*\)`)
+	opJoinHintRe     = mustCompileLazy(`(?i)\b(?:match\s+up|join|combine|merge)\b`)
+	opJoinKeyRe      = mustCompileLazy(`(?i)\b(?:using|on|by)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
+	opDateNormRe     = mustCompileLazy(`(?i)\b(?:standardize|normalize|convert|format)\b[^.,;]*?\b(?:date|yyyy-mm-dd)\b|\byyyy-mm-dd\b`)
+	opMultiSheetRe   = mustCompileLazy(`(?i)\b(?:two|2|multiple|separate)\s+(?:tabs?|sheets?|worksheets?)\b`)
+	opQuotedNameRe   = mustCompileLazy(`"([^"]{2,40})"|'([^']{2,40})'`)
+	opFanOutFolderRe = mustCompileLazy(`(?i)\b(?:split|break)\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b[^.!?\n]*?\b(?:separate|own)\b[^.!?\n]*?\b(csv|json|xlsx|html|docx)\b[^.!?\n]*?\b(?:inside|in|into|under)\s+(?:a\s+|the\s+)?([A-Za-z0-9_.-]+)\s+(?:folder|directory)\b`)
+	opGroupCueRe     = mustCompileLazy(`(?i)\b(?:group(?:ed)?\s+by|for\s+each|each\s+(?:department|category|company|person|team|region|client|customer|vendor|rep|owner|warehouse|segment)|by\s+(?:department|category|company|person|team|region|client|customer|vendor|rep|owner))\b`)
+	opSortCueRe      = mustCompileLazy(`(?i)\b(?:sort(?:s|ed)?|order(?:s|ed)?|rank(?:s|ed)?|put\s+the\s+(?:biggest|highest|largest|priciest|most\s+expensive|top|oldest|lowest|smallest))\b`)
+	opTopNCueRe      = mustCompileLazy(`(?i)\b(?:top|first|only\s+the\s+top|just\s+keep\s+the\s+top)\s+(\d+)\b`)
+	opShortfallCueRe = mustCompileLazy(`(?i)\b(?:how\s+many\s+(?:units\s+)?(?:we'?re\s+|are\s+)?short|shortfall|bring\s+them\s+back\s+up\s+to)\b`)
 )
 
 // planOfficePipelines lowers rich multi-sentence natural-English office
@@ -51,7 +51,7 @@ func (g *IntentGraph) planOfficePipelines(nodes *[]*semNode, dir string) {
 		if !isPlannableEnglishNode(n, nd) || len(n.children) > 0 || (len(n.extraLines) > 0 && (nd == nil || nd.Role != "prose.paragraph")) {
 			allUnparsed = false
 			if nd != nil && nd.Status == IntentSettled && len(nd.Lowering) > 0 && strings.Contains(joined, "$") {
-				if cm := regexp.MustCompile(`\$\s*(\d[\d,]*(?:\.\d+)?)`).FindStringSubmatch(joined); len(cm) == 2 {
+				if cm := cachedMustCompile(`\$\s*(\d[\d,]*(?:\.\d+)?)`).FindStringSubmatch(joined); len(cm) == 2 {
 					numStr, ok := parseHumanNumberToken(cm[1])
 					if ok && !strings.Contains(strings.Join(nd.Lowering, "\n"), numStr) {
 						droppedCurrency = true
@@ -114,7 +114,7 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 	}
 	low := strings.ToLower(joined)
 	// Leave explicit control-flow (if/otherwise, retry) and OpenAPI prompts to their dedicated planners.
-	if regexp.MustCompile(`(?i)\b(?:otherwise|retry\s+(?:up\s+to\s+)?\d+|openapi)\b`).MatchString(joined) {
+	if cachedMustCompile(`(?i)\b(?:otherwise|retry\s+(?:up\s+to\s+)?\d+|openapi)\b`).MatchString(joined) {
 		return nil, "", false
 	}
 	if strings.Contains(low, "if there are any") || strings.Contains(low, "if any ") {
@@ -274,7 +274,7 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 					lines = append(lines, fmt.Sprintf("sort %s by %s descending", summaryVar, sosSortFieldExpr(sumSortField)))
 				}
 				// Sort detail rows chronologically by date if requested
-				if strings.Contains(low, "chronolog") || regexp.MustCompile(`(?i)\bsort(?:ed)?\b[^.,;]*?\bby\s+date\b`).MatchString(joined) {
+				if strings.Contains(low, "chronolog") || cachedMustCompile(`(?i)\bsort(?:ed)?\b[^.,;]*?\bby\s+date\b`).MatchString(joined) {
 					if dc := prof.firstDateColumn(); dc != "" {
 						lines = append(lines, fmt.Sprintf("sort %s by %s ascending", activeCol, sosSortFieldExpr(dc)))
 					}
@@ -516,9 +516,9 @@ func extractTwoSheetNames(text string) (string, string) {
 func inferGroupColumn(text string, prof *localFileProfile) string {
 	// Explicit "group by <col>" / "for each <col>" / "each <col>" / "by <col>"
 	patterns := []*regexp.Regexp{
-		regexp.MustCompile(`(?i)\bgroup(?:ed)?\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
-		regexp.MustCompile(`(?i)\b(?:for\s+)?each\s+([A-Za-z_][A-Za-z0-9_]*)(?:'s|’s)?\b`),
-		regexp.MustCompile(`(?i)\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
+		cachedMustCompile(`(?i)\bgroup(?:ed)?\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
+		cachedMustCompile(`(?i)\b(?:for\s+)?each\s+([A-Za-z_][A-Za-z0-9_]*)(?:'s|’s)?\b`),
+		cachedMustCompile(`(?i)\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
 	}
 	for _, re := range patterns {
 		for _, m := range re.FindAllStringSubmatch(text, -1) {
@@ -544,13 +544,13 @@ func buildGroupedSummaryLines(text, activeCol, grpCol string, prof *localFilePro
 		numCol = derivedCols[len(derivedCols)-1]
 	}
 	if numCol == "" {
-		totMetricRe := regexp.MustCompile(`(?i)\b(?:total|sum(?:\s+of)?)\s+([A-Za-z_][A-Za-z0-9_ ]{1,24}?)(?:,|;|\.|\band\b|\bfor\b|\bby\b|\bin\b|\binto\b|\bsorted\b|$)`)
+		totMetricRe := cachedMustCompile(`(?i)\b(?:total|sum(?:\s+of)?)\s+([A-Za-z_][A-Za-z0-9_ ]{1,24}?)(?:,|;|\.|\band\b|\bfor\b|\bby\b|\bin\b|\binto\b|\bsorted\b|$)`)
 		if tm := totMetricRe.FindStringSubmatch(text); len(tm) == 2 {
 			numCol = prof.resolveNumericColumnExact(tm[1])
 		}
 	}
 	if numCol == "" {
-		avgFirstRe := regexp.MustCompile(`(?i)\baverage\s+([A-Za-z_][A-Za-z0-9_ ]{1,24}?)(?:,|;|\.|\band\b|\bby\b|\bin\b|\binto\b|$)`)
+		avgFirstRe := cachedMustCompile(`(?i)\baverage\s+([A-Za-z_][A-Za-z0-9_ ]{1,24}?)(?:,|;|\.|\band\b|\bby\b|\bin\b|\binto\b|$)`)
 		if am := avgFirstRe.FindStringSubmatch(text); len(am) == 2 {
 			numCol = prof.resolveNumericColumnExact(am[1])
 		}
@@ -571,7 +571,7 @@ func buildGroupedSummaryLines(text, activeCol, grpCol string, prof *localFilePro
 
 	// Check if a secondary numeric column average is requested (e.g. "and average tax rate")
 	extraAvgCol := ""
-	avgColRe := regexp.MustCompile(`(?i)\baverage\s+([A-Za-z_][A-Za-z0-9_ ]{1,24}?)(?:,|;|\.|\band\b|\binto\b|\bto\b|$)`)
+	avgColRe := cachedMustCompile(`(?i)\baverage\s+([A-Za-z_][A-Za-z0-9_ ]{1,24}?)(?:,|;|\.|\band\b|\binto\b|\bto\b|$)`)
 	for _, m := range avgColRe.FindAllStringSubmatch(text, -1) {
 		cand := prof.resolveNumericColumnExact(m[1])
 		if cand != "" && !strings.EqualFold(cand, numCol) {
@@ -651,8 +651,8 @@ func inferSortSpec(text string, prof *localFileProfile, derivedCols []string) (s
 
 	// 1. Check explicit "sort ... by <phrase>" or "biggest/highest/priciest <phrase> at the top"
 	patterns := []*regexp.Regexp{
-		regexp.MustCompile(`(?i)\b(?:biggest|highest|largest|priciest|most\s+expensive|oldest)\s+([A-Za-z_][A-Za-z0-9_ ]{1,30}?)\s+(?:at\s+the\s+top|first|to\s+lowest)`),
-		regexp.MustCompile(`(?i)\bsort(?:s|ed)?\b[^.,;]*?\bby\s+(?:the\s+)?(?:highest\s+|lowest\s+)?([A-Za-z_][A-Za-z0-9_ ]{1,30}?)(?:\s+(?:from|descending|ascending|desc|asc|alphabetically|alphabetical|first|at\s+the\s+top)|[.,;]|$)`),
+		cachedMustCompile(`(?i)\b(?:biggest|highest|largest|priciest|most\s+expensive|oldest)\s+([A-Za-z_][A-Za-z0-9_ ]{1,30}?)\s+(?:at\s+the\s+top|first|to\s+lowest)`),
+		cachedMustCompile(`(?i)\bsort(?:s|ed)?\b[^.,;]*?\bby\s+(?:the\s+)?(?:highest\s+|lowest\s+)?([A-Za-z_][A-Za-z0-9_ ]{1,30}?)(?:\s+(?:from|descending|ascending|desc|asc|alphabetically|alphabetical|first|at\s+the\s+top)|[.,;]|$)`),
 	}
 	for _, re := range patterns {
 		if m := re.FindStringSubmatch(text); len(m) == 2 {

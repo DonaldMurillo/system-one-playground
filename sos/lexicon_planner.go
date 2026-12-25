@@ -2,30 +2,29 @@ package sos
 
 import (
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 )
 
 var (
-	lexDisqualComplexRe = regexp.MustCompile(`(?i)\b(?:or|nor|neither|unless|except|excluding|overwrite|delete|wipe|nuke|email|slack|google\s+sheets|trim|uppercase|lowercase|title\s+case|running\s+sum|earliest|latest|untouched|unchanged|separately|both|for\s+any\s+row|update\s+the|command[\s-]+line|ask\s+the\s+user|interactively|prompt|watch\s+the|sqlite|postgres(?:ql)?|database|https?://|environment\s+variable|disk\s+space|markdown|summary\s+table|reconcile|discrepancies|tax\s+rate|percent|discount|streamlined|template|run_history|append\s+a\s+json|last\s+\d+\s+run|deduplicate)\b`)
-	lexRoundDecimalsRe  = regexp.MustCompile(`(?i)\b(?:to\s+)?(\$NUM\d+|zero|one|two|three|four|five|six)\s+decimal(?:\s+places?|s)?\b`)
-	lexByFieldRe        = regexp.MustCompile(`(?i)\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	lexFieldEqStrRe     = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|equals?|(?:is\s+)?equal\s+to|matches)\s+\$STR(\d+)\b`)
-	lexFieldEqEnumRe    = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|equals?|(?:is\s+)?equal\s+to|set\s+to)\s+(high|medium|low|critical|urgent|error|warn|warning|info|debug|paid|unpaid|overdue|open|closed|done|pending|approved|rejected|completed|refunded|active|enterprise|qualified|prospect|north|south|east|west)\b`)
-	lexHaveStatusStrRe  = regexp.MustCompile(`(?i)\b(?:have|has|with)\s+(?:the\s+)?(status|priority|region|level|tier|state)\s+\$STR(\d+)\b`)
-	lexAssignedStrRe    = regexp.MustCompile(`(?i)\b(?:assigned\s+to|owned\s+by)\s+\$STR(\d+)\b`)
-	lexContainsStrRe    = regexp.MustCompile(`(?i)\b(?:containing|contains|mentioning|mentions|including|includes|with\s+the\s+word|that\s+mention)\s+\$STR(\d+)\b`)
-	lexFieldNumCmpRe    = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(at\s+least|no\s+less\s+than|at\s+most|no\s+more\s+than|greater\s+than|more\s+than|over|above|less\s+than|under|below|>=|<=|>|<)\s+\$NUM(\d+)\b`)
-	lexHighPriorityRe   = regexp.MustCompile(`(?i)\b(high|medium|low|critical|urgent)\s+priority\b`)
-	lexStillStatusRe    = regexp.MustCompile(`(?i)\b(?:are\s+|is\s+)?(?:still\s+|currently\s+)?(paid|unpaid|open|closed|pending|processing|refunded|cancelled|canceled|shipped|active|resolved|archived)\b`)
-	lexLoopThroughRe    = regexp.MustCompile(`(?i)\b(?:loop|go|iterate)\s+(?:through|over)\s+\$STR0\b`)
-	lexSkipStatusRe     = regexp.MustCompile(`(?i)\bskip\s+(?:any|every|all)\s+(paid|unpaid|open|closed|pending|processing|refunded|cancelled|canceled|shipped|active|resolved|archived)\s+[A-Za-z_][A-Za-z0-9_]*\b`)
-	lexSaveAsInFileRe   = regexp.MustCompile(`(?i)\b(?:save|write|export|dump)\b.*\b(?:as\s+(?:a\s+)?(csv|json|text)(?:\s+file)?\s+)?(?:in|to|into)\s+\$STR(\d+)\b`)
-	lexCountUniqueRefRe = regexp.MustCompile(`(?i)^(?:count|find|compute|calculate)\s+how\s+many\s+(?:unique|distinct)\s+[A-Za-z_][A-Za-z0-9_]*\s+(?:exist|there\s+are)\b`)
-	lexPrintThatNumRe   = regexp.MustCompile(`(?i)^(?:print|show|display|output)\s+(?:that|the)\s+(?:number|count|result|value|total)\b`)
-	lexCalledNameRe     = regexp.MustCompile(`(?i)\b(?:called|named)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	lexInCollectionRe   = regexp.MustCompile(`(?i)\b(?:in|from|of)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	lexDisqualComplexRe = mustCompileLazy(`(?i)\b(?:or|nor|neither|unless|except|excluding|overwrite|delete|wipe|nuke|email|slack|google\s+sheets|trim|uppercase|lowercase|title\s+case|running\s+sum|earliest|latest|untouched|unchanged|separately|both|for\s+any\s+row|update\s+the|command[\s-]+line|ask\s+the\s+user|interactively|prompt|watch\s+the|sqlite|postgres(?:ql)?|database|https?://|environment\s+variable|disk\s+space|markdown|summary\s+table|reconcile|discrepancies|tax\s+rate|percent|discount|streamlined|template|run_history|append\s+a\s+json|last\s+\d+\s+run|deduplicate)\b`)
+	lexRoundDecimalsRe  = mustCompileLazy(`(?i)\b(?:to\s+)?(\$NUM\d+|zero|one|two|three|four|five|six)\s+decimal(?:\s+places?|s)?\b`)
+	lexByFieldRe        = mustCompileLazy(`(?i)\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	lexFieldEqStrRe     = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|equals?|(?:is\s+)?equal\s+to|matches)\s+\$STR(\d+)\b`)
+	lexFieldEqEnumRe    = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|equals?|(?:is\s+)?equal\s+to|set\s+to)\s+(high|medium|low|critical|urgent|error|warn|warning|info|debug|paid|unpaid|overdue|open|closed|done|pending|approved|rejected|completed|refunded|active|enterprise|qualified|prospect|north|south|east|west)\b`)
+	lexHaveStatusStrRe  = mustCompileLazy(`(?i)\b(?:have|has|with)\s+(?:the\s+)?(status|priority|region|level|tier|state)\s+\$STR(\d+)\b`)
+	lexAssignedStrRe    = mustCompileLazy(`(?i)\b(?:assigned\s+to|owned\s+by)\s+\$STR(\d+)\b`)
+	lexContainsStrRe    = mustCompileLazy(`(?i)\b(?:containing|contains|mentioning|mentions|including|includes|with\s+the\s+word|that\s+mention)\s+\$STR(\d+)\b`)
+	lexFieldNumCmpRe    = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(at\s+least|no\s+less\s+than|at\s+most|no\s+more\s+than|greater\s+than|more\s+than|over|above|less\s+than|under|below|>=|<=|>|<)\s+\$NUM(\d+)\b`)
+	lexHighPriorityRe   = mustCompileLazy(`(?i)\b(high|medium|low|critical|urgent)\s+priority\b`)
+	lexStillStatusRe    = mustCompileLazy(`(?i)\b(?:are\s+|is\s+)?(?:still\s+|currently\s+)?(paid|unpaid|open|closed|pending|processing|refunded|cancelled|canceled|shipped|active|resolved|archived)\b`)
+	lexLoopThroughRe    = mustCompileLazy(`(?i)\b(?:loop|go|iterate)\s+(?:through|over)\s+\$STR0\b`)
+	lexSkipStatusRe     = mustCompileLazy(`(?i)\bskip\s+(?:any|every|all)\s+(paid|unpaid|open|closed|pending|processing|refunded|cancelled|canceled|shipped|active|resolved|archived)\s+[A-Za-z_][A-Za-z0-9_]*\b`)
+	lexSaveAsInFileRe   = mustCompileLazy(`(?i)\b(?:save|write|export|dump)\b.*\b(?:as\s+(?:a\s+)?(csv|json|text)(?:\s+file)?\s+)?(?:in|to|into)\s+\$STR(\d+)\b`)
+	lexCountUniqueRefRe = mustCompileLazy(`(?i)^(?:count|find|compute|calculate)\s+how\s+many\s+(?:unique|distinct)\s+[A-Za-z_][A-Za-z0-9_]*\s+(?:exist|there\s+are)\b`)
+	lexPrintThatNumRe   = mustCompileLazy(`(?i)^(?:print|show|display|output)\s+(?:that|the)\s+(?:number|count|result|value|total)\b`)
+	lexCalledNameRe     = mustCompileLazy(`(?i)\b(?:called|named)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	lexInCollectionRe   = mustCompileLazy(`(?i)\b(?:in|from|of)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 )
 
 type lexiconPlanCtx struct {
