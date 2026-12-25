@@ -93,5 +93,39 @@ test('VS Code grammar highlights csv and xlsx and package.json contributes plann
   assert.ok(cmds.has('sysonescript.plan'))
   assert.ok(cmds.has('sysonescript.splitBook'))
   assert.ok(cmds.has('sysonescript.intentGraph'))
+  assert.ok(cmds.has('sysonescript.dryRun'))
+  assert.ok(cmds.has('sysonescript.refine'))
+  assert.ok(cmds.has('sysonescript.importConnector'))
   assert.ok(pkg.files.includes('plan.js'))
+
+  const activations = new Set(pkg.activationEvents)
+  assert.ok(activations.has('onCommand:sysonescript.dryRun'))
+  assert.ok(activations.has('onCommand:sysonescript.refine'))
+  assert.ok(activations.has('onCommand:sysonescript.importConnector'))
 })
+
+test('Wave 9 VS Code CLI argument builders for dry-run, refine, and OpenAPI connector import', () => {
+  const {
+    isValidConnectorName,
+    buildDryRunArgs,
+    buildRefineArgs,
+    buildConnectorAddArgs,
+  } = require('../plan')
+
+  assert.equal(isValidConnectorName('stripe'), true)
+  assert.equal(isValidConnectorName('crm_v2-prod'), true)
+  assert.equal(isValidConnectorName('123bad'), false)
+  assert.equal(isValidConnectorName('Bad Name'), false)
+
+  assert.deepEqual(buildDryRunArgs('report.sos'), ['run', '--dry-run', 'report.sos'])
+  assert.deepEqual(buildDryRunArgs('report.sos', ['--limit', '5']), ['run', '--dry-run', 'report.sos', '--', '--limit', '5'])
+
+  assert.deepEqual(buildRefineArgs('report.sos', 'keep top 5'), ['refine', 'report.sos', 'keep top 5'])
+  assert.deepEqual(buildRefineArgs('report.sos', 'keep top 5', { apply: true, dryRun: true }), ['refine', 'report.sos', 'keep top 5', '--dry-run', '--apply'])
+
+  assert.deepEqual(
+    buildConnectorAddArgs('crm', 'openapi.yaml', { baseUrl: 'https://api.crm.test', secret: 'CRM_KEY' }),
+    ['connector', 'add', 'crm', 'openapi.yaml', '--base-url', 'https://api.crm.test', '--secret', 'CRM_KEY']
+  )
+})
+

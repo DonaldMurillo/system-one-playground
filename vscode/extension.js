@@ -7,7 +7,7 @@ const vscode = require('vscode')
 const { LspClient } = require('./lsp-client')
 const { appendScriptArguments, compareVersions, discoverEntrypoints, findProjectRoot, parseVersionLine, preferredProjectRoot, readExternalModules, readHelpers, relativeScript, resolveProjectEntrypoint } = require('./project')
 const { decisionLensTitle, analyzedLineMatches } = require('./semantic')
-const { CUSTOM_ANSWER_VALUE, actionableQuestions, buildQuestionQuickPickItems, formatPlanSummary, formatIntentGraphReport } = require('./plan')
+const { CUSTOM_ANSWER_VALUE, actionableQuestions, buildQuestionQuickPickItems, formatPlanSummary, formatIntentGraphReport, isValidConnectorName, buildDryRunArgs, buildRefineArgs, buildConnectorAddArgs } = require('./plan')
 const { StreamStore, canStopStream, timeSummary, traceLine } = require('./streams')
 const { StreamControlServer } = require('./streams-server')
 
@@ -1480,6 +1480,162 @@ async function inspectIntentGraphActiveDocument() {
   }
 }
 
+async function dryRunFile(resource) {
+  if (!requireTrustedWorkspace()) return
+  const file = fileFor(resource) || fileFor(vscode.window.activeTextEditor?.document.uri)
+  if (!file || !isSysOneScript({ fileName: file, languageId: LANGUAGE_ID })) {
+    vscode.window.showInformationMessage('Choose a .sos file to dry-run.')
+    return
+  }
+  const root = projectFor(file)
+  if (!root) {
+    vscode.window.showErrorMessage('Open a SysOneScript project folder first.')
+    return
+  }
+  if (!await saveWorkspace()) {
+    vscode.window.showWarningMessage('Dry-run canceled because the workspace could not be saved.')
+    return
+  }
+  const scriptArgs = await promptScriptArguments(file, 'Dry-Run')
+  if (scriptArgs === undefined) return
+  const rel = relativeScript(root, file)
+  runPanelProcess('dry-run', buildDryRunArgs(rel, scriptArgs), root, `Dry-Run ${rel}`)
+}
+
+async function refineActiveDocument(resource) {
+  if (!requireTrustedWorkspace()) return
+  const file = fileFor(resource) || fileFor(vscode.window.activeTextEditor?.document.uri)
+  if (!file || !isSysOneScript({ fileName: file, languageId: LANGUAGE_ID })) {
+    vscode.window.showInformationMessage('Open a .sos file to refine in plain English.')
+    return
+  }
+  const root = projectFor(file)
+  if (!root) {
+    vscode.window.showErrorMessage('Open a SysOneScript project folder first.')
+    return
+  }
+  const instruction = await vscode.window.showInputBox({
+    prompt: 'Describe how to refine this script in plain English',
+    placeHolder: 'e.g. also sort by amount descending, keep top 10, save to report.xlsx',
+    ignoreFocusOut: true,
+    validateInput: value => value.trim() ? undefined : 'Enter a refinement instruction.',
+  })
+  if (!instruction) return
+  if (!await saveWorkspace()) {
+    vscode.window.showWarningMessage('Refine canceled because the workspace could not be saved.')
+    return
+  }
+  const rel = relativeScript(root, file)
+  try {
+    const preview = await captureRunner(buildRefineArgs(rel, instruction, { apply: false }), root)
+    extensionState.output.clear()
+    extensionState.output.appendLine(`SysOneScript Refine Preview · ${rel}`)
+    extensionState.output.appendLine(`Instruction: ${instruction}`)
+    extensionState.output.appendLine('')
+    extensionState.output.appendLine(preview)
+    extensionState.output.show(true)
+    const choice = await vscode.window.showInformationMessage(
+      `Previewed refinement for ${rel}. Apply changes to file?`,
+      'Apply',
+      'Apply & Dry-Run',
+      'Cancel'
+    )
+    if (choice !== 'Apply' && choice !== 'Apply & Dry-Run') return
+    const applied = await captureRunner(
+      buildRefineArgs(rel, instruction, { apply: true, dryRun: choice === 'Apply & Dry-Run' }),
+      root
+    )
+    extensionState.output.appendLine('')
+    extensionState.output.appendLine(applied)
+    extensionState.output.show(true)
+    extensionState.semanticAnalyses.delete(vscode.Uri.file(file).toString())
+    extensionState.semanticLensEmitter?.fire()
+    vscode.window.showInformationMessage(`Refined ${rel}.`)
+  } catch (error) {
+    extensionState.output.appendLine(`Refine failed: ${error.message}`)
+    extensionState.output.show(true)
+    vscode.window.showErrorMessage(`SysOneScript refine failed: ${error.message}`)
+  }
+}
+
+async function importOpenAPIConnector(resource) {
+  if (!requireTrustedWorkspace()) return
+  const root = resourcePath(resource) ? projectFor(resource) : panelProjectRoot()
+  if (!root) {
+    vscode.window.showErrorMessage('Open a SysOneScript project folder first.')
+    return
+  }
+  const name = await vscode.window.showInputBox({
+    prompt: 'Connector name (installed under sos_modules/<name>/module.toml)',
+    placeHolder: 'e.g. stripe, github, crm',
+    ignoreFocusOut: true,
+    validateInput: value => isValidConnectorName(value) ? undefined : 'Use lowercase letters, digits, - or _ starting with a letter.',
+  })
+  if (!name) return
+  const sourceMode = await vscode.window.showQuickPick(
+    [
+      { label: 'Select local OpenAPI JSON/YAML file…', mode: 'file' },
+      { label: 'Enter OpenAPI spec URL…', mode: 'url' },
+    ],
+    { placeHolder: 'How would you like to provide the OpenAPI 3.0/3.1 spec?' }
+  )
+  if (!sourceMode) return
+  let specSource
+  if (sourceMode.mode === 'file') {
+    const picked = await vscode.window.showOpenDialog({
+      canSelectMany: false,
+      defaultUri: vscode.Uri.file(root),
+      filters: { 'OpenAPI Spec': ['json', 'yaml', 'yml'] },
+      openLabel: 'Import OpenAPI Spec',
+    })
+    if (!picked || !picked.length) return
+    specSource = picked[0].fsPath
+  } else {
+    specSource = await vscode.window.showInputBox({
+      prompt: 'OpenAPI 3.0/3.1 spec URL',
+      placeHolder: 'https://api.example.com/openapi.json',
+      ignoreFocusOut: true,
+      validateInput: value => /^https?:\/\//i.test(value.trim()) ? undefined : 'Enter an http:// or https:// URL.',
+    })
+    if (!specSource) return
+  }
+  const baseUrl = await vscode.window.showInputBox({
+    prompt: 'Optional base URL override (leave blank to use spec servers[0])',
+    placeHolder: 'https://api.example.com',
+    ignoreFocusOut: true,
+  })
+  if (baseUrl === undefined) return
+  const secret = await vscode.window.showInputBox({
+    prompt: 'Optional auth secret env var (leave blank to auto-detect from spec)',
+    placeHolder: 'e.g. CRM_API_KEY',
+    ignoreFocusOut: true,
+  })
+  if (secret === undefined) return
+  try {
+    const out = await captureRunner(
+      buildConnectorAddArgs(name, specSource, { baseUrl, secret }),
+      root
+    )
+    extensionState.output.appendLine('')
+    extensionState.output.appendLine(out)
+    extensionState.output.show(true)
+    extensionState.tree?.refresh()
+    const tomlPath = path.join(root, 'sos_modules', name.trim(), 'module.toml')
+    const action = await vscode.window.showInformationMessage(
+      `Imported OpenAPI connector "${name.trim()}".`,
+      'Open module.toml'
+    )
+    if (action === 'Open module.toml' && fs.existsSync(tomlPath)) {
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(tomlPath))
+      await vscode.window.showTextDocument(doc, { preview: false })
+    }
+  } catch (error) {
+    extensionState.output.appendLine(`Import OpenAPI connector failed: ${error.message}`)
+    extensionState.output.show(true)
+    vscode.window.showErrorMessage(`Import OpenAPI connector failed: ${error.message}`)
+  }
+}
+
 async function restartServer() {
   try {
     await startServer()
@@ -1639,6 +1795,9 @@ function activate(context) {
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.plan', planActiveDocument))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.splitBook', splitBookActiveDocument))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.intentGraph', inspectIntentGraphActiveDocument))
+  context.subscriptions.push(vscode.commands.registerCommand('sysonescript.dryRun', dryRunFile))
+  context.subscriptions.push(vscode.commands.registerCommand('sysonescript.refine', refineActiveDocument))
+  context.subscriptions.push(vscode.commands.registerCommand('sysonescript.importConnector', importOpenAPIConnector))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.restartServer', restartServer))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.selectEntrypoint', selectEntrypoint))
   context.subscriptions.push(vscode.commands.registerCommand('sysonescript.runProject', runProject))

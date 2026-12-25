@@ -26,6 +26,7 @@
     <button id="save" class="btn" type="button">Save</button>
     <button id="analyze" class="btn" type="button">Analyze</button>
     <button id="stop" class="btn" type="button" disabled>Stop</button>
+    <button id="dry-run" class="btn" type="button" title="Preview planned file & API effects without writing">Dry Run</button>
     <button id="run" class="btn btn-accent" type="button">Run</button>
   </header>
   <div class="argsbar" id="runbar">
@@ -38,6 +39,11 @@
       <select id="command" class="select"></select>
       <span id="command-desc" class="cmd-desc"></span>
       <span id="command-inputs" class="cmd-inputs"></span>
+    </span>
+    <span class="refine-inline" id="refine-bar">
+      <input id="refine-input" class="input refine-input" type="text" placeholder="Refine in English… (e.g. exclude pending rows, sort by amount desc, save as docx)" aria-label="Refine script in English" spellcheck="false" />
+      <button id="refine-preview" class="btn" type="button">Preview Diff</button>
+      <button id="refine-apply" class="btn btn-accent" type="button">Refine</button>
     </span>
     <span class="run-hint">⌘/Ctrl Enter to run · local execution</span>
   </div>
@@ -69,8 +75,13 @@
         <button class="tab" data-tab="vocabulary" role="tab" type="button">Vocabulary</button>
         <button class="tab" data-tab="interpretation" role="tab" type="button">Interpretation</button>
         <button class="tab" data-tab="intent" role="tab" type="button">Intent Graph <span id="intent-count" class="count is-clear"></span></button>
+        <button class="tab" data-tab="connectors" role="tab" type="button">Connectors</button>
       </nav>
-      <section id="panel-output" class="panel is-active" aria-live="polite"><pre id="output" class="pre">Run a script to see output.</pre></section>
+      <section id="panel-output" class="panel is-active" aria-live="polite">
+        <pre id="output" class="pre">Run a script to see output.</pre>
+        <div id="dry-run-effects" class="wf-card" hidden></div>
+        <div id="html-previews" class="wf-previews" hidden></div>
+      </section>
       <section id="panel-diagnostics" class="panel"><ul id="diagnostics" class="diag-list"></ul></section>
       <section id="panel-trace" class="panel"><div id="trace" class="pre">No judgment traces yet.</div></section>
       <section id="panel-streams" class="panel"><div id="streams" class="stream-list">Run a script that opens a stream to inspect it here.</div></section>
@@ -90,6 +101,25 @@
       </section>
       <section id="panel-interpretation" class="panel"><div id="interpretation" class="pre">Use Analyze to interpret the current script on demand.</div></section>
       <section id="panel-intent" class="panel"><div id="intent-graph" class="ig-host">Open the Intent Graph tab to inspect program structure, entities, envelope traits, and open questions.</div></section>
+      <section id="panel-connectors" class="panel">
+        <div class="wf-connectors">
+          <div class="wf-conn-head"><strong>OpenAPI Connectors</strong><button id="conn-refresh" class="btn" type="button">Refresh</button></div>
+          <div id="conn-list" class="wf-conn-list">No OpenAPI connectors installed yet.</div>
+          <form id="conn-form" class="wf-conn-form">
+            <strong>Import OpenAPI 3.x Spec (JSON or YAML)</strong>
+            <div class="wf-conn-row">
+              <input id="conn-name" class="input" placeholder="Connector name (e.g. billing)" required />
+              <input id="conn-base-url" class="input" placeholder="Optional base URL override" />
+              <input id="conn-secret" class="input" placeholder="Optional env var (e.g. BILLING_API_KEY)" />
+            </div>
+            <textarea id="conn-spec" class="input wf-conn-spec" rows="6" placeholder="Paste OpenAPI 3.0/3.1 JSON or YAML spec…" required></textarea>
+            <div class="wf-conn-row">
+              <button id="conn-import" class="btn btn-accent" type="submit">Install Connector</button>
+              <span id="conn-status" class="wf-status"></span>
+            </div>
+          </form>
+        </div>
+      </section>
     </aside>
   </main>
   <footer id="statusbar">
