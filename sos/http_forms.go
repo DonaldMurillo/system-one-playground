@@ -529,6 +529,26 @@ func (r *runtime) runHTTPCall(s *Statement, m []string) error {
 	case "httpReadBody":
 		args = []string{m[2]}
 	}
+	if s.Kind == "httpGet" || s.Kind == "httpPost" || s.Kind == "httpRequest" {
+		targetURL := ""
+		switch s.Kind {
+		case "httpGet":
+			if u, err := r.text(m[2]); err == nil {
+				targetURL = u
+			}
+		case "httpPost":
+			if u, err := r.text(m[2]); err == nil {
+				targetURL = u
+			}
+		case "httpRequest":
+			if u, err := r.text(m[1]); err == nil {
+				targetURL = u
+			}
+		}
+		if err := r.checkNetworkAllowed(targetURL); err != nil {
+			return err
+		}
+	}
 	if r.opts.DryRun && (s.Kind == "httpPost" || s.Kind == "httpRequest") {
 		method := "POST"
 		targetURL := ""

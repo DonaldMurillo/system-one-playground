@@ -74,6 +74,8 @@ type Server struct {
 	neuralMu   sync.Mutex
 	neuralPath string
 	neuralTr   sos.NeuralTranslator
+	// Workspace safety policy (AutoSnapshot enabled by default in Studio).
+	sandbox sos.SandboxPolicy
 }
 
 // New creates a session. The token is unpredictable and exposed only to the
@@ -91,6 +93,7 @@ func New(opts Options) (*Server, error) {
 		dir:                 dir,
 		token:               hex.EncodeToString(raw),
 		interpretationCache: sos.NewInterpretationCache(1024, 24*time.Hour),
+		sandbox:             sos.SandboxPolicy{AutoSnapshot: true},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/project", s.guard(s.handleProject))
@@ -113,6 +116,8 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("/api/recipes/scaffold", s.guard(s.handleScaffoldRecipe))
 	mux.HandleFunc("/api/dag", s.guard(s.handleDAG))
 	mux.HandleFunc("/api/catalog", s.guard(s.handleCatalog))
+	mux.HandleFunc("/api/sandbox", s.guard(s.handleSandbox))
+	mux.HandleFunc("/api/preflight", s.guard(s.handlePreflight))
 	mux.HandleFunc("/api/run", s.guard(s.handleRun))
 	mux.HandleFunc("/api/cancel", s.guard(s.handleCancel))
 	mux.HandleFunc("/api/streams", s.guard(s.handleStreams))
@@ -452,6 +457,7 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 		DryRun:      req.DryRun,
 		Explain:     true,
 		Snapshot:    req.Snapshot,
+		Sandbox:     s.currentSandbox(),
 		Stdout:      &stdout,
 		Stderr:      &stderr,
 		MaxSteps:    defaultMaxSteps,

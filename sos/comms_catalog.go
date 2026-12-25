@@ -299,7 +299,9 @@ func (r *runtime) execExtractAttachments(s *Statement) error {
 		usedNames[strings.ToLower(base)]++
 		target := filepath.Join(dstDir, name)
 		if !r.opts.DryRun {
-			r.snapshotBeforeWrite(target)
+			if err := r.checkWriteAllowed(target, "write"); err != nil {
+				return err
+			}
 			if err := os.WriteFile(target, att.Data, 0o644); err != nil {
 				return err
 			}
@@ -780,7 +782,9 @@ func (r *runtime) execStoreTable(s *Statement) error {
 		return nil
 	}
 	if clean, cerr := sanitizeCatalogTableName(tableName); cerr == nil {
-		r.snapshotBeforeWrite(filepath.Join(catalogDir(r.opts.Dir), clean+".jsonl"))
+		if err := r.checkWriteAllowed(filepath.Join(catalogDir(r.opts.Dir), clean+".jsonl"), "catalog"); err != nil {
+			return err
+		}
 		r.snapshotBeforeWrite(filepath.Join(catalogDir(r.opts.Dir), "catalog.json"))
 	}
 	_, err = StoreCatalogTable(r.opts.Dir, tableName, rows, keyCol)

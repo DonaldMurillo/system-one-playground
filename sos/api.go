@@ -179,6 +179,9 @@ type Options struct {
 	// Snapshot captures pre-write backups of touched local files under .sos/snapshots/
 	// so runs can be safely undone via RollbackSnapshot.
 	Snapshot bool
+	// Sandbox enforces optional workspace read-only, allowed write directories,
+	// network opt-out, and automatic pre-write snapshotting.
+	Sandbox *SandboxPolicy
 	// attached. It is nil for ordinary runs.
 	Debugger    Debugger
 	scriptDepth int
