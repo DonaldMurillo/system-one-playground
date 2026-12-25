@@ -95,7 +95,7 @@ func RefineScript(ctx context.Context, source, instruction string, opts RefineOp
 
 	refined := strings.Join(lines, "\n") + "\n"
 	var diags []Diagnostic
-	if strings.Contains(refined, `import "connectors/`) {
+	if strings.Contains(refined, `import "connectors/`) || strings.Contains(refined, `import "./`) {
 		_, diags = Parse(refined)
 	} else {
 		diags = Check(refined)

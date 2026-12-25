@@ -281,7 +281,7 @@ func Analyze(ctx context.Context, source string, opts AnalyzeOptions) (*Analysis
 	}
 	canonical, sourceMap := a.assemble()
 	checkMods := opts.Modules
-	if opts.Dir != "" && strings.Contains(canonical, `import "connectors/`) {
+	if opts.Dir != "" && (strings.Contains(canonical, `import "connectors/`) || strings.Contains(canonical, `import "./`)) {
 		if lp, _ := LoadProgram(filepath.Join(opts.Dir, "script.sos"), canonical); lp != nil && lp.Modules != nil && len(lp.Modules.Aliases) > 0 {
 			checkMods = lp.Modules
 		}

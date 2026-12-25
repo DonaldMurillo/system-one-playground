@@ -476,7 +476,7 @@ func wordBoundaryContains(haystackLow, needleLow string) bool {
 }
 
 var (
-	profNegLeadRe     = regexp.MustCompile(`(?i)\b(?:drop|exclude|remove|scratch|omit|ignore|skip|without|not|no|aren'?t|isn'?t|haven'?t|hasn'?t|filter\s+out)\b`)
+	profNegLeadRe     = regexp.MustCompile(`(?i)\b(?:drops?|excludes?|removes?|scratch(?:es)?|omits?|ignores?|skips?|without|not|no|aren'?t|isn'?t|haven'?t|hasn'?t|filters?\s+out)\b`)
 	profCmpAtLeastRe  = regexp.MustCompile(`(?i)(?:([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s+(?:is\s+|are\s+|has\s+been\s+|have\s+been\s+|open\s+for\s+|for\s+|worth\s+)?)?(at\s+least|more\s+than|greater\s+than|over|above|under|below|less\s+than|at\s+most|>=|<=|>|<)\s*(\$?\d[\d,]*(?:\.\d+)?)(?:\s+(days?\s+overdue|hours?\s+open|days?|hours?))?`)
 	profYearOnlyRe    = regexp.MustCompile(`(?i)\b(?:from|in|for|during|year)\s+(20\d{2}|19\d{2})\b`)
 	profColBelowColRe = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_ ]{1,30}?)\s+(?:has\s+dipped\s+below|dipped\s+below|is\s+below|below|is\s+less\s+than|less\s+than|under|<)\s+(?:the\s+|our\s+|their\s+)?([A-Za-z_][A-Za-z0-9_ ]{1,30}?)(?:[.,;?!]|$)`)
