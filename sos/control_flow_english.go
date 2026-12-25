@@ -66,6 +66,8 @@ func inferOutputFormatFromPath(pathStr string) string {
 		return "pdf"
 	case ".docx":
 		return "docx"
+	case ".pptx":
+		return "pptx"
 	default:
 		return "text"
 	}

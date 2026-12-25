@@ -2306,6 +2306,9 @@ func (r *runtime) execute(s *Statement) error {
 		case "docx":
 			title := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 			data, e = encodeDOCX(v, title)
+		case "pptx":
+			title := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+			data, e = encodePPTX(v, title)
 		default:
 			data = []byte(display(v))
 		}
@@ -3162,8 +3165,12 @@ func readData(path, format string) (any, error) {
 		return decodeXLSX(data)
 	case "docx":
 		return decodeDOCX(data)
+	case "docx_table":
+		return decodeDOCXTables(data)
 	case "pdf":
 		return decodePDF(data)
+	case "pdf_table":
+		return decodePDFTables(data)
 	case "eml":
 		return decodeEML(data)
 	}
@@ -3181,9 +3188,9 @@ func folderFileMatchesFormat(name, format string) bool {
 		return ext == ".jsonl" || ext == ".ndjson"
 	case "xlsx":
 		return ext == ".xlsx"
-	case "docx":
+	case "docx", "docx_table":
 		return ext == ".docx"
-	case "pdf":
+	case "pdf", "pdf_table":
 		return ext == ".pdf"
 	case "eml":
 		return ext == ".eml"

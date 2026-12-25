@@ -454,3 +454,89 @@ func minInt(a, b int) int {
 	}
 	return b
 }
+
+var pdfMultiSpaceSplitRe = regexp.MustCompile(`\s{2,}|\t+`)
+
+// decodePDFTables extracts tabular records across all pages of a PDF document
+// using pure Go stdlib. Supports pipe-delimited ("A | B | C"), tab-delimited,
+// and multi-space-aligned columns, automatically skips repeated page headers
+// on pages 2+, and coerces currency/accounting/percentage numbers.
+func decodePDFTables(data []byte) ([]any, error) {
+	text, err := decodePDF(data)
+	if err != nil {
+		return nil, err
+	}
+	rawLines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	var rows [][]string
+	for _, rawLine := range rawLines {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		var cells []string
+		if strings.Contains(line, "|") {
+			for _, part := range strings.Split(strings.Trim(line, "|"), "|") {
+				cells = append(cells, strings.TrimSpace(part))
+			}
+		} else if pdfMultiSpaceSplitRe.MatchString(line) {
+			for _, part := range pdfMultiSpaceSplitRe.Split(line, -1) {
+				if p := strings.TrimSpace(part); p != "" {
+					cells = append(cells, p)
+				}
+			}
+		} else {
+			continue
+		}
+		// Skip decorative separator lines like "--- | ---"
+		isSep := true
+		for _, c := range cells {
+			if strings.Trim(c, "-=_ ") != "" {
+				isSep = false
+				break
+			}
+		}
+		if isSep || len(cells) < 2 {
+			continue
+		}
+		rows = append(rows, cells)
+	}
+	if len(rows) < 2 {
+		return []any{}, nil
+	}
+
+	hIdx, headers := detectTabularHeaderRow(rows)
+	headerSig := strings.ToLower(strings.Join(headers, "|"))
+
+	var out []any
+	for i := hIdx + 1; i < len(rows); i++ {
+		r := rows[i]
+		// Skip repeated header rows appearing on subsequent PDF pages.
+		if len(r) == len(headers) && strings.ToLower(strings.Join(r, "|")) == headerSig {
+			continue
+		}
+		rec := map[string]any{}
+		hasVal := false
+		for ci, h := range headers {
+			if h == "" {
+				continue
+			}
+			valStr := ""
+			if ci < len(r) {
+				valStr = strings.TrimSpace(r[ci])
+			}
+			if valStr != "" {
+				hasVal = true
+			}
+			if num, ok := parseOfficeNumber(valStr); ok {
+				rec[h] = num
+			} else {
+				rec[h] = valStr
+			}
+		}
+		if hasVal {
+			out = append(out, rec)
+		}
+	}
+	return out, nil
+}
+

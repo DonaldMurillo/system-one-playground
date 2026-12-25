@@ -135,6 +135,129 @@ func decodeDOCX(data []byte) (string, error) {
 	return strings.Join(lines, "\n") + "\n", nil
 }
 
+// decodeDOCXTables extracts all structured <w:tbl> tables from an OOXML Word
+// .docx archive as a list of row records ([]any of map[string]any) using smart
+// header detection and office numeric coercion (currency, accounting negatives,
+// percentages) via pure Go stdlib.
+func decodeDOCXTables(data []byte) ([]any, error) {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, fmt.Errorf("invalid docx archive: %w", err)
+	}
+	var docFile *zip.File
+	for _, f := range zr.File {
+		if strings.TrimPrefix(path.Clean("/"+f.Name), "/") == "word/document.xml" {
+			docFile = f
+			break
+		}
+	}
+	if docFile == nil {
+		return nil, fmt.Errorf("docx archive missing word/document.xml")
+	}
+	rc, err := docFile.Open()
+	if err != nil {
+		return nil, fmt.Errorf("open word/document.xml: %w", err)
+	}
+	defer rc.Close()
+
+	dec := xml.NewDecoder(rc)
+	var allTables [][][]string
+	var inTable bool
+	var curTable [][]string
+	var curRow []string
+	var curCell strings.Builder
+	var inCell bool
+
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("parse word/document.xml: %w", err)
+		}
+		switch el := tok.(type) {
+		case xml.StartElement:
+			switch el.Name.Local {
+			case "tbl":
+				inTable = true
+				curTable = nil
+			case "tr":
+				if inTable {
+					curRow = nil
+				}
+			case "tc":
+				if inTable {
+					inCell = true
+					curCell.Reset()
+				}
+			case "p":
+				if inCell && curCell.Len() > 0 {
+					curCell.WriteByte(' ')
+				}
+			case "t":
+				if inCell {
+					var text string
+					if err := dec.DecodeElement(&text, &el); err != nil {
+						return nil, fmt.Errorf("parse docx table text: %w", err)
+					}
+					curCell.WriteString(text)
+				}
+			}
+		case xml.EndElement:
+			switch el.Name.Local {
+			case "tc":
+				if inCell {
+					inCell = false
+					curRow = append(curRow, strings.TrimSpace(curCell.String()))
+				}
+			case "tr":
+				if inTable && len(curRow) > 0 {
+					curTable = append(curTable, curRow)
+				}
+			case "tbl":
+				if inTable {
+					inTable = false
+					if len(curTable) >= 2 {
+						allTables = append(allTables, curTable)
+					}
+				}
+			}
+		}
+	}
+
+	var out []any
+	for _, tbl := range allTables {
+		hIdx, headers := detectTabularHeaderRow(tbl)
+		for i := hIdx + 1; i < len(tbl); i++ {
+			row := tbl[i]
+			rec := map[string]any{}
+			hasVal := false
+			for ci, h := range headers {
+				if h == "" {
+					continue
+				}
+				valStr := ""
+				if ci < len(row) {
+					valStr = strings.TrimSpace(row[ci])
+				}
+				if valStr != "" {
+					hasVal = true
+				}
+				if num, ok := parseOfficeNumber(valStr); ok {
+					rec[h] = num
+				} else {
+					rec[h] = valStr
+				}
+			}
+			if hasVal {
+				out = append(out, rec)
+			}
+		}
+	}
+	return out, nil
+}
+
 // encodeDOCX writes a list of records, a single record, or prose text into a
 // valid OOXML Word .docx document using pure Go stdlib (archive/zip + XML).
 func encodeDOCX(val any, title string) ([]byte, error) {
