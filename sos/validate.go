@@ -261,7 +261,7 @@ func compileValidationEnglish(joined, dir string) ([]string, string, bool) {
 			addRule("required " + col)
 		}
 		// unique / duplicate
-		if regexp.MustCompile(`(?i)\b(?:duplicate\s+` + colPat + `|` + colPat + `\s+(?:is\s+(?:a\s+)?duplicate|(?:must\s+be\s+|is\s+|has\s+to\s+be\s+)?(?:(?:required|present|non-?empty)\s+and\s+(?:must\s+be\s+)?)?unique))\b`).MatchString(joined) {
+		if regexp.MustCompile(`(?i)\b(?:duplicate\s+` + colPat + `|` + colPat + `\s+(?:is\s+(?:a\s+)?duplicate|(?:must\s+be\s+|is\s+|has\s+to\s+be\s+)?(?:(?:required|present|non-?empty)(?:\s*\([^)]*\))?\s+and\s+(?:must\s+be\s+)?)?unique))\b`).MatchString(joined) {
 			addRule("unique " + col)
 		}
 		// email validation

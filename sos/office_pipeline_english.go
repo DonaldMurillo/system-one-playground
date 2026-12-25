@@ -48,7 +48,7 @@ func (g *IntentGraph) planOfficePipelines(nodes *[]*semNode, dir string) {
 	droppedCurrency := false
 	for _, n := range list {
 		nd := g.NodeAtLine(n.line.num)
-		if !isPlannableEnglishNode(n, nd) || len(n.children) > 0 || len(n.extraLines) > 0 {
+		if !isPlannableEnglishNode(n, nd) || len(n.children) > 0 || (len(n.extraLines) > 0 && (nd == nil || nd.Role != "prose.paragraph")) {
 			allUnparsed = false
 			if nd != nil && nd.Status == IntentSettled && len(nd.Lowering) > 0 && strings.Contains(joined, "$") {
 				if cm := regexp.MustCompile(`\$\s*(\d[\d,]*(?:\.\d+)?)`).FindStringSubmatch(joined); len(cm) == 2 {
@@ -87,6 +87,7 @@ func (g *IntentGraph) planOfficePipelines(nodes *[]*semNode, dir string) {
 	}
 	for _, tail := range list[1:] {
 		head.extraLines = append(head.extraLines, tail.line.num)
+		head.extraLines = append(head.extraLines, tail.extraLines...)
 		if tnd := g.NodeAtLine(tail.line.num); tnd != nil {
 			tnd.Role = "workflow.step"
 			tnd.Status = IntentSettled
@@ -633,18 +634,25 @@ func sosSortFieldExpr(col string) string {
 
 func inferSortSpec(text string, prof *localFileProfile, derivedCols []string) (string, string) {
 	low := strings.ToLower(text)
+	hasExplicitDesc := strings.Contains(low, "descending") || strings.Contains(low, "desc") ||
+		strings.Contains(low, "highest to lowest") || strings.Contains(low, "highest first") ||
+		strings.Contains(low, "largest") || strings.Contains(low, "biggest") ||
+		strings.Contains(low, "longest to shortest") || strings.Contains(low, "longest first") ||
+		strings.Contains(low, "most expensive") || strings.Contains(low, "priciest") ||
+		strings.Contains(low, "at the top")
 	dir := "descending"
 	if strings.Contains(low, "lowest to highest") || strings.Contains(low, "ascending") ||
 		strings.Contains(low, "smallest first") || strings.Contains(low, "chronolog") ||
 		strings.Contains(low, "earliest to latest") || strings.Contains(low, "oldest to newest") ||
-		strings.Contains(low, "oldest first") {
+		strings.Contains(low, "oldest first") || strings.Contains(low, "alphabetical") ||
+		strings.Contains(low, "shortest to longest") {
 		dir = "ascending"
 	}
 
 	// 1. Check explicit "sort ... by <phrase>" or "biggest/highest/priciest <phrase> at the top"
 	patterns := []*regexp.Regexp{
 		regexp.MustCompile(`(?i)\b(?:biggest|highest|largest|priciest|most\s+expensive|oldest)\s+([A-Za-z_][A-Za-z0-9_ ]{1,30}?)\s+(?:at\s+the\s+top|first|to\s+lowest)`),
-		regexp.MustCompile(`(?i)\bsort(?:s|ed)?\b[^.,;]*?\bby\s+(?:the\s+)?(?:highest\s+|lowest\s+)?([A-Za-z_][A-Za-z0-9_ ]{1,30}?)(?:\s+(?:from|descending|ascending|desc|asc|first|at\s+the\s+top)|[.,;]|$)`),
+		regexp.MustCompile(`(?i)\bsort(?:s|ed)?\b[^.,;]*?\bby\s+(?:the\s+)?(?:highest\s+|lowest\s+)?([A-Za-z_][A-Za-z0-9_ ]{1,30}?)(?:\s+(?:from|descending|ascending|desc|asc|alphabetically|alphabetical|first|at\s+the\s+top)|[.,;]|$)`),
 	}
 	for _, re := range patterns {
 		if m := re.FindStringSubmatch(text); len(m) == 2 {
@@ -658,6 +666,9 @@ func inferSortSpec(text string, prof *localFileProfile, derivedCols []string) (s
 				}
 			}
 			if col := prof.resolveColumn(phrase); col != "" {
+				if !hasExplicitDesc && prof != nil && len(prof.NumericCols) > 0 && !prof.NumericCols[col] {
+					dir = "ascending"
+				}
 				return col, dir
 			}
 		}

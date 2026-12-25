@@ -402,6 +402,8 @@ func (p *localFileProfile) resolveColumn(phrase string) string {
 		{"date", "day", "time", "when", "chronological", "chronologically"},
 		{"age", "oldest", "days_open", "hours_open", "days_overdue"},
 		{"department", "dept", "team", "category", "region", "segment"},
+		{"from", "sender", "author"},
+		{"duration", "duration_minutes", "minutes", "mins", "length", "long", "longest", "shortest"},
 	}
 	for _, group := range synGroups {
 		phraseHit := false
@@ -485,7 +487,9 @@ func wordBoundaryContains(haystackLow, needleLow string) bool {
 
 var (
 	profNegLeadRe     = regexp.MustCompile(`(?i)\b(?:drops?|excludes?|removes?|scratch(?:es)?|omits?|ignores?|skips?|without|not|no|aren'?t|isn'?t|haven'?t|hasn'?t|filters?\s+out|strips?\s+out|toss(?:es)?\s+out|throws?\s+out|clears?\s+out|leaves?\s+out|weeds?\s+out|cuts?\s+out)\b`)
-	profCmpAtLeastRe  = regexp.MustCompile(`(?i)(?:([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s+(?:is\s+|are\s+|has\s+been\s+|have\s+been\s+|open\s+for\s+|for\s+|worth\s+)?)?(at\s+least|more\s+than|greater\s+than|over|above|under|below|less\s+than|at\s+most|>=|<=|>|<)\s*(\$?\d[\d,]*(?:\.\d+)?)(?:\s+(days?\s+overdue|hours?\s+open|days?|hours?))?`)
+	profCmpAtLeastRe  = regexp.MustCompile(`(?i)(?:([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s+(?:is\s+|are\s+|has\s+been\s+|have\s+been\s+|open\s+for\s+|for\s+|worth\s+|lasts?\s+)?)?(at\s+least|more\s+than|greater\s+than|longer\s+than|shorter\s+than|over|above|under|below|less\s+than|at\s+most|>=|<=|>|<)\s*(\$?\d[\d,]*(?:\.\d+)?)(?:\s+(days?\s+overdue|hours?\s+open|minutes?|mins?|days?|hours?))?`)
+	profOrLessMoreRe  = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+|are\s+)?(\$?-?\d[\d,]*(?:\.\d+)?)\s+or\s+(less|fewer|lower|more|greater|higher)\b`)
+	profContainsRe    = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:contains?|includes?)\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_@#.:-]+))`)
 	profYearOnlyRe    = regexp.MustCompile(`(?i)\b(?:from|in|for|during|year)\s+(20\d{2}|19\d{2})\b`)
 	profColBelowColRe = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_ ]{1,30}?)\s+(?:has\s+dipped\s+below|dipped\s+below|is\s+below|below|is\s+less\s+than|less\s+than|under|<)\s+(?:the\s+|our\s+|their\s+)?([A-Za-z_][A-Za-z0-9_ ]{1,30}?)(?:[.,;?!]|$)`)
 	profColAboveColRe = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_ ]{1,30}?)\s+(?:exceeds?|is\s+above|above|is\s+greater\s+than|greater\s+than|more\s+than|over|>)\s+(?:the\s+|our\s+|their\s+)?([A-Za-z_][A-Za-z0-9_ ]{1,30}?)(?:[.,;?!]|$)`)
@@ -673,6 +677,34 @@ func (p *localFileProfile) inferFiltersFromText(text string) []string {
 		}
 	}
 
+	// 2b. Explicit substring-contains filters ("whose subject contains URGENT")
+	for _, loc := range profContainsRe.FindAllStringSubmatchIndex(text, -1) {
+		colRaw := strings.TrimSpace(text[loc[2]:loc[3]])
+		needle := ""
+		for _, pair := range [][2]int{{loc[4], loc[5]}, {loc[6], loc[7]}, {loc[8], loc[9]}} {
+			if pair[0] >= 0 && pair[1] > pair[0] {
+				needle = strings.TrimSpace(text[pair[0]:pair[1]])
+				break
+			}
+		}
+		if needle == "" {
+			continue
+		}
+		col := p.resolveColumn(colRaw)
+		if col == "" {
+			continue
+		}
+		colRef := col
+		if !isSafeVarName(col) {
+			colRef = fmt.Sprintf("%q of item", col)
+		}
+		if hasClauseNegationBefore(loc[0]) {
+			addCond(fmt.Sprintf("not (%s contains %q)", colRef, needle))
+		} else {
+			addCond(fmt.Sprintf("%s contains %q", colRef, needle))
+		}
+	}
+
 	// 3. Column-to-column comparisons ("stock on hand has dipped below the reorder level")
 	for _, m := range profColBelowColRe.FindAllStringSubmatch(text, -1) {
 		lhs := p.resolveNumericColumnExact(m[1])
@@ -689,8 +721,30 @@ func (p *localFileProfile) inferFiltersFromText(text string) []string {
 		}
 	}
 
-	// 4. Numeric threshold comparisons ("at least $10,000", "more than 30 days overdue", "probability_pct at least 60")
-	// Scan sentence-by-sentence so we ignore "retry up to 3 times" or "top 3" or "two tabs".
+	// 3b. "<col> is <N> or less / or more" (including negated: "remove any rows where units is 0 or less" -> units > 0)
+	for _, loc := range profOrLessMoreRe.FindAllStringSubmatchIndex(text, -1) {
+		colRaw := strings.TrimSpace(text[loc[2]:loc[3]])
+		rawNum := strings.TrimSpace(text[loc[4]:loc[5]])
+		dirWord := strings.ToLower(strings.TrimSpace(text[loc[6]:loc[7]]))
+		col := p.resolveNumericColumnExact(colRaw)
+		numStr, ok := parseHumanNumberToken(rawNum)
+		if col == "" || !ok {
+			continue
+		}
+		neg := hasClauseNegationBefore(loc[0])
+		isLess := dirWord == "less" || dirWord == "fewer" || dirWord == "lower"
+		op := "<="
+		if isLess && neg {
+			op = ">"
+		} else if !isLess && neg {
+			op = "<"
+		} else if !isLess {
+			op = ">="
+		}
+		addCond(fmt.Sprintf("%s %s %s", col, op, numStr))
+	}
+
+	// 4. Numeric threshold comparisons ("at least $10,000", "more than 30 days overdue", "longer than 45 minutes")
 	for _, m := range profCmpAtLeastRe.FindAllStringSubmatch(text, -1) {
 		lhsHint := strings.TrimSpace(m[1])
 		opPhrase := strings.ToLower(strings.TrimSpace(m[2]))
@@ -709,20 +763,19 @@ func (p *localFileProfile) inferFiltersFromText(text string) []string {
 		switch opPhrase {
 		case "at least", ">=":
 			op = ">="
-		case "more than", "greater than", "over", "above", ">":
+		case "more than", "greater than", "longer than", "over", "above", ">":
 			op = ">"
 		case "at most", "<=":
 			op = "<="
-		case "less than", "under", "below", "<":
+		case "less than", "shorter than", "under", "below", "<":
 			op = "<"
 		default:
 			continue
 		}
 
-		// Try resolving column from lhsHint, then rhsHint, then combined, then currency fallback
+		// Try resolving column from lhsHint, then rhsHint, then combined, then currency/duration fallback
 		col := ""
 		if lhsHint != "" {
-			// Check last 1..4 words of lhsHint
 			words := strings.Fields(lhsHint)
 			for n := minInt(4, len(words)); n >= 1 && col == ""; n-- {
 				cand := strings.Join(words[len(words)-n:], " ")
@@ -738,6 +791,9 @@ func (p *localFileProfile) inferFiltersFromText(text string) []string {
 		}
 		if col == "" && (strings.HasPrefix(rawNum, "$") || strings.Contains(strings.ToLower(lhsHint), "worth") || strings.Contains(strings.ToLower(lhsHint), "value") || strings.Contains(strings.ToLower(lhsHint), "amount")) {
 			col = p.resolveNumericColumn("amount value worth")
+		}
+		if col == "" && rhsHint != "" && strings.Contains(strings.ToLower(rhsHint), "min") {
+			col = p.resolveNumericColumn("duration minutes")
 		}
 		if col == "" && rhsHint != "" && strings.Contains(strings.ToLower(rhsHint), "hour") {
 			col = p.resolveNumericColumnExact("hours open")

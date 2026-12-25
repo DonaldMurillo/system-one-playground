@@ -48,6 +48,13 @@ func NormalizeEntityName(raw string) string {
 		// Fall back to pre-suffix tokens if the entire string was suffix words.
 		fields = strings.Fields(b.String())
 	}
+	for i, w := range fields {
+		if len(w) >= 5 && strings.HasSuffix(w, "ies") {
+			fields[i] = w[:len(w)-3] + "y"
+		} else if len(w) >= 5 && strings.HasSuffix(w, "s") && !strings.HasSuffix(w, "ss") && !strings.HasSuffix(w, "us") && !strings.HasSuffix(w, "is") {
+			fields[i] = w[:len(w)-1]
+		}
+	}
 	return strings.Join(fields, " ")
 }
 
@@ -793,10 +800,25 @@ func tryCompileFuzzyJoinEnglish(joined, dir string) ([]string, string, bool) {
 	}
 	lines := []string{
 		fmt.Sprintf("read %q as %s called %s", f1, fmt1, stem1),
+	}
+	if len(p1.Columns) > 0 {
+		if conds := p1.inferFiltersFromText(joined); len(conds) > 0 {
+			lines = append(lines, fmt.Sprintf("keep %s where %s", stem1, strings.Join(conds, " and ")))
+		}
+	}
+	lines = append(lines,
 		fmt.Sprintf("read %q as %s called %s", f2, fmt2, stem2),
 		fmt.Sprintf("fuzzy join %s with %s on %s threshold 0.82 called fuzzy_matched", stem1, stem2, onExpr),
-		fmt.Sprintf("save fuzzy_matched as %s in %q", inferOutputFormatFromPath(outputs[0]), outputs[0]),
+	)
+	if opSortCueRe.MatchString(joined) {
+		mergedProf := newLocalFileProfile()
+		mergedProf.merge(p1)
+		mergedProf.merge(p2)
+		if sortCol, sortDir := inferSortSpec(joined, mergedProf, nil); sortCol != "" {
+			lines = append(lines, fmt.Sprintf("sort fuzzy_matched by %s %s", sosSortFieldExpr(sortCol), sortDir))
+		}
 	}
+	lines = append(lines, fmt.Sprintf("save fuzzy_matched as %s in %q", inferOutputFormatFromPath(outputs[0]), outputs[0]))
 	return lines, "lowered fuzzy entity join workflow", true
 }
 
@@ -846,6 +868,8 @@ func findFuzzyJoinKeys(prose, f1, f2 string, p1, p2 *localFileProfile) (string, 
 	}
 	return leftKey, rightKey
 }
+
+var sfCatalogSaveRe = regexp.MustCompile(`(?i)\b(?:to|in|into)\s+(?:our\s+|the\s+)?(?:local\s+)?catalog\s+(?:as|table|called|named)\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))`)
 
 func tryCompileFolderReconcileEnglish(joined, dir string) ([]string, string, bool) {
 	if dir == "" {
@@ -923,9 +947,16 @@ func tryCompileFolderReconcileEnglish(joined, dir string) ([]string, string, boo
 
 	lines := []string{
 		fmt.Sprintf("read all %s files in %q called folder_rows", readFmt, folder),
+	}
+	if cm := sfCatalogSaveRe.FindStringSubmatch(tail); len(cm) == 4 {
+		if tbl := firstNonEmptyStr(cm[1], cm[2], cm[3]); tbl != "" {
+			lines = append(lines, fmt.Sprintf("store folder_rows in table %q", tbl))
+		}
+	}
+	lines = append(lines,
 		fmt.Sprintf("read %q as %s called %s", masterFile, masterFmt, masterStem),
 		joinLine,
-	}
+	)
 	if opSortCueRe.MatchString(tail) {
 		sortProf := folderProf
 		if !isAnti {

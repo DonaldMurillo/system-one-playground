@@ -30,11 +30,11 @@ var (
 	refKeepWhereRe     = regexp.MustCompile(`(?i)\b(?:keep\s+only|only\s+keep|filter(?:\s+for)?)\s+(?:rows?|records?|items?|tickets?|invoices?|entries?)?\s*(?:where|with)\s+(.+)$`)
 	refSortRe          = regexp.MustCompile(`(?i)\bsort(?:\s+(?:it|them|the\s+list|rows?|records?|results?))?\s+by\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(?:from\s+)?(ascending|asc|descending|desc|highest\s+first|lowest\s+first|highest\s+to\s+lowest|lowest\s+to\s+highest))?`)
 	refTopNRe          = regexp.MustCompile(`(?i)\b(?:(?:just\s+)?keep\s+(?:only\s+)?(?:the\s+)?|take\s+(?:the\s+)?|limit\s+(?:to\s+)?(?:the\s+)?)(?:(top|first|last|bottom)\s+)?(\d+)\b`)
-	refSaveInsteadRe   = regexp.MustCompile(`(?i)\b(?:save|write|export|output|change\s+output)\b[^.;\n]*?\b(?:to|as|in|into|called|named)\s+("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|json|xlsx|html|pdf|docx|pptx|md|txt))\b`)
+	refSaveInsteadRe   = regexp.MustCompile(`(?i)\b(?:sav(?:e|ing)|writ(?:e|ing)|export(?:ing)?|output|change\s+output|switch(?:\s+the)?\s+output)\b[^.;\n]*?\b(?:to|as|in|into|called|named|at)\s+(?:an?\s+[A-Za-z ]+?\s+(?:at|in|to|named|called)\s+)?("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|json|xlsx|html|pdf|docx|pptx|md|txt))\b`)
 	refFormatInsteadRe = regexp.MustCompile(`(?i)\b(?:save|export|output|switch|convert)\b[^.;\n]*?\b(?:as|to)\s+(?:a\s+|an\s+)?(csv|json|xlsx|excel|html|pdf|docx|word|pptx|powerpoint|slides|markdown|md|text)\b(?:\s+instead)?`)
 	refDedupeRe        = regexp.MustCompile(`(?i)\b(?:dedupe|deduplicate|remove\s+duplicates?)\s+(?:by|on)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	refAddColRe        = regexp.MustCompile(`(?i)\badd\s+(?:a\s+)?(?:computed\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+column\s+(?:equal\s+to|as|=)\s+(.+?)$`)
-	refChartRe         = regexp.MustCompile(`(?i)\b(?:add|create|include|make)\s+(?:a\s+|an\s+)?(bar|line|pie)\s+chart\s+(?:of|showing|for)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:by|per|across)\s+([A-Za-z_][A-Za-z0-9_]*)(?:[^.;\n]*?\b(?:to|in|as)\s+("[^"]+"|[A-Za-z0-9_./-]+\.html))?`)
+	refChartRe         = regexp.MustCompile(`(?i)\b(?:add|create|include|make)\s+(?:a\s+|an\s+)?(bar|line|pie)\s+chart\s+(?:of|showing|for|comparing)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:by|per|across)\s+([A-Za-z_][A-Za-z0-9_]*)(?:[^.;\n]*?\b(?:to|in|as)\s+("[^"]+"|[A-Za-z0-9_./-]+\.html))?`)
 	refZipRe           = regexp.MustCompile(`(?i)\bzip\s+(?:the\s+)?(?:output|results?|reports?|("[^"]+"|[A-Za-z0-9_./-]+))(?:\s+folder)?\s+(?:into|to|as)\s+("[^"]+"|[A-Za-z0-9_./-]+\.zip)`)
 	refReadStmtRe      = regexp.MustCompile(`^read\s+"([^"]+)"\s+as\s+\S+\s+called\s+([A-Za-z_][A-Za-z0-9_]*)$`)
 	refReadFolderRe    = regexp.MustCompile(`^read\s+all\s+\S+\s+files\s+in\s+"([^"]+)"(?:\s+matching\s+"[^"]+")?\s+called\s+([A-Za-z_][A-Za-z0-9_]*)$`)
@@ -168,7 +168,7 @@ func inspectScriptState(lines []string, dir string) scriptState {
 	return st
 }
 
-var refSplitRe = regexp.MustCompile(`(?i)(?:;\s*|—\s*|–\s*|,\s*(?:and\s+|then\s+|just\s+)?|\s+and\s+(?:also\s+|just\s+)?)(exclude|drop|remove|scratch|filter|keep|only\s+keep|just\s+keep|sort|take|limit|save|write|export|output|change\s+output|switch|convert|add|create|include|make|dedupe|deduplicate|zip|classify)\b`)
+var refSplitRe = regexp.MustCompile(`(?i)(?:;\s*|—\s*|–\s*|,\s*(?:and\s+|then\s+|just\s+)?|\s+and\s+(?:also\s+|just\s+)?)(exclude|drop|remove|scratch|filter|keep|only\s+keep|just\s+keep|sort|take|limit|sav(?:e|ing)|writ(?:e|ing)|export(?:ing)?|output|change\s+output|switch|convert|add|create|include|make|dedupe|deduplicate|zip|classify)\b`)
 
 func splitRefinementClauses(instr string) []string {
 	s := strings.TrimSpace(instr)
@@ -215,12 +215,21 @@ func applySingleRefinement(lines *[]string, st *scriptState, clause, dir string)
 		yF := resolveFieldAlias(sub[2], st.schema)
 		xF := resolveFieldAlias(sub[3], st.schema)
 		outPath := cleanQuotedToken(sub[4])
-		if outPath == "" {
-			outPath = fmt.Sprintf("%s_%s_chart.html", xF, kind)
-		}
 		targetCol := st.activeCol
 		if st.saveVar != "" {
 			targetCol = st.saveVar
+		}
+		if outPath == "" && st.saveFmt == "html" && st.savePath != "" {
+			chartLines := []string{
+				fmt.Sprintf("chart %s by %s value %s as %s called chart_svg", targetCol, xF, yF, kind),
+				fmt.Sprintf("append chart_svg to file %q", st.savePath),
+			}
+			*lines = append(*lines, chartLines...)
+			*st = inspectScriptState(*lines, dir)
+			return true, fmt.Sprintf("embedded %s chart of %s by %s into %s", kind, yF, xF, st.savePath)
+		}
+		if outPath == "" {
+			outPath = fmt.Sprintf("%s_%s_chart.html", xF, kind)
 		}
 		chartLines := []string{
 			fmt.Sprintf("chart %s by %s value %s as %s called chart_svg", targetCol, xF, yF, kind),

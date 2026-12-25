@@ -196,7 +196,7 @@ func (g *IntentGraph) planComposableClauses(nodes *[]*semNode, dir string) {
 		if idx == 0 && len(list) > 1 && nd != nil && nd.Role == "io.read_fallback" && nd.Status == IntentSettled && len(n.children) == 0 {
 			continue
 		}
-		if !isPlannableEnglishNode(n, nd) || len(n.children) > 0 || len(n.extraLines) > 0 {
+		if !isPlannableEnglishNode(n, nd) || len(n.children) > 0 || (len(n.extraLines) > 0 && (nd == nil || nd.Role != "prose.paragraph")) {
 			return
 		}
 	}
@@ -220,6 +220,7 @@ func (g *IntentGraph) planComposableClauses(nodes *[]*semNode, dir string) {
 				}
 				for _, tail := range list[1:] {
 					head.extraLines = append(head.extraLines, tail.line.num)
+					head.extraLines = append(head.extraLines, tail.extraLines...)
 					if tnd := g.NodeAtLine(tail.line.num); tnd != nil {
 						tnd.Role = "workflow.step"
 						tnd.Status = IntentSettled
