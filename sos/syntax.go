@@ -43,12 +43,15 @@ var forms = []struct{ kind, pattern string }{
 	{"pivot", `^pivot (\w+) by ([A-Za-z_]\w*) across ([A-Za-z_]\w*) (?:(summing|averaging) ([A-Za-z_]\w*)|(counting)) called (\w+)$`},
 	{"diff", `^diff (\w+) against (\w+) on ([A-Za-z_]\w*) called (\w+)$`},
 	{"join", `^(inner|left|anti) join (\w+) with (\w+) on ([A-Za-z_]\w*) called ([A-Za-z_]\w*)$`},
+	{"fuzzyJoin", `^fuzzy join (\w+) with (\w+) on ([A-Za-z_]\w*|"[^"]+")(?: threshold (.+?))? called ([A-Za-z_]\w*)$`},
+	{"dedupe", `^dedupe (\w+) by ([A-Za-z_]\w*|"[^"]+")(?: fuzzy (.+?))? called ([A-Za-z_]\w*)$`},
 	{"chart", `^chart (\w+) by ([A-Za-z_]\w*) value ([A-Za-z_]\w*) as (bar|line|pie) called ([A-Za-z_]\w*)$`},
 	{"extract", `^extract (first )?(.+?) from (.+) called ([A-Za-z_]\w*)$`},
 	{"replace", `^replace (.+?) in (.+) with (.+) called ([A-Za-z_]\w*)$`},
 	{"merge", `^merge (\w+) with (\w+) on (\w+) called (\w+)$`},
 	{"folder", `^create folder (.+) if missing$`},
 	{"writeFile", `^write (.+?)( atomically)? to file (.+)$`},
+	{"appendRows", `^append (\w+) as (csv|lines of json) to (.+)$`},
 	{"appendFile", `^append (.+) to file (.+)$`},
 	{"checkExists", `^check whether (entry|file|folder) (.+) exists called ([A-Za-z_]\w*)$`},
 	{"inspectEntry", `^inspect (entry|file|folder) (.+) called ([A-Za-z_]\w*)$`},
@@ -66,6 +69,7 @@ var forms = []struct{ kind, pattern string }{
 	{"addColumn", `^add column ([A-Za-z_]\w*) to ([A-Za-z_]\w*) as (.+)$`},
 	{"make", `^(?:make|assign|set) (\w+) (.+)$`},
 	{"runScript", `^run script (.+?)(?: called ([A-Za-z_]\w*))?$`},
+	{"streamChunks", `^stream (csv|lines of json) (.+?) in chunks of (.+?) called ([A-Za-z_]\w*):$`},
 	{"openStream", `^stream ([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?: with (.+?))? called ([A-Za-z_]\w*)$`},
 	{"closeStream", `^close stream ([A-Za-z_]\w*)$`},
 	{"collectStream", `^collect at most (.+) items from (.+) called ([A-Za-z_]\w*)$`},
@@ -531,7 +535,7 @@ func Parse(source string) (*Program, []Diagnostic) {
 					ds = append(ds, Diagnostic{s.Line, 1, "unexpected line under this stream construction: " + s.Text})
 				}
 			}
-			block := semanticCriterionDeclRe.MatchString(s.Text) || s.Kind == "map" || s.Kind == "for" || s.Kind == "streamFor" || s.Kind == "while" || s.Kind == "repeat" || s.Kind == "retry" || s.Kind == "watchInbox" || s.Kind == "validate" || s.Kind == "when" || s.Kind == "otherwise" || s.Kind == "to" || s.Kind == "command" || s.Kind == "schema" || s.Kind == "define" || s.Kind == "failure" || (s.Kind == "fail" && strings.HasSuffix(s.Text, ":")) || s.Kind == "classify" || s.Kind == "score" || (s.Kind == "judge" && strings.HasSuffix(s.Text, ":")) || s.Kind == "httpRequest" || s.Kind == "httpListen" || s.Kind == "deadline" || s.Kind == "scheduleStream" || s.Kind == "timerEvery" || s.Kind == "findCalendar" || s.Kind == "scheduleNotExist" || s.Kind == "scheduleOccursTwice" || s.Kind == "dayNotExist" || strings.HasSuffix(s.Text, "with:") || strings.HasSuffix(s.Text, "jev:") || s.Kind == "handler" && strings.HasSuffix(s.Text, ":") || streamHandlingBlock(s.Kind)
+			block := semanticCriterionDeclRe.MatchString(s.Text) || s.Kind == "map" || s.Kind == "for" || s.Kind == "streamFor" || s.Kind == "while" || s.Kind == "repeat" || s.Kind == "retry" || s.Kind == "watchInbox" || s.Kind == "streamChunks" || s.Kind == "validate" || s.Kind == "when" || s.Kind == "otherwise" || s.Kind == "to" || s.Kind == "command" || s.Kind == "schema" || s.Kind == "define" || s.Kind == "failure" || (s.Kind == "fail" && strings.HasSuffix(s.Text, ":")) || s.Kind == "classify" || s.Kind == "score" || (s.Kind == "judge" && strings.HasSuffix(s.Text, ":")) || s.Kind == "httpRequest" || s.Kind == "httpListen" || s.Kind == "deadline" || s.Kind == "scheduleStream" || s.Kind == "timerEvery" || s.Kind == "findCalendar" || s.Kind == "scheduleNotExist" || s.Kind == "scheduleOccursTwice" || s.Kind == "dayNotExist" || strings.HasSuffix(s.Text, "with:") || strings.HasSuffix(s.Text, "jev:") || s.Kind == "handler" && strings.HasSuffix(s.Text, ":") || streamHandlingBlock(s.Kind)
 			if block && len(s.Body) == 0 && s.Kind != "failure" && !streamHandlingOptionalBody(s.Kind) {
 				ds = append(ds, Diagnostic{s.Line, 1, "expected an indented body"})
 			}

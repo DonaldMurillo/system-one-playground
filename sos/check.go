@@ -630,6 +630,44 @@ func analyze(p *Program) []Diagnostic {
 					add(s, "unknown name "+m[3])
 				}
 				names[m[5]] = true
+			case "fuzzyJoin":
+				if !names[m[1]] {
+					add(s, "unknown name "+m[1])
+				}
+				if !names[m[2]] {
+					add(s, "unknown name "+m[2])
+				}
+				if m[4] != "" {
+					checkExpr(s, m[4], false)
+				}
+				names[m[5]] = true
+			case "dedupe":
+				if !names[m[1]] {
+					add(s, "unknown name "+m[1])
+				}
+				if m[3] != "" {
+					checkExpr(s, m[3], false)
+				}
+				names[m[4]] = true
+			case "appendRows":
+				if !names[m[1]] {
+					add(s, "unknown name "+m[1])
+				}
+				checkExpr(s, m[3], false)
+			case "streamChunks":
+				checkExpr(s, m[2], false)
+				checkExpr(s, m[3], false)
+				old := names
+				names = copyNames(names)
+				names[m[4]] = true
+				walk(s.Body)
+				for k := range names {
+					if k != m[4] {
+						old[k] = true
+					}
+				}
+				names = old
+				continue
 			case "chart":
 				if !names[m[1]] {
 					add(s, "unknown name "+m[1])
@@ -1030,7 +1068,7 @@ func checkLoopControlPlacement(statements []*Statement) []Diagnostic {
 			}
 			childInLoop := inLoop
 			switch statement.Kind {
-			case "for", "while", "repeat", "streamFor":
+			case "for", "while", "repeat", "streamFor", "streamChunks", "watchInbox":
 				childInLoop = true
 			case "to":
 				childInLoop = false

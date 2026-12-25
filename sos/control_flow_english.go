@@ -39,6 +39,9 @@ func compileControlFlowEnglish(joined, dir string) ([]string, string, bool) {
 	if lines, reason, ok := compileRecipeAndModuleEnglish(joined, dir); ok {
 		return lines, reason, true
 	}
+	if lines, reason, ok := compileScaleFuzzyReconcileEnglish(joined, dir); ok {
+		return lines, reason, true
+	}
 	if lines, reason, ok := tryCompileRetryFallbackEnglish(joined, dir); ok {
 		return lines, reason, true
 	}
