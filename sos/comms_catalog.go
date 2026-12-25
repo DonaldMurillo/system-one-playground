@@ -31,10 +31,11 @@ type catalogManifest struct {
 }
 
 var (
-	ccAttachExtractRe = regexp.MustCompile(`(?is)\b(?:extract|save|dump|pull|unpack)\s+(?:all\s+)?(?:the\s+)?(?:[a-z]+\s+)?attachments?\s+from\s+(?:the\s+)?("[^"]+"|[A-Za-z0-9_./-]+\.(?:eml|mbox)|[A-Za-z0-9_./-]+)\s+(?:into|to|in)\s+(?:the\s+)?(?:folder\s+|directory\s+)?("[^"]+"|'[^']+'|[A-Za-z0-9_./-]+)`)
-	ccCatalogStoreRe  = regexp.MustCompile(`(?i)\b(?:store|upsert|save|persist|load|write)\b[^.;\n]*?\b(?:local\s+)?(?:catalog|table)\s+(?:table\s+)?(?:called\s+|named\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))`)
-	ccCatalogLoadRe   = regexp.MustCompile(`(?i)\b(?:load|read|query|fetch|get|open)\s+(?:the\s+)?(?:local\s+)?(?:catalog\s+)?table\s+(?:called\s+|named\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))|\b(?:load|read|query|fetch)\s+(?:the\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))\s+table\s+from\s+(?:the\s+)?(?:local\s+)?catalog\b`)
-	ccCatalogKeyRe    = regexp.MustCompile(`(?i)\b(?:keyed\s+by|upserted?\s+(?:by|on)|primary\s+key(?:\s+of)?|unique\s+key(?:\s+of)?|on\s+key|key)\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))`)
+	ccAttachExtractRe      = regexp.MustCompile(`(?is)\b(?:extract|save|dump|pull|unpack)\s+(?:all\s+)?(?:the\s+)?(?:[a-z]+\s+)?attachments?\s+from\s+(?:the\s+)?("[^"]+"|[A-Za-z0-9_./-]+\.(?:eml|mbox)|[A-Za-z0-9_./-]+)\s+(?:into|to|in)\s+(?:the\s+)?(?:folder\s+|directory\s+)?("[^"]+"|'[^']+'|[A-Za-z0-9_./-]+)`)
+	ccCatalogStoreAfterRe  = regexp.MustCompile(`(?i)\b(?:store|upsert|save|persist|merge|load|write)\b[^;\n]*?\b(?:local\s+)?(?:catalog\s+table|table|catalog)\s+(?:called\s+|named\s+|as\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))`)
+	ccCatalogStoreBeforeRe = regexp.MustCompile(`(?i)\b(?:store|upsert|save|persist|merge|load|write)\b[^;\n]*?\b(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))\s+catalog\s+table\b`)
+	ccCatalogLoadRe        = regexp.MustCompile(`(?i)\b(?:load|read|query|fetch|get|open|pull)\s+(?:the\s+)?(?:local\s+)?(?:catalog\s+)?table\s+(?:called\s+|named\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))|\b(?:load|read|query|fetch|pull)\s+(?:the\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))\s+table\s+from\s+(?:the\s+)?(?:local\s+)?catalog\b`)
+	ccCatalogKeyRe         = regexp.MustCompile(`(?i)\b(?:keyed\s+by|upserted?\s+(?:by|on)|matching\s+(?:records?\s+|rows?\s+)?by|using|primary\s+key(?:\s+of)?|unique\s+key(?:\s+of)?|on\s+key|key)\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))`)
 )
 
 // decodeMBOX parses a Unix .mbox archive (multiple RFC 5322 emails separated by
@@ -905,6 +906,36 @@ func tryCompileExtractAttachmentsEnglish(joined, dir string) ([]string, string, 
 			readFmt = "json"
 		}
 		lines = append(lines, fmt.Sprintf("read all %s files in %q called attachment_rows", readFmt, dst))
+		// Peek first CSV attachment directly from the .mbox/.eml archive to profile schema for filters & sorting!
+		attProf := newLocalFileProfile()
+		if dir != "" && readFmt == "csv" {
+			if rawArch, rerr := os.ReadFile(filepath.Join(dir, src)); rerr == nil {
+				var atts []extractedAttachment
+				if strings.EqualFold(filepath.Ext(src), ".mbox") {
+					atts, _ = extractAttachmentsFromMBOXBytes(rawArch)
+				} else if strings.EqualFold(filepath.Ext(src), ".eml") {
+					atts, _ = extractAttachmentsFromEMLBytes(rawArch)
+				}
+				for _, att := range atts {
+					if strings.HasSuffix(strings.ToLower(att.Filename), ".csv") {
+						if rows, derr := decodeCSV(att.Data); derr == nil && len(rows) > 0 {
+							attProf.populateFromRows(rows)
+							break
+						}
+					}
+				}
+			}
+		}
+		if len(attProf.Columns) > 0 {
+			if conds := attProf.inferFiltersFromText(joined); len(conds) > 0 {
+				lines = append(lines, fmt.Sprintf("keep attachment_rows where %s", strings.Join(conds, " and ")))
+			}
+			if opSortCueRe.MatchString(joined) {
+				if sortCol, sortDir := inferSortSpec(joined, attProf, nil); sortCol != "" {
+					lines = append(lines, fmt.Sprintf("sort attachment_rows by %s %s", sosSortFieldExpr(sortCol), sortDir))
+				}
+			}
+		}
 		lines = append(lines, fmt.Sprintf("save attachment_rows as %s in %q", inferOutputFormatFromPath(outFile), outFile))
 	} else if outFile != "" {
 		lines = append(lines, fmt.Sprintf("save extracted_attachments as %s in %q", inferOutputFormatFromPath(outFile), outFile))
@@ -920,11 +951,28 @@ func tryCompileCatalogStoreEnglish(joined, dir string) ([]string, string, bool) 
 	if !strings.Contains(low, "catalog") && !strings.Contains(low, "upsert") {
 		return nil, "", false
 	}
-	sub := ccCatalogStoreRe.FindStringSubmatch(joined)
-	if len(sub) < 4 {
-		return nil, "", false
+	isStop := func(s string) bool {
+		switch strings.ToLower(strings.TrimSpace(s)) {
+		case "", "local", "our", "the", "a", "an", "using", "keyed", "with", "by", "on", "from", "into", "so", "to", "and", "or", "matching":
+			return true
+		}
+		return false
 	}
-	tableName := firstNonEmptyStr(sub[1], sub[2], sub[3])
+	tableName := ""
+	if sub := ccCatalogStoreBeforeRe.FindStringSubmatch(joined); len(sub) == 4 {
+		cand := firstNonEmptyStr(sub[1], sub[2], sub[3])
+		if !isStop(cand) {
+			tableName = cand
+		}
+	}
+	if tableName == "" {
+		if sub := ccCatalogStoreAfterRe.FindStringSubmatch(joined); len(sub) == 4 {
+			cand := firstNonEmptyStr(sub[1], sub[2], sub[3])
+			if !isStop(cand) {
+				tableName = cand
+			}
+		}
+	}
 	if tableName == "" {
 		return nil, "", false
 	}
