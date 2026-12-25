@@ -11,10 +11,10 @@ import (
 
 var (
 	valEmailRe      = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
-	valTriggerRe    = regexp.MustCompile(`(?i)\b(?:validate|check)\b[^.!?\n]*?\b([A-Za-z0-9_./-]+\.(?:csv|tsv|xlsx|json|jsonl|docx|pdf))\b`)
-	valRejectSaveRe = regexp.MustCompile(`(?i)\b(?:rejected|reject|invalid|bad|failed|flagged)\s+(?:rows?|records?|orders?|leads?|entries?|items?)\s+(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|xlsx|json|html|docx|pptx))`)
-	valCleanSaveRe  = regexp.MustCompile(`(?i)\b(?:clean|valid|good|passing|accepted)\s+(?:rows?|records?|orders?|leads?|entries?|items?|customers?)\s+(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|xlsx|json|html|docx|pptx))`)
-	valBetweenRe    = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+|must\s+be\s+)?between\s+(-?\d+(?:\.\d+)?)\s+and\s+(-?\d+(?:\.\d+)?)\b`)
+	valTriggerRe    = regexp.MustCompile(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|tsv|xlsx|json|jsonl|docx|pdf))\b`)
+	valRejectSaveRe = regexp.MustCompile(`(?i)\b(?:rejected|reject|invalid|bad|failed|flagged)\s+(?:rows?|records?|orders?|leads?|entries?|items?)[^.;\n]{0,60}?\b(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|xlsx|json|html|docx|pptx))`)
+	valCleanSaveRe  = regexp.MustCompile(`(?i)\b(?:(?:clean|valid|good|passing|accepted)\s+){1,2}(?:rows?|records?|orders?|leads?|entries?|items?|customers?)[^.;\n]{0,40}?\b(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|xlsx|json|html|docx|pptx))`)
+	valBetweenRe    = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+|must\s+be\s+|needs?\s+to\s+be\s+|should\s+be\s+|has\s+to\s+be\s+)?between\s+(-?\d+(?:\.\d+)?)\s+and\s+(-?\d+(?:\.\d+)?)\b`)
 )
 
 type parsedValidationRule struct {
@@ -212,15 +212,18 @@ func compileValidationEnglish(joined, dir string) ([]string, string, bool) {
 		return nil, "", false
 	}
 	low := strings.ToLower(joined)
-	if !strings.Contains(low, "validate") && !strings.Contains(low, "reject") && !strings.Contains(low, "invalid") && !strings.Contains(low, "bad rows") {
+	if !strings.Contains(low, "validate") && !strings.Contains(low, "reject") && !strings.Contains(low, "invalid") && !strings.Contains(low, "bad rows") && !strings.Contains(low, "data quality") {
 		return nil, "", false
 	}
-	sub := valTriggerRe.FindStringSubmatch(joined)
-	if len(sub) != 2 {
-		return nil, "", false
+	srcFile := ""
+	for _, m := range valTriggerRe.FindAllStringSubmatch(joined, -1) {
+		cand := strings.TrimSpace(m[1])
+		if st, err := os.Stat(filepath.Join(dir, cand)); err == nil && !st.IsDir() {
+			srcFile = cand
+			break
+		}
 	}
-	srcFile := strings.TrimSpace(sub[1])
-	if _, err := os.Stat(filepath.Join(dir, srcFile)); err != nil {
+	if srcFile == "" {
 		return nil, "", false
 	}
 	prof := peekLocalFileProfile(dir, srcFile)
@@ -254,24 +257,24 @@ func compileValidationEnglish(joined, dir string) ([]string, string, bool) {
 		colPat := `(?:` + cEsc + `|` + cWords + `)`
 
 		// required / missing / non-empty
-		if regexp.MustCompile(`(?i)\b(?:missing\s+` + colPat + `|` + colPat + `\s+(?:must\s+be\s+|is\s+)?(?:unique\s+and\s+)?(?:required|present|non-?empty)|require(?:s|ing)?\b[^.;]*?\b` + colPat + `\b)`).MatchString(joined) {
+		if regexp.MustCompile(`(?i)\b(?:missing\s+` + colPat + `|` + colPat + `\s+(?:must\s+be\s+|is\s+|has\s+to\s+be\s+|cannot\s+be\s+)?(?:unique\s+and\s+)?(?:required|present|missing|empty|blank|non-?empty)|require(?:s|ing)?\b[^.;]*?\b` + colPat + `\b)`).MatchString(joined) {
 			addRule("required " + col)
 		}
 		// unique / duplicate
-		if regexp.MustCompile(`(?i)\b(?:duplicate\s+` + colPat + `|` + colPat + `\s+(?:must\s+be\s+|is\s+)?(?:required\s+and\s+)?unique)\b`).MatchString(joined) {
+		if regexp.MustCompile(`(?i)\b(?:duplicate\s+` + colPat + `|` + colPat + `\s+(?:is\s+(?:a\s+)?duplicate|(?:must\s+be\s+|is\s+|has\s+to\s+be\s+)?(?:required\s+and\s+(?:must\s+be\s+)?)?unique))\b`).MatchString(joined) {
 			addRule("unique " + col)
 		}
 		// email validation
 		if strings.Contains(strings.ToLower(col), "email") &&
-			regexp.MustCompile(`(?i)\b(?:valid\s+email|email\s+(?:must\s+be\s+|is\s+)?valid|validate\s+email|bad\s+email|invalid\s+email)\b`).MatchString(joined) {
+			regexp.MustCompile(`(?i)\b(?:valid\s+email|email\s+(?:must\s+be\s+|is\s+|has\s+to\s+be\s+)?(?:a\s+)?valid|validate\s+email|bad\s+email|invalid\s+email)\b`).MatchString(joined) {
 			addRule("email " + col)
 		}
 		// positive / negative check
-		if regexp.MustCompile(`(?i)\b(?:negative\s+` + colPat + `|` + colPat + `\s+(?:must\s+be\s+|is\s+)?positive)\b`).MatchString(joined) {
+		if regexp.MustCompile(`(?i)\b(?:negative\s+` + colPat + `|` + colPat + `\s+(?:is\s+negative|(?:must\s+be\s+|is\s+|has\s+to\s+be\s+|needs?\s+to\s+be\s+)?(?:strictly\s+)?positive))\b`).MatchString(joined) {
 			addRule("positive " + col)
 		}
 		// date validation
-		if prof.DateCols[col] && regexp.MustCompile(`(?i)\b(?:valid\s+` + colPat + `|` + colPat + `\s+(?:must\s+be\s+|is\s+)?(?:a\s+)?valid\s+date)\b`).MatchString(joined) {
+		if prof.DateCols[col] && regexp.MustCompile(`(?i)\b(?:valid\s+` + colPat + `|` + colPat + `\s+(?:must\s+be\s+|is\s+|has\s+to\s+be\s+)?(?:a\s+)?valid\s+date)\b`).MatchString(joined) {
 			addRule("date " + col)
 		}
 	}

@@ -9,11 +9,12 @@ import (
 )
 
 var (
-	recDefineRe     = regexp.MustCompile(`(?is)^(?:define|create|make)\s+(?:a\s+)?(?:reusable\s+)?(?:recipe|function|action|helper)\s+(?:called|named)\s+([A-Za-z_][A-Za-z0-9_]*)\s+that\s+takes\s+(?:a\s+|an\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*,\s*(.+?)\.\s*(?:then\s+)?(.+)$`)
-	recRunOnRe      = regexp.MustCompile(`(?i)\b(?:run|call|apply)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:on|with)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\b[^.;]*?\b(?:save|write|export|into|to)\b[^.;]*?\b(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
-	recRunMultiRe   = regexp.MustCompile(`(?i)\bon\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\s+(?:into|to)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
-	recUseModuleRe  = regexp.MustCompile(`(?is)^(?:use|import)\s+(?:\./)?([A-Za-z_][A-Za-z0-9_-]*)(?:\.sos)?\s+(?:to\s+(?:run|call)|and\s+(?:run|call))\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:on|with)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\s*(?:,\s*(?:then\s+)?|\s+and\s+)(.+)$`)
-	recExportDeclRe = regexp.MustCompile(`(?m)^export\s+([A-Za-z_][A-Za-z0-9_]*)\s*$`)
+	recDefineRe       = regexp.MustCompile(`(?is)^(?:define|create|make)\s+(?:a\s+)?(?:reusable\s+)?(?:recipe|function|action|helper)\s+(?:called|named)\s+([A-Za-z_][A-Za-z0-9_]*)\s+that\s+(?:takes|accepts)\s+(?:a\s+|an\s+)?([A-Za-z_][A-Za-z0-9_ ]{1,30}?)\s*,\s*(.+?)\.\s*(?:then\s+)?(.+)$`)
+	recRunOnRe        = regexp.MustCompile(`(?i)\b(?:run|call|apply)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:on|with)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\b[^.;]*?\b(?:save|write|export|into|to)\b[^.;]*?\b(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
+	recRunMultiRe     = regexp.MustCompile(`(?i)\bon\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\b[^.;,\n]{0,60}?\b(?:into|to)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
+	recUseModuleRe    = regexp.MustCompile(`(?is)^(?:use|import)\s+(?:\./)?([A-Za-z_][A-Za-z0-9_-]*)(?:\.sos)?\s+(?:to\s+(?:run|call)|and\s+(?:run|call))\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:on|with)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\s*(?:,\s*(?:then\s+)?|\s+and\s+)(.+)$`)
+	recModulePathRe   = regexp.MustCompile(`(?i)(?:\./)([A-Za-z_][A-Za-z0-9_-]*)(?:/([A-Za-z_][A-Za-z0-9_-]*)\.sos)?\b`)
+	recExportDeclRe   = regexp.MustCompile(`(?m)^export\s+([A-Za-z_][A-Za-z0-9_]*)\s*$`)
 )
 
 // WriteRecipeModule writes a valid, importable local SysOneScript package at
@@ -37,7 +38,7 @@ func WriteRecipeModule(dir, pkgName, actionName string, paramNames, bodyLines []
 		fmt.Fprintf(&b, "to %s:\n", act)
 	}
 	for _, line := range bodyLines {
-		b.WriteString("  " + strings.TrimSpace(line) + "\n")
+		b.WriteString("  " + strings.TrimRight(line, " \t\r\n") + "\n")
 	}
 	modPath := filepath.Join(pkgDir, pkg+".sos")
 	if err := os.WriteFile(modPath, []byte(b.String()), 0o644); err != nil {
@@ -51,6 +52,7 @@ func WriteRecipeModule(dir, pkgName, actionName string, paramNames, bodyLines []
 //     "Define a recipe called clean_expenses that takes a file, drops Draft rows, sorts by amount descending, and returns the rows. Then run clean_expenses on q4.csv and save to clean_q4.xlsx."
 //  2. Plain-English local package module invocation:
 //     "Use helpers to run clean_expenses on q4.csv and save to clean_q4.xlsx."
+//     "Use our billing helper from ./billing/billing.sos to calculate ... in march_invoices.csv, then export ... to march_billing_summary.xlsx."
 func compileRecipeAndModuleEnglish(joined, dir string) ([]string, string, bool) {
 	if lines, reason, ok := tryCompileDefineRecipeEnglish(joined, dir); ok {
 		return lines, reason, true
@@ -67,18 +69,19 @@ func tryCompileDefineRecipeEnglish(joined, dir string) ([]string, string, bool) 
 		return nil, "", false
 	}
 	recipeName := sanitizeOpenAPIIdent(sub[1])
-	paramName := sanitizeOpenAPIIdent(sub[2])
+	rawParam := strings.TrimSpace(sub[2])
+	paramName := sanitizeOpenAPIIdent(rawParam)
 	bodyProse := strings.TrimSpace(sub[3])
 	callProse := strings.TrimSpace(strings.TrimRight(sub[4], "."))
 	if recipeName == "" || paramName == "" || bodyProse == "" || callProse == "" {
 		return nil, "", false
 	}
-	// Avoid colliding with SOS keywords like "file".
-	if paramName == "file" || paramName == "list" || paramName == "record" {
+	// Avoid colliding with SOS keywords like "file" or overly verbose phrases.
+	if paramName == "file" || paramName == "list" || paramName == "record" || strings.Contains(rawParam, " ") {
 		paramName = "file_path"
 	}
 
-	// Collect invocations (single "run <name> on <in> and save to <out>" OR multi "run <name> on a.csv into out_a.xlsx and on b.csv into out_b.xlsx").
+	// Collect invocations (single "run <name> on <in> and save to <out>" OR multi "run <name> on a.csv ... to out_a.csv, and run it again on b.csv saving to out_b.csv").
 	type invocation struct {
 		inFile  string
 		outFile string
@@ -87,7 +90,7 @@ func tryCompileDefineRecipeEnglish(joined, dir string) ([]string, string, bool) 
 	for _, mm := range recRunMultiRe.FindAllStringSubmatch(callProse, -1) {
 		inF := cleanQuotedToken(mm[1])
 		outF := cleanQuotedToken(mm[2])
-		if inF != "" && outF != "" {
+		if inF != "" && outF != "" && inF != outF {
 			calls = append(calls, invocation{inFile: inF, outFile: outF})
 		}
 	}
@@ -128,7 +131,7 @@ func tryCompileDefineRecipeEnglish(joined, dir string) ([]string, string, bool) 
 	}
 	if opSortCueRe.MatchString(bodyProse) {
 		if sortCol, sortDir := inferSortSpec(bodyProse, prof, nil); sortCol != "" {
-			fnBody = append(fnBody, fmt.Sprintf("sort %s by %s %s", activeVar, sortCol, sortDir))
+			fnBody = append(fnBody, fmt.Sprintf("sort %s by %s %s", activeVar, sosSortFieldExpr(sortCol), sortDir))
 		}
 	}
 	if tm := opTopNCueRe.FindStringSubmatch(bodyProse); len(tm) == 2 {
@@ -157,49 +160,122 @@ func tryCompileUseModuleEnglish(joined, dir string) ([]string, string, bool) {
 	if dir == "" {
 		return nil, "", false
 	}
-	sub := recUseModuleRe.FindStringSubmatch(strings.TrimSpace(joined))
-	if len(sub) != 5 {
-		return nil, "", false
-	}
-	modName := sanitizeOpenAPIIdent(sub[1])
-	actionName := sanitizeOpenAPIIdent(sub[2])
-	argFile := cleanQuotedToken(sub[3])
-	tailText := strings.TrimSpace(strings.TrimRight(sub[4], "."))
-	if modName == "" || actionName == "" || argFile == "" {
-		return nil, "", false
-	}
-
-	// Verify local package <dir>/<modName>/<modName>.sos exists and exports actionName.
-	modFile := filepath.Join(dir, modName, modName+".sos")
-	raw, err := os.ReadFile(modFile)
-	if err != nil {
-		return nil, "", false
-	}
-	exported := false
-	for _, em := range recExportDeclRe.FindAllStringSubmatch(string(raw), -1) {
-		if strings.EqualFold(em[1], actionName) {
-			actionName = em[1]
-			exported = true
-			break
+	trimmed := strings.TrimSpace(joined)
+	if sub := recUseModuleRe.FindStringSubmatch(trimmed); len(sub) == 5 {
+		modName := sanitizeOpenAPIIdent(sub[1])
+		actionName := sanitizeOpenAPIIdent(sub[2])
+		argFile := cleanQuotedToken(sub[3])
+		tailText := strings.TrimSpace(strings.TrimRight(sub[4], "."))
+		if modName != "" && actionName != "" && argFile != "" {
+			if resolvedAct, ok := resolveExportedModuleAction(dir, modName, actionName, trimmed); ok {
+				resVar := resolvedAct + "_result"
+				lines := []string{
+					fmt.Sprintf("import \"./%s\" as %s", modName, modName),
+					fmt.Sprintf("call %s.%s with %q called %s", modName, resolvedAct, argFile, resVar),
+				}
+				if tailText != "" {
+					actLines, ok := compileBranchActionLines(tailText, resVar)
+					if !ok {
+						return nil, "", false
+					}
+					lines = append(lines, actLines...)
+				} else {
+					lines = append(lines, fmt.Sprintf("show %s", resVar))
+				}
+				return lines, fmt.Sprintf("lowered local module import ./%s.%s", modName, resolvedAct), true
+			}
 		}
 	}
-	if !exported {
+
+	// Natural phrasing referencing a local module path such as "./billing/billing.sos" or "./helpers":
+	// "Use our billing helper from ./billing/billing.sos to calculate ... in march_invoices.csv, then export ... to march_billing_summary.xlsx."
+	mp := recModulePathRe.FindStringSubmatch(trimmed)
+	if len(mp) < 2 {
 		return nil, "", false
 	}
-
+	modName := sanitizeOpenAPIIdent(mp[1])
+	if modName == "" {
+		return nil, "", false
+	}
+	actionName, ok := resolveExportedModuleAction(dir, modName, "", trimmed)
+	if !ok {
+		return nil, "", false
+	}
+	var inFile, outFile string
+	for _, fm := range opFileMentionRe.FindAllStringSubmatch(trimmed, -1) {
+		f := strings.TrimSpace(fm[1])
+		if f == "" || strings.HasSuffix(strings.ToLower(f), ".sos") {
+			continue
+		}
+		if st, err := os.Stat(filepath.Join(dir, f)); err == nil && !st.IsDir() {
+			if inFile == "" {
+				inFile = f
+			}
+		} else if outFile == "" {
+			outFile = f
+		}
+	}
+	if inFile == "" {
+		return nil, "", false
+	}
 	resVar := actionName + "_result"
 	lines := []string{
 		fmt.Sprintf("import \"./%s\" as %s", modName, modName),
-		fmt.Sprintf("call %s.%s with %q called %s", modName, actionName, argFile, resVar),
+		fmt.Sprintf("call %s.%s with %q called %s", modName, actionName, inFile, resVar),
 	}
-	if tailText != "" {
-		actLines, ok := compileBranchActionLines(tailText, resVar)
-		if !ok {
-			return nil, "", false
-		}
-		lines = append(lines, actLines...)
+	if outFile != "" {
+		outFmt := inferOutputFormatFromPath(outFile)
+		lines = append(lines, fmt.Sprintf("save %s as %s in %q", resVar, outFmt, outFile))
 	} else {
 		lines = append(lines, fmt.Sprintf("show %s", resVar))
 	}
 	return lines, fmt.Sprintf("lowered local module import ./%s.%s", modName, actionName), true
+}
+
+func resolveExportedModuleAction(dir, modName, preferredAction, prose string) (string, bool) {
+	modFile := filepath.Join(dir, modName, modName+".sos")
+	raw, err := os.ReadFile(modFile)
+	if err != nil {
+		return "", false
+	}
+	var exports []string
+	for _, em := range recExportDeclRe.FindAllStringSubmatch(string(raw), -1) {
+		exports = append(exports, em[1])
+	}
+	if len(exports) == 0 {
+		return "", false
+	}
+	if preferredAction != "" {
+		for _, ex := range exports {
+			if strings.EqualFold(ex, preferredAction) {
+				return ex, true
+			}
+		}
+		return "", false
+	}
+	// Check if prose explicitly names an exported action, else pick best word overlap or single export.
+	lowProse := strings.ToLower(prose)
+	for _, ex := range exports {
+		if wordBoundaryContains(lowProse, strings.ToLower(ex)) {
+			return ex, true
+		}
+	}
+	if len(exports) == 1 {
+		return exports[0], true
+	}
+	best := exports[0]
+	bestHits := -1
+	for _, ex := range exports {
+		hits := 0
+		for _, w := range splitIdentWords(ex) {
+			if len(w) >= 3 && strings.Contains(lowProse, w) {
+				hits++
+			}
+		}
+		if hits > bestHits {
+			bestHits = hits
+			best = ex
+		}
+	}
+	return best, true
 }

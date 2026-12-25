@@ -216,9 +216,10 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 	if opDateNormRe.MatchString(joined) {
 		dateCol := prof.firstDateColumn()
 		if dateCol != "" {
+			keyExpr := sosSetFieldKey(dateCol)
 			lines = append(lines,
 				fmt.Sprintf("for each row in %s:", activeCol),
-				fmt.Sprintf("  set %s of row to iso_date of %s of row", dateCol, dateCol),
+				fmt.Sprintf("  set %s of row to iso_date of %s of row", keyExpr, keyExpr),
 			)
 		}
 	}
@@ -254,7 +255,7 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 			"  make grp_items copy of grp.items",
 		)
 		if sortCol, sortDir := inferSortSpec(joined, prof, derivedCols); sortCol != "" {
-			lines = append(lines, fmt.Sprintf("  sort grp_items by %s %s", sortCol, sortDir))
+			lines = append(lines, fmt.Sprintf("  sort grp_items by %s %s", sosSortFieldExpr(sortCol), sortDir))
 		}
 		lines = append(lines, fmt.Sprintf("  save grp_items as %s in %q", outExt, folder+"/{grp.key}."+outExt))
 		return lines, "lowered natural-English per-group folder fan-out", true
@@ -269,12 +270,12 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 			if len(summaryLines) > 0 {
 				lines = append(lines, summaryLines...)
 				if sumSortField != "" {
-					lines = append(lines, fmt.Sprintf("sort %s by %s descending", summaryVar, sumSortField))
+					lines = append(lines, fmt.Sprintf("sort %s by %s descending", summaryVar, sosSortFieldExpr(sumSortField)))
 				}
 				// Sort detail rows chronologically by date if requested
 				if strings.Contains(low, "chronolog") || regexp.MustCompile(`(?i)\bsort(?:ed)?\b[^.,;]*?\bby\s+date\b`).MatchString(joined) {
 					if dc := prof.firstDateColumn(); dc != "" {
-						lines = append(lines, fmt.Sprintf("sort %s by %s ascending", activeCol, dc))
+						lines = append(lines, fmt.Sprintf("sort %s by %s ascending", activeCol, sosSortFieldExpr(dc)))
 					}
 				}
 				lines = append(lines, fmt.Sprintf("save sheets {%q: %s, %q: %s} as xlsx in %q", summarySheet, summaryVar, detailSheet, activeCol, outputFiles[0]))
@@ -297,7 +298,7 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 						dirStr = "ascending"
 					}
 					if sumSortField != "" {
-						lines = append(lines, fmt.Sprintf("sort %s by %s %s", summaryVar, sumSortField, dirStr))
+						lines = append(lines, fmt.Sprintf("sort %s by %s %s", summaryVar, sosSortFieldExpr(sumSortField), dirStr))
 					}
 				}
 				if tm := opTopNCueRe.FindStringSubmatch(joined); len(tm) == 2 {
@@ -316,7 +317,7 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 	// 9. Shape E: Clean flat table pipeline (sort + optional top-N + save to all outputs)
 	if opSortCueRe.MatchString(joined) || strings.Contains(low, "at the top") || strings.Contains(low, "highest to lowest") || strings.Contains(low, "lowest to highest") {
 		if sortCol, sortDir := inferSortSpec(joined, prof, derivedCols); sortCol != "" {
-			lines = append(lines, fmt.Sprintf("sort %s by %s %s", activeCol, sortCol, sortDir))
+			lines = append(lines, fmt.Sprintf("sort %s by %s %s", activeCol, sosSortFieldExpr(sortCol), sortDir))
 		}
 	}
 	if tm := opTopNCueRe.FindStringSubmatch(joined); len(tm) == 2 {
@@ -616,10 +617,27 @@ func buildGroupedSummaryLines(text, activeCol, grpCol string, prof *localFilePro
 	return lines, "grouped_summary", sortField
 }
 
+func sosSetFieldKey(col string) string {
+	if isSafeVarName(col) {
+		return col
+	}
+	return fmt.Sprintf("%q", col)
+}
+
+func sosSortFieldExpr(col string) string {
+	if isSafeVarName(col) {
+		return col
+	}
+	return fmt.Sprintf("%q of item", col)
+}
+
 func inferSortSpec(text string, prof *localFileProfile, derivedCols []string) (string, string) {
 	low := strings.ToLower(text)
 	dir := "descending"
-	if strings.Contains(low, "lowest to highest") || strings.Contains(low, "ascending") || strings.Contains(low, "smallest first") || strings.Contains(low, "chronolog") {
+	if strings.Contains(low, "lowest to highest") || strings.Contains(low, "ascending") ||
+		strings.Contains(low, "smallest first") || strings.Contains(low, "chronolog") ||
+		strings.Contains(low, "earliest to latest") || strings.Contains(low, "oldest to newest") ||
+		strings.Contains(low, "oldest first") {
 		dir = "ascending"
 	}
 

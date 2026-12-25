@@ -62,7 +62,7 @@ var forms = []struct{ kind, pattern string }{
 	{"removeFolder", `^remove folder (.+) including its contents$`},
 	{"streamFiles", `^stream (files|entries|folders) under folder (.+) called ([A-Za-z_]\w*)$`},
 	{"watchFolder", `^watch folder (.+?)( recursively)? called ([A-Za-z_]\w*)$`},
-	{"setField", `^set ([A-Za-z_]\w*) of ([A-Za-z_]\w*) to (.+)$`},
+	{"setField", `^set ([A-Za-z_]\w*|"[^"]+") of ([A-Za-z_]\w*) to (.+)$`},
 	{"addColumn", `^add column ([A-Za-z_]\w*) to ([A-Za-z_]\w*) as (.+)$`},
 	{"make", `^(?:make|assign|set) (\w+) (.+)$`},
 	{"runScript", `^run script (.+?)(?: called ([A-Za-z_]\w*))?$`},

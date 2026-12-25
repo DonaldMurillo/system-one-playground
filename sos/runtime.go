@@ -184,7 +184,7 @@ func Run(ctx context.Context, p *Program, opts Options) (result *Result, err err
 	if err != nil {
 		return nil, err
 	}
-	if strings.Contains(analysis.Canonical, `import "connectors/`) {
+	if strings.Contains(analysis.Canonical, `import "connectors/`) || strings.Contains(analysis.Canonical, `import "./`) {
 		loadName := opts.SourcePath
 		if loadName == "" && opts.Dir != "" {
 			loadName = filepath.Join(opts.Dir, "script.sos")
@@ -1390,7 +1390,11 @@ func (r *runtime) execute(s *Statement) error {
 		if containsStreamHandle(v) {
 			return fmt.Errorf("cannot copy a stream with set")
 		}
-		rec[m[1]] = v
+		field := m[1]
+		if unq, uerr := strconv.Unquote(field); uerr == nil {
+			field = unq
+		}
+		rec[field] = v
 		return nil
 	case "streamFor":
 		name := strings.TrimSpace(m[2])

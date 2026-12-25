@@ -110,6 +110,7 @@ func generateDataset(outDir, benchPath string, trainCount, valCount int, seed in
 		{28, genV7DomainWorkflows},
 		{32, genV7AtomicClauses},
 		{80, genV8OfficeControlOpenAPI},
+		{95, genV9Frontiers},
 	}
 	totalWeight := 0
 	for _, g := range generators {

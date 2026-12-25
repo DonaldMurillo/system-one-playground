@@ -188,6 +188,18 @@ func (p *exprParser) atom() (any, error) {
 	t := p.t[p.i]
 	p.i++
 	if t.quoted {
+		if p.eat("of") {
+			v, e := p.atom()
+			if e != nil {
+				return nil, e
+			}
+			got, fieldType, e := propertyTyped(v, t.text, p.lastType, p.defs)
+			if e != nil {
+				return nil, e
+			}
+			p.lastType = fieldType
+			return got, nil
+		}
 		p.lastType = TypeRef{}
 		return interpolate(t.text, p.env, p.item)
 	}

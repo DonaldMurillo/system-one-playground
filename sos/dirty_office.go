@@ -43,6 +43,10 @@ func detectTabularHeaderRow(rows [][]string) (int, []string) {
 			if s == "" {
 				continue
 			}
+			// Banner/metadata lines like "Generated: Oct 2, 2026 | Currency: USD" are not column headers.
+			if strings.Contains(s, ":") || strings.Contains(s, "|") {
+				return false
+			}
 			ne++
 			if _, ok := parseOfficeNumber(s); !ok {
 				alphaCells++
@@ -69,11 +73,23 @@ func detectTabularHeaderRow(rows [][]string) (int, []string) {
 		minHeaderCols = maxWidth - 1
 	}
 	headerIdx := 0
-	if r0Count == 0 || (maxWidth >= 2 && r0Count < minHeaderCols) {
+	if r0Count == 0 || (maxWidth >= 2 && (r0Count < minHeaderCols || !isHeaderLike(rows[0]))) {
+		found := false
+		// First pass: prefer full-width header rows matching maxWidth.
 		for i := 0; i < scanLimit; i++ {
-			if nonEmptyCount(rows[i]) >= minHeaderCols && isHeaderLike(rows[i]) {
+			if nonEmptyCount(rows[i]) == maxWidth && isHeaderLike(rows[i]) {
 				headerIdx = i
+				found = true
 				break
+			}
+		}
+		// Fallback pass: allow maxWidth-1 if no full-width header row was found.
+		if !found {
+			for i := 0; i < scanLimit; i++ {
+				if nonEmptyCount(rows[i]) >= minHeaderCols && isHeaderLike(rows[i]) {
+					headerIdx = i
+					break
+				}
 			}
 		}
 	}

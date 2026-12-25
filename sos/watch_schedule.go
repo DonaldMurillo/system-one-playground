@@ -270,21 +270,36 @@ func compileWatchAndScheduleEnglish(joined, dir string) ([]string, string, bool)
 	return nil, "", false
 }
 
+var (
+	wsWatchTriggerRe = regexp.MustCompile(`(?is)^(?:set\s+up\s+(?:a\s+)?watcher\s+on\s+(?:the\s+)?|watch\s+(?:the\s+)?(?:folder\s+)?)(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))/?(?:\s+folder|\s+directory)?\b(.*)$`)
+	wsParenExampleRe = regexp.MustCompile(`\([^)]*\)`)
+	wsOutAsFmtDirRe  = regexp.MustCompile(`(?i)\b(?:save|write|export)\b[^.;\n]*?\bas\s+(?:a\s+|an\s+)?(csv|json|xlsx|html|docx|pptx)\b[^.;\n]*?\b(?:inside|in|into|to)\s+(?:the\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))/?(?:\s+folder|\s+directory)?\b`)
+	wsOutFolderRe    = regexp.MustCompile(`(?i)\b(?:saves?|writes?|exports?|puts?)\b[^.;\n]*?\b(?:into|inside|in|to)\s+(?:the\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))/?(?:\s+folder|\s+directory)?(?:\s+using|\s+with|\s*\.|\s*$)`)
+	wsWatchSortRe    = regexp.MustCompile(`(?i)\bsort(?:s|ed)?\b[^.;\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_ ]{1,28}?)(?:\s+(?:from\s+)?(highest\s+to\s+lowest|lowest\s+to\s+highest|descending|ascending|desc|asc))?(?:[.,;]|$|\s+and\b)`)
+)
+
 func tryCompileWatchFolderEnglish(joined, dir string) ([]string, string, bool) {
-	sub := wsWatchFolderRe.FindStringSubmatch(strings.TrimSpace(joined))
-	if len(sub) != 7 {
+	trimmed := strings.TrimSpace(joined)
+	folder := ""
+	ext := ""
+	bodyText := ""
+
+	if sub := wsWatchFolderRe.FindStringSubmatch(trimmed); len(sub) == 7 {
+		folder = strings.TrimRight(cleanQuotedToken(firstNonEmptyStr(sub[2], sub[3], sub[4])), "/")
+		ext = strings.ToLower(strings.TrimSpace(firstNonEmptyStr(sub[1], sub[5])))
+		bodyText = strings.TrimSpace(strings.TrimRight(sub[6], "."))
+	} else if sub := wsWatchTriggerRe.FindStringSubmatch(trimmed); len(sub) == 5 {
+		folder = strings.TrimRight(cleanQuotedToken(firstNonEmptyStr(sub[1], sub[2], sub[3])), "/")
+		bodyText = strings.TrimSpace(sub[4])
+		if em := regexp.MustCompile(`(?i)\b(?:new|any|incoming)\s+\.?(csv|json|jsonl|xlsx|docx|pdf|txt)\b`).FindStringSubmatch(bodyText); len(em) == 2 {
+			ext = strings.ToLower(em[1])
+		}
+	} else {
 		return nil, "", false
 	}
-	fmt1 := strings.ToLower(strings.TrimSpace(sub[1]))
-	folder := strings.TrimRight(cleanQuotedToken(firstNonEmptyStr(sub[2], sub[3], sub[4])), "/")
-	fmt2 := strings.ToLower(strings.TrimSpace(sub[5]))
-	bodyText := strings.TrimSpace(strings.TrimRight(sub[6], "."))
+
 	if folder == "" || bodyText == "" {
 		return nil, "", false
-	}
-	ext := fmt1
-	if ext == "" {
-		ext = fmt2
 	}
 	if ext == "" {
 		ext = "csv"
@@ -323,24 +338,50 @@ func tryCompileWatchFolderEnglish(joined, dir string) ([]string, string, bool) {
 	var bodyLines []string
 	bodyLines = append(bodyLines, fmt.Sprintf("read file.path as %s called rows", readFmt))
 
-	// Parse filter/sort/save clauses from bodyText
-	saveMatch := cfSavePathRe.FindStringSubmatch(bodyText)
-	if len(saveMatch) != 2 {
+	// Strip parenthetical example filenames like "(like processed/batch_alpha.csv)" before resolving output target.
+	cleanBody := wsParenExampleRe.ReplaceAllString(bodyText, " ")
+
+	outFmt := ""
+	outExpr := ""
+	if am := wsOutAsFmtDirRe.FindStringSubmatch(cleanBody); len(am) == 5 {
+		outFmt = strings.ToLower(strings.TrimSpace(am[1]))
+		outDir := strings.TrimRight(cleanQuotedToken(firstNonEmptyStr(am[2], am[3], am[4])), "/")
+		if outDir != "" && !strings.Contains(filepath.Base(outDir), ".") {
+			outExpr = outDir + "/{file.stem}." + outFmt
+		}
+	}
+	if outExpr == "" {
+		if saveMatch := cfSavePathRe.FindStringSubmatch(cleanBody); len(saveMatch) == 2 {
+			rawOut := cleanQuotedToken(saveMatch[1])
+			outFmt = inferOutputFormatFromPath(rawOut)
+			outExpr = wsStemPlaceRe.ReplaceAllString(rawOut, "{file.stem}")
+		}
+	}
+	if outExpr == "" {
+		if fm := wsOutFolderRe.FindStringSubmatch(cleanBody); len(fm) == 4 {
+			outDir := strings.TrimRight(cleanQuotedToken(firstNonEmptyStr(fm[1], fm[2], fm[3])), "/")
+			if outDir != "" {
+				outFmt = ext
+				if outFmt == "jsonl" {
+					outFmt = "json"
+				}
+				outExpr = outDir + "/{file.stem}." + outFmt
+			}
+		}
+	}
+	if outExpr == "" {
 		return nil, "", false
 	}
-	rawOut := cleanQuotedToken(saveMatch[1])
-	outFmt := inferOutputFormatFromPath(rawOut)
-	outExpr := wsStemPlaceRe.ReplaceAllString(rawOut, "{file.stem}")
 
 	// Extract filter conditions via profile or clause parser
 	if len(prof.Columns) > 0 {
-		if conds := prof.inferFiltersFromText(bodyText); len(conds) > 0 {
+		if conds := prof.inferFiltersFromText(cleanBody); len(conds) > 0 {
 			bodyLines = append(bodyLines, fmt.Sprintf("keep rows where %s", strings.Join(conds, " and ")))
 		}
 	} else {
 		// Fallback simple `where <field> <op> <val>` without sample file on disk
 		whereRe := regexp.MustCompile(`(?i)\bwhere\s+([A-Za-z_][A-Za-z0-9_]*)\s*(>=|<=|!=|==|>|<|is|equals?)\s*("[^"]+"|'[^']+'|\d+(?:\.\d+)?|[A-Za-z0-9_.-]+)`)
-		if wm := whereRe.FindStringSubmatch(bodyText); len(wm) == 4 {
+		if wm := whereRe.FindStringSubmatch(cleanBody); len(wm) == 4 {
 			op := strings.ToLower(strings.TrimSpace(wm[2]))
 			if op == "is" || op == "equal" || op == "equals" {
 				op = "=="
@@ -353,7 +394,7 @@ func tryCompileWatchFolderEnglish(joined, dir string) ([]string, string, bool) {
 		}
 	}
 
-	if sm := cfBranchSortByRe.FindStringSubmatch(bodyText); len(sm) == 3 {
+	if sm := wsWatchSortRe.FindStringSubmatch(cleanBody); len(sm) == 3 {
 		field := strings.ReplaceAll(strings.TrimSpace(sm[1]), " ", "_")
 		if len(prof.Columns) > 0 {
 			if rcol := prof.resolveColumn(sm[1]); rcol != "" {
@@ -362,11 +403,11 @@ func tryCompileWatchFolderEnglish(joined, dir string) ([]string, string, bool) {
 		}
 		dirPhrase := strings.ToLower(strings.TrimSpace(sm[2]))
 		sortDir := "ascending"
-		if strings.Contains(dirPhrase, "desc") || strings.Contains(dirPhrase, "highest") && !strings.Contains(dirPhrase, "lowest to highest") {
+		if strings.Contains(dirPhrase, "desc") || (strings.Contains(dirPhrase, "highest") && !strings.Contains(dirPhrase, "lowest to highest")) {
 			sortDir = "descending"
 		}
-		if isSafeVarName(field) {
-			bodyLines = append(bodyLines, fmt.Sprintf("sort rows by %s %s", field, sortDir))
+		if field != "" {
+			bodyLines = append(bodyLines, fmt.Sprintf("sort rows by %s %s", sosSortFieldExpr(field), sortDir))
 		}
 	}
 
