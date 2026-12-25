@@ -1795,6 +1795,10 @@ func (a *semanticAnalysis) doIntent(n *semNode, scope *semScope, parentBlock str
 
 	node := a.graph.NodeAtLine(n.line.num)
 	if node == nil {
+		if hint, _ := DiagnoseEnglishLine(n.text, a.opts.Dir); hint != "" {
+			a.diagAt(n.line.num, "unknown construction: %s (%s)", n.text, hint)
+			return
+		}
 		a.diagAt(n.line.num, "unknown construction: %s", n.text)
 		return
 	}
@@ -1877,6 +1881,13 @@ func (a *semanticAnalysis) doIntent(n *semNode, scope *semScope, parentBlock str
 			a.diagAt(n.line.num, "unknown construction: %s", n.text)
 			return
 		}
+		if badCol, file, sug, cols, typo := checkExplicitWhereColumnTypo(n.text, a.opts.Dir); typo {
+			joinedLower := strings.ToLower(strings.Join(node.Lowering, "\n"))
+			if !strings.Contains(joinedLower, strings.ToLower(badCol)) {
+				a.diagAt(n.line.num, "column %q not found in %q — did you mean %q? (available: %s)", badCol, file, sug, summarizeList(cols, 6))
+				return
+			}
+		}
 		cand := semCandidate{
 			id:             "intent:" + node.Role,
 			meaning:        "lower to canonical SysOneScript: " + strings.Join(node.Lowering, "; "),
@@ -1946,6 +1957,10 @@ func (a *semanticAnalysis) doIntent(n *semNode, scope *semScope, parentBlock str
 	default:
 		if a.opts.Neural != nil {
 			a.doNeural(n, scope, parentBlock)
+			return
+		}
+		if hint, _ := DiagnoseEnglishLine(n.text, a.opts.Dir); hint != "" {
+			a.diagAt(n.line.num, "unknown construction: %s (%s)", n.text, hint)
 			return
 		}
 		a.diagAt(n.line.num, "unknown construction: %s", n.text)

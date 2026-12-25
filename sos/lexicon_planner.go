@@ -10,7 +10,7 @@ var (
 	lexDisqualComplexRe = mustCompileLazy(`(?i)\b(?:or|nor|neither|unless|except|excluding|overwrite|delete|wipe|nuke|email|slack|google\s+sheets|trim|uppercase|lowercase|title\s+case|running\s+sum|earliest|latest|untouched|unchanged|separately|both|for\s+any\s+row|update\s+the|command[\s-]+line|ask\s+the\s+user|interactively|prompt|watch\s+the|sqlite|postgres(?:ql)?|database|https?://|environment\s+variable|disk\s+space|markdown|summary\s+table|reconcile|discrepancies|tax\s+rate|percent|discount|streamlined|template|run_history|append\s+a\s+json|last\s+\d+\s+run|deduplicate)\b`)
 	lexRoundDecimalsRe  = mustCompileLazy(`(?i)\b(?:to\s+)?(\$NUM\d+|zero|one|two|three|four|five|six)\s+decimal(?:\s+places?|s)?\b`)
 	lexByFieldRe        = mustCompileLazy(`(?i)\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	lexFieldEqStrRe     = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|equals?|(?:is\s+)?equal\s+to|matches)\s+\$STR(\d+)\b`)
+	lexFieldEqStrRe     = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:==|\b(?:is|equals?|(?:is\s+)?equal\s+to|matches)\b)\s*\$STR(\d+)\b`)
 	lexFieldEqEnumRe    = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|equals?|(?:is\s+)?equal\s+to|set\s+to)\s+(high|medium|low|critical|urgent|error|warn|warning|info|debug|paid|unpaid|overdue|open|closed|done|pending|approved|rejected|completed|refunded|active|enterprise|qualified|prospect|north|south|east|west)\b`)
 	lexHaveStatusStrRe  = mustCompileLazy(`(?i)\b(?:have|has|with)\s+(?:the\s+)?(status|priority|region|level|tier|state)\s+\$STR(\d+)\b`)
 	lexAssignedStrRe    = mustCompileLazy(`(?i)\b(?:assigned\s+to|owned\s+by)\s+\$STR(\d+)\b`)

@@ -71,6 +71,8 @@ func peekLocalFileSchema(dir, quotedPath string) []string {
 	case ".csv":
 		r := csv.NewReader(bytes.NewReader(raw))
 		r.FieldsPerRecord = -1
+		r.TrimLeadingSpace = true
+		r.LazyQuotes = true
 		var sample [][]string
 		for len(sample) < 15 {
 			row, err := r.Read()

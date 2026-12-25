@@ -200,6 +200,16 @@ func Analyze(ctx context.Context, source string, opts AnalyzeOptions) (*Analysis
 		a.scan.applyIntentGraph(a.graph, opts.Neural != nil, savedLines)
 	}
 	out.Diagnostics = append(out.Diagnostics, a.scan.diagnostics...)
+	if opts.Dir != "" {
+		for i := range out.Diagnostics {
+			if strings.HasPrefix(out.Diagnostics[i].Message, "unknown construction: ") {
+				rawLine := strings.TrimPrefix(out.Diagnostics[i].Message, "unknown construction: ")
+				if hint, _ := DiagnoseEnglishLine(rawLine, opts.Dir); hint != "" && !strings.Contains(out.Diagnostics[i].Message, hint) {
+					out.Diagnostics[i].Message = out.Diagnostics[i].Message + " (" + hint + ")"
+				}
+			}
+		}
+	}
 
 	if opts.Locked && opts.Saved == nil {
 		err := errors.New("locked analysis requires a saved resolution")

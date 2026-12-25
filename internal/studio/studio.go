@@ -314,8 +314,13 @@ func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
 	if diagnostics == nil {
 		diagnostics = []sos.Diagnostic{}
 	}
+	quickFixes := sos.DiagnoseSource(req.Source, s.dir)
+	if quickFixes == nil {
+		quickFixes = []sos.QuickFix{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"diagnostics":      sos.EditorDiagnostics(filename, req.Source, diagnostics),
+		"quickFixes":       quickFixes,
 		"commands":         commandsMeta(program),
 		"actions":          program.ActionMetadata(),
 		"possibleFailures": failureMetadata(program),

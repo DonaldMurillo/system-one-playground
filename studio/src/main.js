@@ -140,11 +140,48 @@ function setMarkers(diagnostics) {
 function renderDiagnostics() {
   const ul = $('diagnostics')
   ul.innerHTML = ''
+  const fixes = state.quickFixes || []
+  if (fixes.length) {
+    const bar = document.createElement('li')
+    bar.className = 'quick-fixes'
+    bar.style.display = 'flex'
+    bar.style.flexWrap = 'wrap'
+    bar.style.gap = '6px'
+    bar.style.alignItems = 'center'
+    const lbl = document.createElement('span')
+    lbl.className = 'loc'
+    lbl.textContent = 'Quick fix'
+    bar.appendChild(lbl)
+    for (const fx of fixes) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'btn-secondary'
+      btn.style.fontSize = '12px'
+      btn.style.padding = '2px 8px'
+      btn.textContent = fx.label
+      btn.title = fx.message || fx.label
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation()
+        const cur = editor.getValue()
+        if (fx.find && fx.replace && cur.includes(fx.find)) {
+          editor.setValue(cur.replace(fx.find, fx.replace))
+        } else if (fx.replace) {
+          editor.setValue(cur ? `${cur.trimEnd()} ${fx.replace}` : `Read ${fx.replace}`)
+        }
+        editor.focus()
+        scheduleCheck()
+      })
+      bar.appendChild(btn)
+    }
+    ul.appendChild(bar)
+  }
   if (!state.diagnostics.length) {
-    const li = document.createElement('li')
-    li.className = 'none'
-    li.textContent = 'No diagnostics.'
-    ul.appendChild(li)
+    if (!fixes.length) {
+      const li = document.createElement('li')
+      li.className = 'none'
+      li.textContent = 'No diagnostics.'
+      ul.appendChild(li)
+    }
     return
   }
   for (const d of state.diagnostics) {
@@ -173,6 +210,7 @@ function scheduleCheck() {
       const epoch = diagnosticEpoch
       const r = await api('/api/check', { source: editor.getValue() })
       if (version === editor.getModel().getVersionId() && epoch === diagnosticEpoch) {
+        state.quickFixes = r.quickFixes || []
         setMarkers(r.diagnostics)
         state.actions = r.actions || []
         renderCommands(r.commands || null)
