@@ -48,7 +48,8 @@ const (
 // EnvelopeTraits captures top-level and sub-level execution properties inferred
 // from English phrasing (lifecycle bounds, I/O surface, effects, and safety).
 type EnvelopeTraits struct {
-	Lifecycle string   `json:"lifecycle,omitempty"` // one_shot | bounded | continuous | unclear
+	Lifecycle string   `json:"lifecycle,omitempty"` // one_shot | bounded | continuous | scheduled | unclear
+	Schedule  string   `json:"schedule,omitempty"`  // standard 5-field cron when scheduled
 	Bound     string   `json:"bound,omitempty"`     // e.g. "5 times", "each item in tickets", "until interrupted"
 	Surface   string   `json:"surface,omitempty"`   // console | file | http_api | ui | silent | mixed
 	Effects   []string `json:"effects,omitempty"`   // e.g. filesystem.read, filesystem.watch, network.http, stdout

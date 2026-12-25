@@ -677,6 +677,28 @@ func analyze(p *Program) []Diagnostic {
 				}
 				names = old
 				continue
+			case "watchInbox":
+				checkExpr(s, m[1], false)
+				if m[2] != "" {
+					checkExpr(s, m[2], false)
+				}
+				if m[3] != "" {
+					checkExpr(s, m[3], false)
+				}
+				if m[4] != "" {
+					checkExpr(s, m[4], false)
+				}
+				old := names
+				names = copyNames(names)
+				names[m[5]] = true
+				walk(s.Body)
+				for k := range names {
+					if k != m[5] {
+						old[k] = true
+					}
+				}
+				names = old
+				continue
 			case "when", "while":
 				checkExpr(s, m[1], false)
 				if v, e := evaluate(m[1], nil, nil); e == nil {

@@ -30,6 +30,9 @@ var (
 // if/otherwise conditional branches, and bounded retry/fallback workflows into
 // canonical SysOneScript statements.
 func compileControlFlowEnglish(joined, dir string) ([]string, string, bool) {
+	if lines, reason, ok := compileWatchAndScheduleEnglish(joined, dir); ok {
+		return lines, reason, true
+	}
 	if lines, reason, ok := tryCompileRetryFallbackEnglish(joined, dir); ok {
 		return lines, reason, true
 	}
