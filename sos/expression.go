@@ -673,6 +673,13 @@ func binary(op string, a, b any) (any, error) {
 	x, xok := number(a)
 	y, yok := number(b)
 	if !xok || !yok {
+		if op == "<" || op == "<=" || op == ">" || op == ">=" {
+			aBlank := a == nil || (func() bool { s, ok := a.(string); return ok && strings.TrimSpace(s) == "" })()
+			bBlank := b == nil || (func() bool { s, ok := b.(string); return ok && strings.TrimSpace(s) == "" })()
+			if (aBlank && yok) || (bBlank && xok) || (aBlank && bBlank) {
+				return false, nil
+			}
+		}
 		return nil, fmt.Errorf("%s requires compatible values", op)
 	}
 	var n float64

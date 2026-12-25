@@ -1609,10 +1609,11 @@ func (r *runtime) execute(s *Statement) error {
 			return e
 		}
 		v, e := readData(path, m[2])
-		if e == nil {
-			r.env[m[3]] = v
+		if e != nil {
+			return EnrichMissingFileError(e, r.opts.Dir, path)
 		}
-		return e
+		r.env[m[3]] = v
+		return nil
 	case "readSheet":
 		path, e := r.path(m[1])
 		if e != nil {
@@ -1624,7 +1625,7 @@ func (r *runtime) execute(s *Statement) error {
 		}
 		raw, e := os.ReadFile(path)
 		if e != nil {
-			return e
+			return EnrichMissingFileError(e, r.opts.Dir, path)
 		}
 		v, e := decodeXLSXSheet(raw, sheetName)
 		if e == nil {
@@ -3266,6 +3267,8 @@ func decodeCSV(data []byte) ([]any, error) {
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	reader := csv.NewReader(bytes.NewReader(data))
 	reader.FieldsPerRecord = -1
+	reader.TrimLeadingSpace = true
+	reader.LazyQuotes = true
 	rows, err := reader.ReadAll()
 	if err != nil {
 		return nil, fmt.Errorf("invalid csv: %w", err)

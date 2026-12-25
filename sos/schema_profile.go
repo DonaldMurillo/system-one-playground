@@ -114,6 +114,7 @@ func peekLocalFileProfile(dir, filePath string) *localFileProfile {
 		csvText := strings.TrimPrefix(string(raw), "\uFEFF")
 		r := csv.NewReader(strings.NewReader(csvText))
 		r.FieldsPerRecord = -1
+		r.TrimLeadingSpace = true
 		r.LazyQuotes = true
 		if ext == ".tsv" {
 			r.Comma = '\t'
@@ -489,7 +490,8 @@ var (
 	profNegLeadRe     = mustCompileLazy(`(?i)\b(?:drops?|excludes?|removes?|scratch(?:es)?|omits?|ignores?|skips?|without|not|no|aren'?t|isn'?t|haven'?t|hasn'?t|filters?\s+out|strips?\s+out|toss(?:es)?\s+out|throws?\s+out|clears?\s+out|leaves?\s+out|weeds?\s+out|cuts?\s+out)\b`)
 	profCmpAtLeastRe  = mustCompileLazy(`(?i)(?:([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s+(?:is\s+|are\s+|has\s+been\s+|have\s+been\s+|open\s+for\s+|for\s+|worth\s+|lasts?\s+)?)?(at\s+least|more\s+than|greater\s+than|longer\s+than|shorter\s+than|over|above|under|below|less\s+than|at\s+most|>=|<=|>|<)\s*(\$?\d[\d,]*(?:\.\d+)?)(?:\s+(days?\s+overdue|hours?\s+open|minutes?|mins?|days?|hours?))?`)
 	profOrLessMoreRe  = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+|are\s+)?(\$?-?\d[\d,]*(?:\.\d+)?)\s+or\s+(less|fewer|lower|more|greater|higher)\b`)
-	profContainsRe    = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:contains?|includes?)\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_@#.:-]+))`)
+	profExplicitStrEqRe = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s*(==|!=)\s*("[^"]+"|'[^']+')`)
+	profContainsRe      = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:contains?|includes?)\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_@#.:-]+))`)
 	profYearOnlyRe    = mustCompileLazy(`(?i)\b(?:from|in|for|during|year)\s+(20\d{2}|19\d{2})\b`)
 	profColBelowColRe = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_ ]{1,30}?)\s+(?:has\s+dipped\s+below|dipped\s+below|is\s+below|below|is\s+less\s+than|less\s+than|under|<)\s+(?:the\s+|our\s+|their\s+)?([A-Za-z_][A-Za-z0-9_ ]{1,30}?)(?:[.,;?!]|$)`)
 	profColAboveColRe = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_ ]{1,30}?)\s+(?:exceeds?|is\s+above|above|is\s+greater\s+than|greater\s+than|more\s+than|over|>)\s+(?:the\s+|our\s+|their\s+)?([A-Za-z_][A-Za-z0-9_ ]{1,30}?)(?:[.,;?!]|$)`)
@@ -675,6 +677,24 @@ func (p *localFileProfile) inferFiltersFromText(text string) []string {
 		} else if len(posVals) >= 2 {
 			addCond("(" + strings.Join(posVals, " or ") + ")")
 		}
+	}
+
+	// 2a. Explicit equality/inequality filters (`region == "West"`, `status != "closed"`)
+	for _, m := range profExplicitStrEqRe.FindAllStringSubmatch(text, -1) {
+		if len(m) < 4 {
+			continue
+		}
+		col := p.resolveColumn(strings.TrimSpace(m[1]))
+		if col == "" {
+			continue
+		}
+		colRef := col
+		if !isSafeVarName(col) {
+			colRef = fmt.Sprintf("%q of item", col)
+		}
+		op := m[2]
+		val := strings.Trim(m[3], `"'`)
+		addCond(fmt.Sprintf("%s %s %q", colRef, op, val))
 	}
 
 	// 2b. Explicit substring-contains filters ("whose subject contains URGENT")

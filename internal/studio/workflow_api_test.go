@@ -177,3 +177,31 @@ func TestStudioDAGAndCatalogAPI(t *testing.T) {
 		t.Fatalf("drop table failed: %d %+v", dropRes.StatusCode, dropJSON)
 	}
 }
+
+func TestCheckReturnsQuickFixes(t *testing.T) {
+	s, ts := newTestServer(t)
+	if err := os.WriteFile(filepath.Join(s.dir, "sales.csv"), []byte("region,amount\nWest,500\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	body, _ := json.Marshal(map[string]any{"source": "Read saless.csv, keep rows where amount > 100"})
+	res, data := post(t, ts, s.Token(), "/api/check", string(body))
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("/api/check status = %d", res.StatusCode)
+	}
+	raw, _ := json.Marshal(data["quickFixes"])
+	if !strings.Contains(string(raw), `"file_typo"`) || !strings.Contains(string(raw), `"sales.csv"`) {
+		t.Fatalf("expected file_typo quickFix for sales.csv, got: %s", string(raw))
+	}
+
+	body2, _ := json.Marshal(map[string]any{"source": "Read sales.csv, keep rows where amout > 100"})
+	res2, data2 := post(t, ts, s.Token(), "/api/check", string(body2))
+	if res2.StatusCode != http.StatusOK {
+		t.Fatalf("/api/check status = %d", res2.StatusCode)
+	}
+	raw2, _ := json.Marshal(data2["quickFixes"])
+	if !strings.Contains(string(raw2), `"column_typo"`) || !strings.Contains(string(raw2), `"amount"`) {
+		t.Fatalf("expected column_typo quickFix for amount, got: %s", string(raw2))
+	}
+}
+
