@@ -502,9 +502,12 @@ func parseCronField(field string, low, high int, names map[string]int, allowSeve
 			}
 			end = high
 		}
+		isRestricted := !(part == "*" && step == 1)
 		for v := begin; v <= end; v += step {
 			out.values[v] = true
-			out.restricted = true
+			if isRestricted {
+				out.restricted = true
+			}
 		}
 	}
 	if allowSevenAsLow && out.values[7] {

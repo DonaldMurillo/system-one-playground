@@ -498,6 +498,14 @@ func (r *runtime) block(sts []*Statement) error {
 			err = r.execWatchInbox(s)
 		} else if s.Kind == "validate" {
 			err = r.execValidate(s)
+		} else if s.Kind == "streamChunks" {
+			err = r.execStreamChunks(s)
+		} else if s.Kind == "appendRows" {
+			err = r.execAppendRows(s)
+		} else if s.Kind == "dedupe" {
+			err = r.execDedupe(s)
+		} else if s.Kind == "fuzzyJoin" {
+			err = r.execFuzzyJoin(s)
 		} else {
 			err = r.execute(s)
 		}
@@ -1771,9 +1779,11 @@ func (r *runtime) execute(s *Statement) error {
 		}
 		out := []any{}
 		predicate := m[2]
-		for _, item := range a {
-			if e = r.tick(); e != nil {
-				return e
+		for idx, item := range a {
+			if idx&255 == 0 {
+				if e = r.tick(); e != nil {
+					return e
+				}
 			}
 			var v any
 			if jevPredicate(predicate) {
