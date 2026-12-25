@@ -464,9 +464,76 @@ func (m NeuralMask) UnmaskLines(lines []string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		out[i] = unmasked
+		out[i] = alignUnmaskedLineFormat(unmasked)
 	}
 	return out, nil
+}
+
+var (
+	neuralReadFmtRe   = mustCompileLazy(`^(\s*read\s+"([^"]+)"\s+as\s+)(csv|json|lines of json|text|xlsx|docx|pdf|mbox|ics)(\s+called\s+.+)$`)
+	neuralSaveFmtRe   = mustCompileLazy(`^(\s*save\s+.+?\s+as\s+)(csv|json|lines of json|text|xlsx|pptx|html|pdf|ics)(\s+in\s+"([^"]+)")$`)
+	neuralStreamFmtRe = mustCompileLazy(`^(\s*stream\s+)(csv|lines of json)(\s+"([^"]+)"\s+in\s+chunks\s+of\s+.+)$`)
+)
+
+func alignUnmaskedLineFormat(line string) string {
+	extFmtRead := func(path string) string {
+		low := strings.ToLower(path)
+		switch {
+		case strings.HasSuffix(low, ".ics"):
+			return "ics"
+		case strings.HasSuffix(low, ".mbox"):
+			return "mbox"
+		case strings.HasSuffix(low, ".jsonl"), strings.HasSuffix(low, ".ndjson"):
+			return "lines of json"
+		case strings.HasSuffix(low, ".xlsx"):
+			return "xlsx"
+		case strings.HasSuffix(low, ".docx"):
+			return "docx"
+		case strings.HasSuffix(low, ".pdf"):
+			return "pdf"
+		}
+		return ""
+	}
+	extFmtSave := func(path string) string {
+		low := strings.ToLower(path)
+		switch {
+		case strings.HasSuffix(low, ".ics"):
+			return "ics"
+		case strings.HasSuffix(low, ".xlsx"):
+			return "xlsx"
+		case strings.HasSuffix(low, ".pptx"):
+			return "pptx"
+		case strings.HasSuffix(low, ".html"), strings.HasSuffix(low, ".htm"):
+			return "html"
+		case strings.HasSuffix(low, ".jsonl"), strings.HasSuffix(low, ".ndjson"):
+			return "lines of json"
+		case strings.HasSuffix(low, ".json"):
+			return "json"
+		case strings.HasSuffix(low, ".csv"):
+			return "csv"
+		}
+		return ""
+	}
+	if sub := neuralReadFmtRe.FindStringSubmatch(line); len(sub) == 5 {
+		if want := extFmtRead(sub[2]); want != "" && want != sub[3] {
+			return sub[1] + want + sub[4]
+		}
+	}
+	if sub := neuralSaveFmtRe.FindStringSubmatch(line); len(sub) == 5 {
+		if want := extFmtSave(sub[4]); want != "" && want != sub[2] {
+			return sub[1] + want + sub[3]
+		}
+	}
+	if sub := neuralStreamFmtRe.FindStringSubmatch(line); len(sub) == 5 {
+		low := strings.ToLower(sub[4])
+		if (strings.HasSuffix(low, ".jsonl") || strings.HasSuffix(low, ".ndjson")) && sub[2] != "lines of json" {
+			return sub[1] + "lines of json" + sub[3]
+		}
+		if strings.HasSuffix(low, ".csv") && sub[2] != "csv" {
+			return sub[1] + "csv" + sub[3]
+		}
+	}
+	return line
 }
 
 // UnmaskText replaces any valid placeholders in a diagnostic message while

@@ -1,0 +1,276 @@
+//go:build amd64
+
+#include "textflag.h"
+
+// func cpuidAVX2FMA() bool
+// Verifies OSXSAVE + AVX + FMA (CPUID leaf 1), OS YMM state (XGETBV), and AVX2 (CPUID leaf 7).
+TEXT ·cpuidAVX2FMA(SB), NOSPLIT, $0-1
+	// Check max basic CPUID leaf >= 7
+	MOVL $0, AX
+	CPUID
+	CMPL AX, $7
+	JL no_avx2
+
+	// Leaf 1: check ECX bits 27 (OSXSAVE), 28 (AVX), 12 (FMA)
+	MOVL $1, AX
+	CPUID
+	// Mask = (1<<27) | (1<<28) | (1<<12) = 0x18001000
+	ANDL $0x18001000, CX
+	CMPL CX, $0x18001000
+	JNE no_avx2
+
+	// Check XGETBV(0) bits 1 (XMM) and 2 (YMM) are enabled by OS
+	XORL CX, CX
+	XGETBV
+	ANDL $0x06, AX
+	CMPL AX, $0x06
+	JNE no_avx2
+
+	// Leaf 7, subleaf 0: check EBX bit 5 (AVX2)
+	MOVL $7, AX
+	XORL CX, CX
+	CPUID
+	ANDL $0x20, BX
+	CMPL BX, $0x20
+	JNE no_avx2
+
+	MOVB $1, ret+0(FP)
+	RET
+
+no_avx2:
+	MOVB $0, ret+0(FP)
+	RET
+
+// Read-only nibble masks (16 bytes each).
+DATA mask0f<>+0(SB)/8, $0x0f0f0f0f0f0f0f0f
+DATA mask0f<>+8(SB)/8, $0x0f0f0f0f0f0f0f0f
+GLOBL mask0f<>(SB), RODATA|NOPTR, $16
+
+DATA bias08<>+0(SB)/8, $0x0808080808080808
+DATA bias08<>+8(SB)/8, $0x0808080808080808
+GLOBL bias08<>(SB), RODATA|NOPTR, $16
+
+// func dotQ4RowAVX2(rowPtr *byte, xPtr *float32, nBlocks int, f16Tbl *float32) float32
+TEXT ·dotQ4RowAVX2(SB), NOSPLIT, $0-36
+	MOVQ rowPtr+0(FP), SI
+	MOVQ xPtr+8(FP), DI
+	MOVQ nBlocks+16(FP), CX
+	MOVQ f16Tbl+24(FP), R8
+
+	VXORPS Y15, Y15, Y15
+	TESTQ CX, CX
+	JLE done_q4
+
+	VMOVDQU mask0f<>(SB), X12
+	VMOVDQU bias08<>(SB), X13
+
+loop_q4:
+	// Load uint16 f16 scale and broadcast float32 from f16ToF32Table
+	MOVWLZX (SI), AX
+	VBROADCASTSS (R8)(AX*4), Y0
+
+	// Load 16 bytes (32 x 4-bit nibbles)
+	VMOVDQU 2(SI), X1
+
+	// Low nibbles -> X2 (signed int8 in [-8..7] for elements 0..15)
+	VPAND X12, X1, X2
+	VPSUBB X13, X2, X2
+
+	// High nibbles -> X3 (signed int8 in [-8..7] for elements 16..31)
+	VPSRLW $4, X1, X3
+	VPAND X12, X3, X3
+	VPSUBB X13, X3, X3
+
+	// Elements 0..7
+	VPMOVSXBD X2, Y4
+	VCVTDQ2PS Y4, Y4
+	VMULPS 0(DI), Y4, Y5
+
+	// Elements 8..15
+	VPSRLDQ $8, X2, X2
+	VPMOVSXBD X2, Y4
+	VCVTDQ2PS Y4, Y4
+	VFMADD231PS 32(DI), Y4, Y5
+
+	// Elements 16..23
+	VPMOVSXBD X3, Y4
+	VCVTDQ2PS Y4, Y4
+	VFMADD231PS 64(DI), Y4, Y5
+
+	// Elements 24..31
+	VPSRLDQ $8, X3, X3
+	VPMOVSXBD X3, Y4
+	VCVTDQ2PS Y4, Y4
+	VFMADD231PS 96(DI), Y4, Y5
+
+	// acc += scale * blockSum
+	VFMADD231PS Y0, Y5, Y15
+
+	ADDQ $18, SI
+	ADDQ $128, DI
+	DECQ CX
+	JNZ loop_q4
+
+done_q4:
+	VEXTRACTF128 $1, Y15, X0
+	VADDPS X0, X15, X15
+	VHADDPS X15, X15, X15
+	VHADDPS X15, X15, X15
+	MOVSS X15, ret+32(FP)
+	VZEROUPPER
+	RET
+
+// func dotQ4TwoRowsAVX2(row0Ptr, row1Ptr *byte, xPtr *float32, nBlocks int, f16Tbl *float32) (r0, r1 float32)
+TEXT ·dotQ4TwoRowsAVX2(SB), NOSPLIT, $0-48
+	MOVQ row0Ptr+0(FP), SI
+	MOVQ row1Ptr+8(FP), R9
+	MOVQ xPtr+16(FP), DI
+	MOVQ nBlocks+24(FP), CX
+	MOVQ f16Tbl+32(FP), R8
+
+	VXORPS Y14, Y14, Y14
+	VXORPS Y15, Y15, Y15
+	TESTQ CX, CX
+	JLE done_q4_2
+
+	VMOVDQU mask0f<>(SB), X12
+	VMOVDQU bias08<>(SB), X13
+
+loop_q4_2:
+	// Load 32 floats of x ONCE for both rows into Y6..Y9
+	VMOVUPS 0(DI), Y6
+	VMOVUPS 32(DI), Y7
+	VMOVUPS 64(DI), Y8
+	VMOVUPS 96(DI), Y9
+
+	// --- Row 0 ---
+	MOVWLZX (SI), AX
+	VBROADCASTSS (R8)(AX*4), Y0
+	VMOVDQU 2(SI), X1
+	VPAND X12, X1, X2
+	VPSUBB X13, X2, X2
+	VPSRLW $4, X1, X3
+	VPAND X12, X3, X3
+	VPSUBB X13, X3, X3
+
+	VPMOVSXBD X2, Y4
+	VCVTDQ2PS Y4, Y4
+	VMULPS Y6, Y4, Y5
+	VPSRLDQ $8, X2, X2
+	VPMOVSXBD X2, Y4
+	VCVTDQ2PS Y4, Y4
+	VFMADD231PS Y7, Y4, Y5
+	VPMOVSXBD X3, Y4
+	VCVTDQ2PS Y4, Y4
+	VFMADD231PS Y8, Y4, Y5
+	VPSRLDQ $8, X3, X3
+	VPMOVSXBD X3, Y4
+	VCVTDQ2PS Y4, Y4
+	VFMADD231PS Y9, Y4, Y5
+	VFMADD231PS Y0, Y5, Y14
+
+	// --- Row 1 ---
+	MOVWLZX (R9), AX
+	VBROADCASTSS (R8)(AX*4), Y0
+	VMOVDQU 2(R9), X1
+	VPAND X12, X1, X2
+	VPSUBB X13, X2, X2
+	VPSRLW $4, X1, X3
+	VPAND X12, X3, X3
+	VPSUBB X13, X3, X3
+
+	VPMOVSXBD X2, Y4
+	VCVTDQ2PS Y4, Y4
+	VMULPS Y6, Y4, Y5
+	VPSRLDQ $8, X2, X2
+	VPMOVSXBD X2, Y4
+	VCVTDQ2PS Y4, Y4
+	VFMADD231PS Y7, Y4, Y5
+	VPMOVSXBD X3, Y4
+	VCVTDQ2PS Y4, Y4
+	VFMADD231PS Y8, Y4, Y5
+	VPSRLDQ $8, X3, X3
+	VPMOVSXBD X3, Y4
+	VCVTDQ2PS Y4, Y4
+	VFMADD231PS Y9, Y4, Y5
+	VFMADD231PS Y0, Y5, Y15
+
+	ADDQ $18, SI
+	ADDQ $18, R9
+	ADDQ $128, DI
+	DECQ CX
+	JNZ loop_q4_2
+
+done_q4_2:
+	VEXTRACTF128 $1, Y14, X0
+	VADDPS X0, X14, X14
+	VHADDPS X14, X14, X14
+	VHADDPS X14, X14, X14
+	MOVSS X14, r0+40(FP)
+
+	VEXTRACTF128 $1, Y15, X0
+	VADDPS X0, X15, X15
+	VHADDPS X15, X15, X15
+	VHADDPS X15, X15, X15
+	MOVSS X15, r1+44(FP)
+
+	VZEROUPPER
+	RET
+
+// func dotQ8RowAVX2(rowPtr *byte, xPtr *float32, nBlocks int, f16Tbl *float32) float32
+TEXT ·dotQ8RowAVX2(SB), NOSPLIT, $0-36
+	MOVQ rowPtr+0(FP), SI
+	MOVQ xPtr+8(FP), DI
+	MOVQ nBlocks+16(FP), CX
+	MOVQ f16Tbl+24(FP), R8
+
+	VXORPS Y15, Y15, Y15
+	TESTQ CX, CX
+	JLE done_q8
+
+loop_q8:
+	MOVWLZX (SI), AX
+	VBROADCASTSS (R8)(AX*4), Y0
+
+	// Load 32 signed int8 weights
+	VMOVDQU 2(SI), X1
+	VMOVDQU 18(SI), X2
+
+	// Elements 0..7
+	VPMOVSXBD X1, Y4
+	VCVTDQ2PS Y4, Y4
+	VMULPS 0(DI), Y4, Y5
+
+	// Elements 8..15
+	VPSRLDQ $8, X1, X1
+	VPMOVSXBD X1, Y4
+	VCVTDQ2PS Y4, Y4
+	VFMADD231PS 32(DI), Y4, Y5
+
+	// Elements 16..23
+	VPMOVSXBD X2, Y4
+	VCVTDQ2PS Y4, Y4
+	VFMADD231PS 64(DI), Y4, Y5
+
+	// Elements 24..31
+	VPSRLDQ $8, X2, X2
+	VPMOVSXBD X2, Y4
+	VCVTDQ2PS Y4, Y4
+	VFMADD231PS 96(DI), Y4, Y5
+
+	// acc += scale * blockSum
+	VFMADD231PS Y0, Y5, Y15
+
+	ADDQ $34, SI
+	ADDQ $128, DI
+	DECQ CX
+	JNZ loop_q8
+
+done_q8:
+	VEXTRACTF128 $1, Y15, X0
+	VADDPS X0, X15, X15
+	VHADDPS X15, X15, X15
+	VHADDPS X15, X15, X15
+	MOVSS X15, ret+32(FP)
+	VZEROUPPER
+	RET
