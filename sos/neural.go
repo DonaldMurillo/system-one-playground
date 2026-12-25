@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -70,19 +69,19 @@ type NeuralTranslator interface {
 }
 
 var (
-	neuralDurationTokenRe = regexp.MustCompile(`^(?:\d+(?:\.\d+)?(?:ns|us|ms|s|m|h|d))+`)
-	neuralNumberTokenRe   = regexp.MustCompile(`^-?\d+(?:\.\d+)?`)
-	neuralBareURLRe       = regexp.MustCompile(`^https?://[^\s,;"'<>()]+`)
-	neuralBareFilenameRe  = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-]+\.(?:json|jsonl|ndjson|csv|tsv|xlsx|docx|pptx|pdf|eml|mbox|ics|html|htm|zip|txt|log|md|yaml|yml|toml|xml|sos)\b`)
-	neuralPlaceholderRe   = regexp.MustCompile(`\$(STR|DUR|NUM)(\d+)`)
+	neuralDurationTokenRe = mustCompileLazy(`^(?:\d+(?:\.\d+)?(?:ns|us|ms|s|m|h|d))+`)
+	neuralNumberTokenRe   = mustCompileLazy(`^-?\d+(?:\.\d+)?`)
+	neuralBareURLRe       = mustCompileLazy(`^https?://[^\s,;"'<>()]+`)
+	neuralBareFilenameRe  = mustCompileLazy(`^(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-]+\.(?:json|jsonl|ndjson|csv|tsv|xlsx|docx|pptx|pdf|eml|mbox|ics|html|htm|zip|txt|log|md|yaml|yml|toml|xml|sos)\b`)
+	neuralPlaceholderRe   = mustCompileLazy(`\$(STR|DUR|NUM)(\d+)`)
 
 	// Unquoted natural-English enum/value patterns (applied only to unquoted
 	// segments of English prose before literal masking).
-	unquotedFieldCmpRe = regexp.MustCompile(`(?i)\b(status|priority|region|level|tier|state|stage|category)\s+(is(?:\s+not)?|equal\s+to|equals?|==|!=)\s+([A-Za-z][A-Za-z0-9_-]*)(?:\s+(or|nor)\s+([A-Za-z][A-Za-z0-9_-]*))?\b`)
-	unquotedAssignedRe = regexp.MustCompile(`(?i)\b(assigned\s+to|owned\s+by)\s+([A-Za-z][A-Za-z0-9_-]*)\b`)
-	unquotedHasFieldRe = regexp.MustCompile(`(?i)\b(have|has|with)\s+(the\s+)?(status|priority|region|level|tier|state)\s+([A-Za-z][A-Za-z0-9_-]*)\b`)
-	unquotedSetFieldRe = regexp.MustCompile(`(?i)\b(set|change|update|mark)\s+(the\s+)?(status|priority|region|level|tier|owner|state)(\s+field)?\s+(of\s+[A-Za-z_][A-Za-z0-9_]*\s+)?(to|as)\s+([A-Za-z][A-Za-z0-9_-]*)\b`)
-	unquotedContainsRe = regexp.MustCompile(`(?i)\b(containing|contains|mentioning|mentions)\s+([A-Za-z][A-Za-z0-9_-]*(?:\s+[A-Za-z][A-Za-z0-9_-]*){0,3}?)(\s+(?:and|or|then|in|from|to|so|while|for|as)\b|[,.?!]|$)`)
+	unquotedFieldCmpRe = mustCompileLazy(`(?i)\b(status|priority|region|level|tier|state|stage|category)\s+(is(?:\s+not)?|equal\s+to|equals?|==|!=)\s+([A-Za-z][A-Za-z0-9_-]*)(?:\s+(or|nor)\s+([A-Za-z][A-Za-z0-9_-]*))?\b`)
+	unquotedAssignedRe = mustCompileLazy(`(?i)\b(assigned\s+to|owned\s+by)\s+([A-Za-z][A-Za-z0-9_-]*)\b`)
+	unquotedHasFieldRe = mustCompileLazy(`(?i)\b(have|has|with)\s+(the\s+)?(status|priority|region|level|tier|state)\s+([A-Za-z][A-Za-z0-9_-]*)\b`)
+	unquotedSetFieldRe = mustCompileLazy(`(?i)\b(set|change|update|mark)\s+(the\s+)?(status|priority|region|level|tier|owner|state)(\s+field)?\s+(of\s+[A-Za-z_][A-Za-z0-9_]*\s+)?(to|as)\s+([A-Za-z][A-Za-z0-9_-]*)\b`)
+	unquotedContainsRe = mustCompileLazy(`(?i)\b(containing|contains|mentioning|mentions)\s+([A-Za-z][A-Za-z0-9_-]*(?:\s+[A-Za-z][A-Za-z0-9_-]*){0,3}?)(\s+(?:and|or|then|in|from|to|so|while|for|as)\b|[,.?!]|$)`)
 )
 
 func isReservedNonLiteralWord(w string) bool {

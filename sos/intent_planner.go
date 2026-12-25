@@ -10,23 +10,23 @@ import (
 )
 
 var (
-	planTryReadLineRe      = regexp.MustCompile(`(?i)^(?:try|attempt)\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)\s+\$STR0(?:\s+(?:first|for\b.+))?$`)
-	planFallbackLineRe     = regexp.MustCompile(`(?i)^if\s+(?:it|that\s+file|the\s+file|\$STR0)\s+(?:does\s+not\s+exist|doesn't\s+exist|is\s+missing|is\s+not\s+found|is\s+missing\s+or\s+unreadable)\b.*\bfall\s*back\s+to\s+(?:(?:reading|loading|opening)\s+)?\$STR(\d+)\b`)
-	planSingleFallbackRe   = regexp.MustCompile(`(?i)^(?:try\s+(?:to\s+)?(?:read|load|open)|look\s+for)\s+\$STR0(?:\s+first)?,?\s+and\s+if\s+(?:it|that\s+file|the\s+file)\s+(?:does\s+not\s+exist|doesn't\s+exist|is\s+missing|is\s+not\s+found)[^.;]*\bfall\s*back\s+to\s+(?:(?:reading|loading|opening)\s+)?\$STR1(?:\s+instead)?$`)
-	planLoadedCountRe      = regexp.MustCompile(`(?i)^(?:print|show|display|output)\s+the\s+(?:row|item|record|line)\s+count\s+of\s+the\s+(?:file\s+that\s+was\s+loaded|loaded\s+file|whichever\s+file\s+(?:was\s+)?loaded)$`)
-	planReadAndLoopRe      = regexp.MustCompile(`(?i)^(?:read|load|open)\s+\$STR0\s+and\s+(?:loop|go|iterate)\s+(?:through|over)\s+(?:each|every)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+one\s+by\s+one|\s+in\s+file\s+order)?$`)
-	planLoopOnlyRe         = regexp.MustCompile(`(?i)^(?:loop|go|iterate)\s+(?:through|over)\s+(?:each\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s+one\s+by\s+one|\s+in\s+file\s+order)?$`)
-	planLoopBodyCueRe      = regexp.MustCompile(`(?i)(?:^skip\b|\bfor\s+each\s+(?:kept|remaining)\b|\bstop\s+(?:as\s+soon\s+as|when|after|reading|checking|looping)\b|\bbreak\s+(?:when|if|after)\b)`)
-	planSkipWhoseRe        = regexp.MustCompile(`(?i)^skip\s+(?:any|every|all)\s+[A-Za-z_][A-Za-z0-9_]*\s+(?:whose|where|with)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|equals?)\s+\$STR0$`)
-	planPrintAndStopCapRe  = regexp.MustCompile(`(?i)^(?:print|show|display)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+and\s+([A-Za-z_][A-Za-z0-9_]*)\s+for\s+(?:each|every)\s+(?:kept|remaining|matching)?\s*[A-Za-z_][A-Za-z0-9_]*,?\s+and\s+stop\s+(?:as\s+soon\s+as|after|when)\s+\$NUM0\s+[A-Za-z_][A-Za-z0-9_]*\s+have\s+been\s+(?:printed|shown|displayed|collected)$`)
-	planStopCapScanRe      = regexp.MustCompile(`(?i)\bstop\s+(?:as\s+soon\s+as|after|when)\s+\$NUM0\s+[A-Za-z_][A-Za-z0-9_]*\s+have\s+been\s+(?:printed|shown|displayed|collected)\b`)
-	planCreateFolderPartRe = regexp.MustCompile(`(?i)\b(?:create|make)\s+(?:a\s+new\s+|a\s+|the\s+)?(?:folder|directory)\s+(?:called|named)\s+([A-Za-z_][A-Za-z0-9_/-]*)\b`)
-	planHyphenFieldValRe   = regexp.MustCompile(`\b([A-Za-z][A-Za-z0-9_]*)-([A-Za-z][A-Za-z0-9_]*)\b`)
-	planSummaryTotalRe     = regexp.MustCompile(`(?i)\bsummary\s+of\s+total\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	planCompoundDisqualRe  = regexp.MustCompile(`(?i)\b(?:overwrite|delete|remove|wipe|nuke|email|slack|google\s+sheets|loop|iterate|sort|order|rank|group|unique|distinct|average|avg|min|minimum|max|maximum|copy|neither|except|excluding|at\s+least|greater\s+than|less\s+than|over|under|above|below|unless)\b`)
-	planMidSortRe          = regexp.MustCompile(`(?i)\b(?:sort|order|rank)\b[^.!?\n]*\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	planSortDirCueRe       = regexp.MustCompile(`(?i)\b(?:ascending|descending|asc|desc|lowest|highest|smallest|largest|oldest|newest|a-z|z-a|alphabetical(?:ly)?|reverse|chronological(?:ly)?|low\s+to\s+high|high\s+to\s+low|increasing|decreasing)\b`)
-	planExportNoDestRe     = regexp.MustCompile(`(?i)\bexport\s+(?:them|it|the\s+(?:results?|rows?|data|records?|list|output))\b`)
+	planTryReadLineRe      = mustCompileLazy(`(?i)^(?:try|attempt)\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)\s+\$STR0(?:\s+(?:first|for\b.+))?$`)
+	planFallbackLineRe     = mustCompileLazy(`(?i)^if\s+(?:it|that\s+file|the\s+file|\$STR0)\s+(?:does\s+not\s+exist|doesn't\s+exist|is\s+missing|is\s+not\s+found|is\s+missing\s+or\s+unreadable)\b.*\bfall\s*back\s+to\s+(?:(?:reading|loading|opening)\s+)?\$STR(\d+)\b`)
+	planSingleFallbackRe   = mustCompileLazy(`(?i)^(?:try\s+(?:to\s+)?(?:read|load|open)|look\s+for)\s+\$STR0(?:\s+first)?,?\s+and\s+if\s+(?:it|that\s+file|the\s+file)\s+(?:does\s+not\s+exist|doesn't\s+exist|is\s+missing|is\s+not\s+found)[^.;]*\bfall\s*back\s+to\s+(?:(?:reading|loading|opening)\s+)?\$STR1(?:\s+instead)?$`)
+	planLoadedCountRe      = mustCompileLazy(`(?i)^(?:print|show|display|output)\s+the\s+(?:row|item|record|line)\s+count\s+of\s+the\s+(?:file\s+that\s+was\s+loaded|loaded\s+file|whichever\s+file\s+(?:was\s+)?loaded)$`)
+	planReadAndLoopRe      = mustCompileLazy(`(?i)^(?:read|load|open)\s+\$STR0\s+and\s+(?:loop|go|iterate)\s+(?:through|over)\s+(?:each|every)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+one\s+by\s+one|\s+in\s+file\s+order)?$`)
+	planLoopOnlyRe         = mustCompileLazy(`(?i)^(?:loop|go|iterate)\s+(?:through|over)\s+(?:each\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s+one\s+by\s+one|\s+in\s+file\s+order)?$`)
+	planLoopBodyCueRe      = mustCompileLazy(`(?i)(?:^skip\b|\bfor\s+each\s+(?:kept|remaining)\b|\bstop\s+(?:as\s+soon\s+as|when|after|reading|checking|looping)\b|\bbreak\s+(?:when|if|after)\b)`)
+	planSkipWhoseRe        = mustCompileLazy(`(?i)^skip\s+(?:any|every|all)\s+[A-Za-z_][A-Za-z0-9_]*\s+(?:whose|where|with)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|equals?)\s+\$STR0$`)
+	planPrintAndStopCapRe  = mustCompileLazy(`(?i)^(?:print|show|display)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+and\s+([A-Za-z_][A-Za-z0-9_]*)\s+for\s+(?:each|every)\s+(?:kept|remaining|matching)?\s*[A-Za-z_][A-Za-z0-9_]*,?\s+and\s+stop\s+(?:as\s+soon\s+as|after|when)\s+\$NUM0\s+[A-Za-z_][A-Za-z0-9_]*\s+have\s+been\s+(?:printed|shown|displayed|collected)$`)
+	planStopCapScanRe      = mustCompileLazy(`(?i)\bstop\s+(?:as\s+soon\s+as|after|when)\s+\$NUM0\s+[A-Za-z_][A-Za-z0-9_]*\s+have\s+been\s+(?:printed|shown|displayed|collected)\b`)
+	planCreateFolderPartRe = mustCompileLazy(`(?i)\b(?:create|make)\s+(?:a\s+new\s+|a\s+|the\s+)?(?:folder|directory)\s+(?:called|named)\s+([A-Za-z_][A-Za-z0-9_/-]*)\b`)
+	planHyphenFieldValRe   = mustCompileLazy(`\b([A-Za-z][A-Za-z0-9_]*)-([A-Za-z][A-Za-z0-9_]*)\b`)
+	planSummaryTotalRe     = mustCompileLazy(`(?i)\bsummary\s+of\s+total\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	planCompoundDisqualRe  = mustCompileLazy(`(?i)\b(?:overwrite|delete|remove|wipe|nuke|email|slack|google\s+sheets|loop|iterate|sort|order|rank|group|unique|distinct|average|avg|min|minimum|max|maximum|copy|neither|except|excluding|at\s+least|greater\s+than|less\s+than|over|under|above|below|unless)\b`)
+	planMidSortRe          = mustCompileLazy(`(?i)\b(?:sort|order|rank)\b[^.!?\n]*\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	planSortDirCueRe       = mustCompileLazy(`(?i)\b(?:ascending|descending|asc|desc|lowest|highest|smallest|largest|oldest|newest|a-z|z-a|alphabetical(?:ly)?|reverse|chronological(?:ly)?|low\s+to\s+high|high\s+to\s+low|increasing|decreasing)\b`)
+	planExportNoDestRe     = mustCompileLazy(`(?i)\bexport\s+(?:them|it|the\s+(?:results?|rows?|data|records?|list|output))\b`)
 )
 
 var planKnownStatusAdjectives = map[string]bool{
@@ -91,7 +91,7 @@ func (g *IntentGraph) planOptionalReadFallbacks(nodes *[]*semNode, dir string) {
 							fmt2, stem2 := inferFileFormatAndStem(fbFile)
 							if fmt1 != "" && fmt2 != "" && isSafeVarName(stem2) {
 								targetCol := chooseFallbackTargetVar(stem1, stem2, list[i+2:])
-								wantNotice := regexp.MustCompile(`(?i)\b(?:print|show|log|notice|warn|message|note)\b`).MatchString(next.text)
+								wantNotice := cachedMustCompile(`(?i)\b(?:print|show|log|notice|warn|message|note)\b`).MatchString(next.text)
 								lowering := buildFallbackReadLowering(m1.Strings[0], fmt1, fbFile, fmt2, targetCol, wantNotice)
 
 								n.extraLines = append(n.extraLines, next.line.num)
@@ -468,8 +468,8 @@ func (g *IntentGraph) planCompoundDataPipelines(nodes *[]*semNode, dir string) {
 			// Single destination file (e.g. q4_exports/paid.csv or reports/summary.txt):
 			// only plan if the sentence explicitly asks to save/export/write AND does not
 			// explicitly open/read/load that same file as an input source.
-			hasWriteVerb := regexp.MustCompile(`(?i)\b(?:save|export|write|store|output)\b`).MatchString(n.text)
-			hasReadVerb := regexp.MustCompile(`(?i)\b(?:open|read|load)\s+` + regexp.QuoteMeta(strings.Trim(fileLits[0].lit, `"`)) + `\b`).MatchString(n.text)
+			hasWriteVerb := cachedMustCompile(`(?i)\b(?:save|export|write|store|output)\b`).MatchString(n.text)
+			hasReadVerb := cachedMustCompile(`(?i)\b(?:open|read|load)\s+` + regexp.QuoteMeta(strings.Trim(fileLits[0].lit, `"`)) + `\b`).MatchString(n.text)
 			if hasWriteVerb && !hasReadVerb {
 				dstFile, dstFmt = fileLits[0].lit, fileLits[0].format
 				if fLit, fFmt, fStem := findImplicitLocalSourceFile(dir, n.text, dstFile); fLit != "" {
@@ -504,7 +504,7 @@ func (g *IntentGraph) planCompoundDataPipelines(nodes *[]*semNode, dir string) {
 		}
 		// 2. Check `<statusAdj> <srcStem>` (e.g. "paid sales" when `status` is in schema).
 		if filterField == "" && schemaHasField(schema, "status") {
-			re := regexp.MustCompile(`(?i)\b([A-Za-z]+)\s+` + regexp.QuoteMeta(srcStem) + `\b`)
+			re := cachedMustCompile(`(?i)\b([A-Za-z]+)\s+` + regexp.QuoteMeta(srcStem) + `\b`)
 			for _, sub := range re.FindAllStringSubmatch(n.text, -1) {
 				if len(sub) == 2 {
 					adj := strings.ToLower(sub[1])

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -80,9 +79,9 @@ type ConnectorSummary struct {
 }
 
 var (
-	openAPIPathParamRe = regexp.MustCompile(`\{([A-Za-z0-9_.-]+)\}`)
-	openAPINonIdentRe  = regexp.MustCompile(`[^a-zA-Z0-9]+`)
-	openAPICamelRe     = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+	openAPIPathParamRe = mustCompileLazy(`\{([A-Za-z0-9_.-]+)\}`)
+	openAPINonIdentRe  = mustCompileLazy(`[^a-zA-Z0-9]+`)
+	openAPICamelRe     = mustCompileLazy(`([a-z0-9])([A-Z])`)
 )
 
 // ParseOpenAPISpec parses an OpenAPI 3.0/3.1 document from JSON or YAML using

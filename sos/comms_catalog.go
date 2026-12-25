@@ -11,7 +11,6 @@ import (
 	"net/mail"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -31,11 +30,11 @@ type catalogManifest struct {
 }
 
 var (
-	ccAttachExtractRe      = regexp.MustCompile(`(?is)\b(?:extract|save|dump|pull|unpack)\s+(?:all\s+)?(?:the\s+)?(?:[a-z]+\s+)?attachments?\s+from\s+(?:the\s+)?("[^"]+"|[A-Za-z0-9_./-]+\.(?:eml|mbox)|[A-Za-z0-9_./-]+)\s+(?:into|to|in)\s+(?:the\s+)?(?:folder\s+|directory\s+)?("[^"]+"|'[^']+'|[A-Za-z0-9_./-]+)`)
-	ccCatalogStoreAfterRe  = regexp.MustCompile(`(?i)\b(?:store|upsert|save|persist|merge|load|write)\b[^;\n]*?\b(?:local\s+)?(?:catalog\s+table|table|catalog)\s+(?:called\s+|named\s+|as\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))`)
-	ccCatalogStoreBeforeRe = regexp.MustCompile(`(?i)\b(?:store|upsert|save|persist|merge|load|write)\b[^;\n]*?\b(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))\s+catalog\s+table\b`)
-	ccCatalogLoadRe        = regexp.MustCompile(`(?i)\b(?:load|read|query|fetch|get|open|pull)\s+(?:the\s+)?(?:local\s+)?(?:catalog\s+)?table\s+(?:called\s+|named\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))|\b(?:load|read|query|fetch|pull)\s+(?:the\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))\s+table\s+from\s+(?:the\s+)?(?:local\s+)?catalog\b`)
-	ccCatalogKeyRe         = regexp.MustCompile(`(?i)\b(?:keyed\s+by|upserted?\s+(?:by|on)|matching\s+(?:records?\s+|rows?\s+)?by|using|primary\s+key(?:\s+of)?|unique\s+key(?:\s+of)?|on\s+key|key)\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))`)
+	ccAttachExtractRe      = mustCompileLazy(`(?is)\b(?:extract|save|dump|pull|unpack)\s+(?:all\s+)?(?:the\s+)?(?:[a-z]+\s+)?attachments?\s+from\s+(?:the\s+)?("[^"]+"|[A-Za-z0-9_./-]+\.(?:eml|mbox)|[A-Za-z0-9_./-]+)\s+(?:into|to|in)\s+(?:the\s+)?(?:folder\s+|directory\s+)?("[^"]+"|'[^']+'|[A-Za-z0-9_./-]+)`)
+	ccCatalogStoreAfterRe  = mustCompileLazy(`(?i)\b(?:store|upsert|save|persist|merge|load|write)\b[^;\n]*?\b(?:local\s+)?(?:catalog\s+table|table|catalog)\s+(?:called\s+|named\s+|as\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))`)
+	ccCatalogStoreBeforeRe = mustCompileLazy(`(?i)\b(?:store|upsert|save|persist|merge|load|write)\b[^;\n]*?\b(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))\s+catalog\s+table\b`)
+	ccCatalogLoadRe        = mustCompileLazy(`(?i)\b(?:load|read|query|fetch|get|open|pull)\s+(?:the\s+)?(?:local\s+)?(?:catalog\s+)?table\s+(?:called\s+|named\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))|\b(?:load|read|query|fetch|pull)\s+(?:the\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))\s+table\s+from\s+(?:the\s+)?(?:local\s+)?catalog\b`)
+	ccCatalogKeyRe         = mustCompileLazy(`(?i)\b(?:keyed\s+by|upserted?\s+(?:by|on)|matching\s+(?:records?\s+|rows?\s+)?by|using|primary\s+key(?:\s+of)?|unique\s+key(?:\s+of)?|on\s+key|key)\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))`)
 )
 
 // decodeMBOX parses a Unix .mbox archive (multiple RFC 5322 emails separated by

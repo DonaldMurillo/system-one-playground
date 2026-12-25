@@ -6,17 +6,16 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf16"
 )
 
 var (
-	pdfCMapBFCharRe = regexp.MustCompile(`(?s)beginbfchar\s*(.*?)\s*endbfchar`)
-	pdfCMapBFRngRe  = regexp.MustCompile(`(?s)beginbfrange\s*(.*?)\s*endbfrange`)
-	pdfHexPairRe    = regexp.MustCompile(`<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>`)
-	pdfHexTripletRe = regexp.MustCompile(`<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>`)
+	pdfCMapBFCharRe = mustCompileLazy(`(?s)beginbfchar\s*(.*?)\s*endbfchar`)
+	pdfCMapBFRngRe  = mustCompileLazy(`(?s)beginbfrange\s*(.*?)\s*endbfrange`)
+	pdfHexPairRe    = mustCompileLazy(`<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>`)
+	pdfHexTripletRe = mustCompileLazy(`<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>`)
 )
 
 type pdfRawStream struct {
@@ -455,7 +454,7 @@ func minInt(a, b int) int {
 	return b
 }
 
-var pdfMultiSpaceSplitRe = regexp.MustCompile(`\s{2,}|\t+`)
+var pdfMultiSpaceSplitRe = mustCompileLazy(`\s{2,}|\t+`)
 
 // decodePDFTables extracts tabular records across all pages of a PDF document
 // using pure Go stdlib. Supports pipe-delimited ("A | B | C"), tab-delimited,

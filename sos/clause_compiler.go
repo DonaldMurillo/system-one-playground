@@ -70,37 +70,37 @@ type clauseOp struct {
 }
 
 var (
-	ccSplitActionVerbRe = regexp.MustCompile(`(?i)^(?:then\s+|also\s+)?(?:read|load|open|fetch|get|send\s+a\s+get|make\s+an?\s+http|try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)|check|accept|filter|keep|drop|deduplicate|dedupe|remove\s+(?:any\s+|all\s+)?duplicates?|trim|lowercase|uppercase|convert|merge|combine|inner\s+join|left\s+join|anti\s+join|join|group|create\s+(?:a\s+)?(?:pivot|bar\s+chart|line\s+chart|pie\s+chart)|pivot|diff|chart|plot|extract|classify|judge|zip|unzip|sort|order|rank|take|pick|select|pull|add\s+(?:a\s+)?(?:computed\s+|new\s+)?(?:[A-Za-z_]\w*\s+)?column|add\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|apply\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|increase|raise|decrease|reduce|calculate|compute|count|sum|average|format|render|generate|append|reload|save|write|export|dump|print|show|display|if\s+(?:the\s+)?(?:web\s+)?request\s+fails|if\s+it\s+fails)\b`)
-	ccEnvNamedRe        = regexp.MustCompile(`\b([A-Z][A-Z0-9_]{2,})\b`)
-	ccEnvDefaultValRe   = regexp.MustCompile(`(?i)\b(?:default(?:ing|s)?\s+to|default|falling\s+back\s+to|fall\s+back\s+to|or\s+use)\s+(?:\$STR(\d+)|["']([^"']+)["']|([A-Za-z0-9_.-]+))`)
-	ccCLIFlagAnyRe      = regexp.MustCompile(`(?i)--([A-Za-z][A-Za-z0-9_-]*)\b`)
-	ccDedupeFieldRe     = regexp.MustCompile(`(?i)\b(?:by|on|with\s+the\s+same|share\s+the\s+same)\s+(?:their\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
-	ccMergeKeyRe        = regexp.MustCompile(`(?i)\b(?:on|by|using)\s+(?:their\s+|the\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s+field|\s+name)?\b`)
-	ccPercentAdjustRe   = regexp.MustCompile(`(?i)\b(increase|raise|mark\s+up|bump\s+up|decrease|reduce|cut|lower)\b[^.!?\n]*?\bby\s+(\$NUM\d+|\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty)\s*(?:percent|%)`)
-	ccDisjunctionRe     = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|equals?)\s+(?:either\s+)?([A-Za-z0-9_-]+)\s+or\s+([A-Za-z0-9_-]+)\b`)
-	ccSortByFieldRe     = regexp.MustCompile(`(?i)\b(?:sort|order|rank)\b[^.!?\n]*\bby\s+(?:total\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
-	ccTakeCountRe       = regexp.MustCompile(`(?i)\b(?:take|pick|select|pull|keep|read|print|show|display)\b[^.!?\n]*\b(top|first|last|latest|most\s+recent)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\b`)
-	ccLastOnlyRe        = regexp.MustCompile(`(?i)\b(?:last|latest|most\s+recent)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\s+(?:run\s+)?(?:records?|entries?|runs?)\b`)
-	ccUnsafeOrExtRe     = regexp.MustCompile(`(?i)\b(?:google\s+sheets|slack|send\s+(?:an?\s+)?email|sqlite|postgres(?:ql)?|mysql|mariadb|mongodb|overwrite\b[^.!?\n]*\b(?:directly|in\s+place|without\s+(?:a\s+)?backup)|save\b[^.!?\n]*\bback\s+to\s+(?:the\s+(?:same\s+)?)?file|suspicious|sketchy|weird\s+(?:rows?|records?|entries?|orders?|transactions?|values?|numbers?|items?)|broken\s+rows?)\b`)
-	ccReadFolderRe      = regexp.MustCompile(`(?i)\b(?:read|load|open|combine|collect)\s+(?:all|every)\s+\.?(csv|tsv|json|jsonl|xlsx|excel|docx|pdf|eml|text)\s+files?\s+(?:in|from)\s+(?:the\s+)?(?:folder\s+|directory\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))(?:\s+(?:folder|directory))?(?:\s+matching\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_*?.-]+)))?`)
-	ccAddColumnRe       = regexp.MustCompile(`(?i)^(?:add\s+(?:a\s+)?(?:new\s+|computed\s+)?column\s+(?:called\s+|named\s+)?|compute\s+column\s+)([A-Za-z_][A-Za-z0-9_]*)\s+(?:as|equal\s+to|=)\s+(.+)$`)
-	ccAddColumnNatRe    = regexp.MustCompile(`(?i)^add\s+(?:a\s+)?(?:computed\s+|new\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+column\s+(?:as|equal\s+to|=)\s+(.+)$`)
-	ccDateBeforeTodayRe = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:before\s+today|in\s+the\s+past|overdue)\b`)
-	ccDateAfterTodayRe  = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:after\s+today|in\s+the\s+future|upcoming)\b`)
-	ccDateWithinDaysRe  = regexp.MustCompile(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?within\s+(?:the\s+)?last\s+(\d+)\s+days?\b`)
-	ccMultiGroupByRe    = regexp.MustCompile(`(?i)\bgroup\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:,|\band\b)\s*([A-Za-z_][A-Za-z0-9_]*)`)
-	ccPivotRe           = regexp.MustCompile(`(?i)\bpivot\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\s+across\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:(summing|averaging)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)|(counting))\b`)
-	ccPivotNatRe        = regexp.MustCompile(`(?i)\bpivot(?:\s+table)?\s+with\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+rows?\s+and\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+columns?(?:,\s*|\s+)(?:(summing|averaging)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)|(counting))\b`)
-	ccDiffRe            = regexp.MustCompile(`(?i)\b(?:diff|compare)\b[^.!?\n]*?\bagainst\b[^.!?\n]*?\b(?:on|by)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	ccExtractRe         = regexp.MustCompile(`(?i)^extract\s+(first\s+)?(?:pattern\s+|regex\s+)?(?:"([^"]+)"|'([^']+)')`)
-	ccExtractExampleRe  = regexp.MustCompile(`(?i)^extract\b[^.!?\n]*?\blike\s+([A-Z]{2,}[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)\b`)
-	ccLocalClassifyRe   = regexp.MustCompile(`(?i)^classify\s+(?:each\s+)?(?:(?:[A-Za-z_]+(?:'s|’s)\s+([A-Za-z_][A-Za-z0-9_]*))|(?:(?:row|item|ticket|record|email|message)s?(?:\s+by\s+([A-Za-z_][A-Za-z0-9_]*))?))\s+(?:as|into)\s+(.+)$`)
-	ccLocalJudgeRe      = regexp.MustCompile(`(?i)^judge\s+(?:whether|if)\s+(.+)$`)
-	ccZipRe             = regexp.MustCompile(`(?i)^zip\s+(?:the\s+)?(?:folder\s+|directory\s+|file\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))(?:\s+(?:folder|directory|file))?\s+(?:into|to)\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+\.zip))`)
-	ccExplicitJoinRe    = regexp.MustCompile(`(?i)\b(inner|left|anti)\s+join\b[^.!?\n]*?\b(?:on|by)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	ccAntiJoinNatRe     = regexp.MustCompile(`(?i)\b(?:whose|where\s+(?:the\s+)?)\s*([A-Za-z_][A-Za-z0-9_]*)\s+(?:does\s+not\s+exist|is\s+not\s+(?:found|present)|missing)\s+in\b`)
-	ccChartRe           = regexp.MustCompile(`(?i)\b(?:chart|plot)\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:value|showing|of)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:as\s+(?:a\s+)?)?(bar|line|pie)\b`)
-	ccChartNatRe        = regexp.MustCompile(`(?i)\b(bar|line|pie)\s+chart\s+(?:showing|of|with)\s+([A-Za-z_][A-Za-z0-9_]*)\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	ccSplitActionVerbRe = mustCompileLazy(`(?i)^(?:then\s+|also\s+)?(?:read|load|open|fetch|get|send\s+a\s+get|make\s+an?\s+http|try\s+(?:reading|loading|opening|to\s+read|to\s+load|to\s+open)|check|accept|filter|keep|drop|deduplicate|dedupe|remove\s+(?:any\s+|all\s+)?duplicates?|trim|lowercase|uppercase|convert|merge|combine|inner\s+join|left\s+join|anti\s+join|join|group|create\s+(?:a\s+)?(?:pivot|bar\s+chart|line\s+chart|pie\s+chart)|pivot|diff|chart|plot|extract|classify|judge|zip|unzip|sort|order|rank|take|pick|select|pull|add\s+(?:a\s+)?(?:computed\s+|new\s+)?(?:[A-Za-z_]\w*\s+)?column|add\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|apply\s+(?:an?\s+)?(?:\d+|\w+)\s*(?:percent|%)|increase|raise|decrease|reduce|calculate|compute|count|sum|average|format|render|generate|append|reload|save|write|export|dump|print|show|display|if\s+(?:the\s+)?(?:web\s+)?request\s+fails|if\s+it\s+fails)\b`)
+	ccEnvNamedRe        = mustCompileLazy(`\b([A-Z][A-Z0-9_]{2,})\b`)
+	ccEnvDefaultValRe   = mustCompileLazy(`(?i)\b(?:default(?:ing|s)?\s+to|default|falling\s+back\s+to|fall\s+back\s+to|or\s+use)\s+(?:\$STR(\d+)|["']([^"']+)["']|([A-Za-z0-9_.-]+))`)
+	ccCLIFlagAnyRe      = mustCompileLazy(`(?i)--([A-Za-z][A-Za-z0-9_-]*)\b`)
+	ccDedupeFieldRe     = mustCompileLazy(`(?i)\b(?:by|on|with\s+the\s+same|share\s+the\s+same)\s+(?:their\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
+	ccMergeKeyRe        = mustCompileLazy(`(?i)\b(?:on|by|using)\s+(?:their\s+|the\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s+field|\s+name)?\b`)
+	ccPercentAdjustRe   = mustCompileLazy(`(?i)\b(increase|raise|mark\s+up|bump\s+up|decrease|reduce|cut|lower)\b[^.!?\n]*?\bby\s+(\$NUM\d+|\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty)\s*(?:percent|%)`)
+	ccDisjunctionRe     = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|equals?)\s+(?:either\s+)?([A-Za-z0-9_-]+)\s+or\s+([A-Za-z0-9_-]+)\b`)
+	ccSortByFieldRe     = mustCompileLazy(`(?i)\b(?:sort|order|rank)\b[^.!?\n]*\bby\s+(?:total\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
+	ccTakeCountRe       = mustCompileLazy(`(?i)\b(?:take|pick|select|pull|keep|read|print|show|display)\b[^.!?\n]*\b(top|first|last|latest|most\s+recent)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\b`)
+	ccLastOnlyRe        = mustCompileLazy(`(?i)\b(?:last|latest|most\s+recent)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\s+(?:run\s+)?(?:records?|entries?|runs?)\b`)
+	ccUnsafeOrExtRe     = mustCompileLazy(`(?i)\b(?:google\s+sheets|slack|send\s+(?:an?\s+)?email|sqlite|postgres(?:ql)?|mysql|mariadb|mongodb|overwrite\b[^.!?\n]*\b(?:directly|in\s+place|without\s+(?:a\s+)?backup)|save\b[^.!?\n]*\bback\s+to\s+(?:the\s+(?:same\s+)?)?file|suspicious|sketchy|weird\s+(?:rows?|records?|entries?|orders?|transactions?|values?|numbers?|items?)|broken\s+rows?)\b`)
+	ccReadFolderRe      = mustCompileLazy(`(?i)\b(?:read|load|open|combine|collect)\s+(?:all|every)\s+\.?(csv|tsv|json|jsonl|xlsx|excel|docx|pdf|eml|text)\s+files?\s+(?:in|from)\s+(?:the\s+)?(?:folder\s+|directory\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))(?:\s+(?:folder|directory))?(?:\s+matching\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_*?.-]+)))?`)
+	ccAddColumnRe       = mustCompileLazy(`(?i)^(?:add\s+(?:a\s+)?(?:new\s+|computed\s+)?column\s+(?:called\s+|named\s+)?|compute\s+column\s+)([A-Za-z_][A-Za-z0-9_]*)\s+(?:as|equal\s+to|=)\s+(.+)$`)
+	ccAddColumnNatRe    = mustCompileLazy(`(?i)^add\s+(?:a\s+)?(?:computed\s+|new\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+column\s+(?:as|equal\s+to|=)\s+(.+)$`)
+	ccDateBeforeTodayRe = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:before\s+today|in\s+the\s+past|overdue)\b`)
+	ccDateAfterTodayRe  = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:after\s+today|in\s+the\s+future|upcoming)\b`)
+	ccDateWithinDaysRe  = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?within\s+(?:the\s+)?last\s+(\d+)\s+days?\b`)
+	ccMultiGroupByRe    = mustCompileLazy(`(?i)\bgroup\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:,|\band\b)\s*([A-Za-z_][A-Za-z0-9_]*)`)
+	ccPivotRe           = mustCompileLazy(`(?i)\bpivot\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\s+across\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:(summing|averaging)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)|(counting))\b`)
+	ccPivotNatRe        = mustCompileLazy(`(?i)\bpivot(?:\s+table)?\s+with\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+rows?\s+and\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+columns?(?:,\s*|\s+)(?:(summing|averaging)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)|(counting))\b`)
+	ccDiffRe            = mustCompileLazy(`(?i)\b(?:diff|compare)\b[^.!?\n]*?\bagainst\b[^.!?\n]*?\b(?:on|by)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	ccExtractRe         = mustCompileLazy(`(?i)^extract\s+(first\s+)?(?:pattern\s+|regex\s+)?(?:"([^"]+)"|'([^']+)')`)
+	ccExtractExampleRe  = mustCompileLazy(`(?i)^extract\b[^.!?\n]*?\blike\s+([A-Z]{2,}[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)\b`)
+	ccLocalClassifyRe   = mustCompileLazy(`(?i)^classify\s+(?:each\s+)?(?:(?:[A-Za-z_]+(?:'s|’s)\s+([A-Za-z_][A-Za-z0-9_]*))|(?:(?:row|item|ticket|record|email|message)s?(?:\s+by\s+([A-Za-z_][A-Za-z0-9_]*))?))\s+(?:as|into)\s+(.+)$`)
+	ccLocalJudgeRe      = mustCompileLazy(`(?i)^judge\s+(?:whether|if)\s+(.+)$`)
+	ccZipRe             = mustCompileLazy(`(?i)^zip\s+(?:the\s+)?(?:folder\s+|directory\s+|file\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))(?:\s+(?:folder|directory|file))?\s+(?:into|to)\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+\.zip))`)
+	ccExplicitJoinRe    = mustCompileLazy(`(?i)\b(inner|left|anti)\s+join\b[^.!?\n]*?\b(?:on|by)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	ccAntiJoinNatRe     = mustCompileLazy(`(?i)\b(?:whose|where\s+(?:the\s+)?)\s*([A-Za-z_][A-Za-z0-9_]*)\s+(?:does\s+not\s+exist|is\s+not\s+(?:found|present)|missing)\s+in\b`)
+	ccChartRe           = mustCompileLazy(`(?i)\b(?:chart|plot)\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:value|showing|of)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:as\s+(?:a\s+)?)?(bar|line|pie)\b`)
+	ccChartNatRe        = mustCompileLazy(`(?i)\b(bar|line|pie)\s+chart\s+(?:showing|of|with)\s+([A-Za-z_][A-Za-z0-9_]*)\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 )
 
 func buildSchemaHygieneMuts(norm string, schema []string) []string {
@@ -573,7 +573,7 @@ func parseAtomicClauses(clauses []string, dir string) ([]clauseOp, bool) {
 			continue
 		}
 		// Strip leading polite / transition / success-branch prefixes.
-		clause = regexp.MustCompile(`(?i)^(?:first,?\s+|next,?\s+|finally,?\s+|then\s+|please\s+|when\s+it\s+succeeds,?\s+|if\s+it\s+succeeds,?\s+|on\s+success,?\s+)`).ReplaceAllString(clause, "")
+		clause = cachedMustCompile(`(?i)^(?:first,?\s+|next,?\s+|finally,?\s+|then\s+|please\s+|when\s+it\s+succeeds,?\s+|if\s+it\s+succeeds,?\s+|on\s+success,?\s+)`).ReplaceAllString(clause, "")
 		clause = strings.TrimSpace(clause)
 		if clause == "" {
 			continue
@@ -2013,7 +2013,7 @@ func findReadableSourceInMask(mask NeuralMask, dir string) (lit, format, stem st
 func parseEnglishChoiceList(raw string) []string {
 	s := strings.TrimSpace(strings.TrimRight(raw, ".;"))
 	// Strip optional trailing qualifiers ("using its subject and body", "based on ...", "using local System One").
-	s = regexp.MustCompile(`(?i)\s+(?:using\s+.+|based\s+on\s+.+|locally|offline)$`).ReplaceAllString(s, "")
+	s = cachedMustCompile(`(?i)\s+(?:using\s+.+|based\s+on\s+.+|locally|offline)$`).ReplaceAllString(s, "")
 	repl := strings.NewReplacer(", or ", ",", " or ", ",", ", and ", ",", " and ", ",")
 	parts := strings.Split(repl.Replace(s), ",")
 	var out []string
@@ -2033,10 +2033,10 @@ func parseEnglishChoiceList(raw string) []string {
 }
 
 func normalizeArithmeticWords(expr string) string {
-	expr = regexp.MustCompile(`(?i)\s+minus\s+`).ReplaceAllString(expr, " - ")
-	expr = regexp.MustCompile(`(?i)\s+plus\s+`).ReplaceAllString(expr, " + ")
-	expr = regexp.MustCompile(`(?i)\s+times\s+`).ReplaceAllString(expr, " * ")
-	expr = regexp.MustCompile(`(?i)\s+divided\s+by\s+`).ReplaceAllString(expr, " / ")
+	expr = cachedMustCompile(`(?i)\s+minus\s+`).ReplaceAllString(expr, " - ")
+	expr = cachedMustCompile(`(?i)\s+plus\s+`).ReplaceAllString(expr, " + ")
+	expr = cachedMustCompile(`(?i)\s+times\s+`).ReplaceAllString(expr, " * ")
+	expr = cachedMustCompile(`(?i)\s+divided\s+by\s+`).ReplaceAllString(expr, " / ")
 	return strings.TrimSpace(expr)
 }
 

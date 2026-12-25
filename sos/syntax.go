@@ -3,7 +3,6 @@ package sos
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -181,11 +180,18 @@ var forms = []struct{ kind, pattern string }{
 	{"stopStream", `^stop stream ([A-Za-z_]\w*)$`},
 	{"advanceTime", `^advance test time by (.+)$`},
 }
-var patterns = map[string]*regexp.Regexp{}
+var patterns = map[string]*lazyRegexp{}
+
+var (
+	syntaxFailFieldRe   = mustCompileLazy(`^[A-Za-z_]\w* from .+$`)
+	syntaxSchemaFieldRe = mustCompileLazy(`^\w+ as (?:optional )?(?:text|file|folder|timestamp|number|integer|boolean|duration|[A-Z][A-Za-z0-9_]*|list of (?:text|file|folder|timestamp|number|integer|boolean|duration|[A-Z][A-Za-z0-9_]*))$`)
+	syntaxMakeFieldRe   = mustCompileLazy(`^\w+ from .+$`)
+	syntaxChoiceRe      = mustCompileLazy(`^(?:"[^"\n]+"|[0-9]+): ".*"$`)
+)
 
 func init() {
 	for _, f := range forms {
-		patterns[f.kind] = regexp.MustCompile(f.pattern)
+		patterns[f.kind] = mustCompileLazy(f.pattern)
 	}
 }
 func match(kind, text string) []string {
@@ -286,12 +292,12 @@ func timeCountArgument(word string) string {
 }
 
 var timeRememberPhrases = []struct {
-	re      *regexp.Regexp
+	re      *lazyRegexp
 	action  string
 	zoneArg bool
 }{
-	{regexp.MustCompile(`^(?:the current time|now)$`), "now", false},
-	{regexp.MustCompile(`^today's date in time zone ("[^"\n]*")$`), "today", true},
+	{mustCompileLazy(`^(?:the current time|now)$`), "now", false},
+	{mustCompileLazy(`^today's date in time zone ("[^"\n]*")$`), "today", true},
 }
 
 func lowerTimeStatements(stmts []*Statement, alias string) {
@@ -456,15 +462,15 @@ func Parse(source string) (*Program, []Diagnostic) {
 					kind = "field"
 				}
 			case "fail":
-				if regexp.MustCompile(`^[A-Za-z_]\w* from .+$`).MatchString(text) {
+				if syntaxFailFieldRe.MatchString(text) {
 					kind = "field"
 				}
 			case "schema":
-				if regexp.MustCompile(`^\w+ as (?:optional )?(?:text|file|folder|timestamp|number|integer|boolean|duration|[A-Z][A-Za-z0-9_]*|list of (?:text|file|folder|timestamp|number|integer|boolean|duration|[A-Z][A-Za-z0-9_]*))$`).MatchString(text) {
+				if syntaxSchemaFieldRe.MatchString(text) {
 					kind = "field"
 				}
 			case "make":
-				if strings.HasSuffix(fr.parent.Text, " with:") && regexp.MustCompile(`^\w+ from .+$`).MatchString(text) {
+				if strings.HasSuffix(fr.parent.Text, " with:") && syntaxMakeFieldRe.MatchString(text) {
 					kind = "field"
 				}
 			case "httpRequest":
@@ -480,7 +486,7 @@ func Parse(source string) (*Program, []Diagnostic) {
 					kind = "field"
 				}
 			case "classify", "score":
-				if regexp.MustCompile(`^(?:"[^"\n]+"|[0-9]+): ".*"$`).MatchString(text) {
+				if syntaxChoiceRe.MatchString(text) {
 					kind = "choice"
 				}
 			}

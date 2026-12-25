@@ -6,21 +6,20 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 )
 
 var (
-	mlTopNRe          = regexp.MustCompile(`(?i)\b(?:top|first)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\b`)
-	mlMoreThanNRe     = regexp.MustCompile(`(?i)\b(?:more\s+than|over|above|exceeds?)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+(?:\.\d+)?)\b`)
-	mlFolderCreateRe  = regexp.MustCompile(`(?i)\b(?:create|make)\s+(?:an?\s+)?([A-Za-z_][A-Za-z0-9_/-]*)(?:\s+folder)?\b[^.!?\n]*?\band\s+(?:an?\s+)?([A-Za-z_][A-Za-z0-9_/-]*)\s+folders?\b`)
-	mlCopyExtIntoRe   = regexp.MustCompile(`(?i)\bcopy\b[^.!?\n]*\b(?:into|to)\s+([A-Za-z_][A-Za-z0-9_/-]*)\b`)
-	mlMoveExtIntoRe   = regexp.MustCompile(`(?i)\bmove\b[^.!?\n]*\b(?:into|over\s+to|to)\s+([A-Za-z_][A-Za-z0-9_/-]*)\b`)
-	mlCategorizeTwoRe = regexp.MustCompile(`(?i)\b(?:categorize|tag|label)\b[^.!?\n]*\bas\s+([A-Za-z_][A-Za-z0-9_-]*)\s+(?:if|when)\b[^.!?\n]*\b(exceeds?|is\s+at\s+least|at\s+least|over|above|>=|>)\s+(\$NUM\d+|\d+(?:\.\d+)?)\s*(?:,\s*and|\s+or|\s+and)\s+([A-Za-z_][A-Za-z0-9_-]*)\s+otherwise\b`)
-	mlGroupBySimpleRe = regexp.MustCompile(`(?i)\bgroup\b[^.!?\n]*\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	mlMatchByFieldRe  = regexp.MustCompile(`(?i)\bmatch\s+(?:records\s+)?(?:by|on)\s+(?:their\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s+name|\s+field)?\b`)
-	mlDedupeByFieldRe = regexp.MustCompile(`(?i)\b(?:duplicate|deduplicate)\b[^.!?\n]*\b(?:same|by|on)\s+(?:their\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
+	mlTopNRe          = mustCompileLazy(`(?i)\b(?:top|first)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\b`)
+	mlMoreThanNRe     = mustCompileLazy(`(?i)\b(?:more\s+than|over|above|exceeds?)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+(?:\.\d+)?)\b`)
+	mlFolderCreateRe  = mustCompileLazy(`(?i)\b(?:create|make)\s+(?:an?\s+)?([A-Za-z_][A-Za-z0-9_/-]*)(?:\s+folder)?\b[^.!?\n]*?\band\s+(?:an?\s+)?([A-Za-z_][A-Za-z0-9_/-]*)\s+folders?\b`)
+	mlCopyExtIntoRe   = mustCompileLazy(`(?i)\bcopy\b[^.!?\n]*\b(?:into|to)\s+([A-Za-z_][A-Za-z0-9_/-]*)\b`)
+	mlMoveExtIntoRe   = mustCompileLazy(`(?i)\bmove\b[^.!?\n]*\b(?:into|over\s+to|to)\s+([A-Za-z_][A-Za-z0-9_/-]*)\b`)
+	mlCategorizeTwoRe = mustCompileLazy(`(?i)\b(?:categorize|tag|label)\b[^.!?\n]*\bas\s+([A-Za-z_][A-Za-z0-9_-]*)\s+(?:if|when)\b[^.!?\n]*\b(exceeds?|is\s+at\s+least|at\s+least|over|above|>=|>)\s+(\$NUM\d+|\d+(?:\.\d+)?)\s*(?:,\s*and|\s+or|\s+and)\s+([A-Za-z_][A-Za-z0-9_-]*)\s+otherwise\b`)
+	mlGroupBySimpleRe = mustCompileLazy(`(?i)\bgroup\b[^.!?\n]*\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	mlMatchByFieldRe  = mustCompileLazy(`(?i)\bmatch\s+(?:records\s+)?(?:by|on)\s+(?:their\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s+name|\s+field)?\b`)
+	mlDedupeByFieldRe = mustCompileLazy(`(?i)\b(?:duplicate|deduplicate)\b[^.!?\n]*\b(?:same|by|on)\s+(?:their\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
 )
 
 // planMultilineWorkflows runs script-level IntentGraph planning over multi-line

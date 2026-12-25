@@ -11,7 +11,7 @@ import (
 // visible collection. They never name files, destinations, or formats.
 var semanticPronouns = map[string]bool{"them": true, "it": true, "those": true, "these": true, "ones": true}
 
-var semanticCriterionDeclRe = regexp.MustCompile(`^criterion ([A-Za-z_]\w*):$`)
+var semanticCriterionDeclRe = mustCompileLazy(`^criterion ([A-Za-z_]\w*):$`)
 
 // semanticForms is the finite registry of noncanonical sentence patterns.
 // Each pattern captures explicit slots only; anything a pattern does not
@@ -40,11 +40,11 @@ var semanticForms = []struct {
 	{"output-table", `^(?:display|emit|print) (.+ as table(?: with .+)?)$`},
 }
 
-var semanticPatterns = map[string]*regexp.Regexp{}
+var semanticPatterns = map[string]*lazyRegexp{}
 
 func init() {
 	for _, f := range semanticForms {
-		semanticPatterns[f.id] = regexp.MustCompile(f.pattern)
+		semanticPatterns[f.id] = mustCompileLazy(f.pattern)
 	}
 }
 
@@ -55,7 +55,7 @@ func matchSemantic(id, text string) []string {
 	if re == nil {
 		return nil
 	}
-	return matchRe(re, text)
+	return matchRe(re.Regexp(), text)
 }
 
 func matchRe(re *regexp.Regexp, text string) []string {
@@ -161,9 +161,9 @@ func scanSemantic(source string) *semanticScan {
 }
 
 var (
-	semanticSchemaFieldRe = regexp.MustCompile(`^\w+ as (?:optional )?(?:(?:list of )*(?:text|file|folder|timestamp|number|integer|boolean|duration|[A-Z][A-Za-z0-9_]*))$`)
-	semanticMakeFieldRe   = regexp.MustCompile(`^\w+ from .+$`)
-	semanticChoiceRe      = regexp.MustCompile(`^(?:"[^"\n]+"|[0-9]+): ".*"$`)
+	semanticSchemaFieldRe = mustCompileLazy(`^\w+ as (?:optional )?(?:(?:list of )*(?:text|file|folder|timestamp|number|integer|boolean|duration|[A-Z][A-Za-z0-9_]*))$`)
+	semanticMakeFieldRe   = mustCompileLazy(`^\w+ from .+$`)
+	semanticChoiceRe      = mustCompileLazy(`^(?:"[^"\n]+"|[0-9]+): ".*"$`)
 )
 
 // classifyUnderParent recognizes context-dependent member lines the way the
@@ -446,7 +446,7 @@ func classifySemantic(text string) (role, form string, m []string) {
 	if strings.HasSuffix(maskedText, ",") || strings.HasSuffix(maskedText, ";") {
 		return "unknown", "", nil
 	}
-	if m = matchRe(semanticCriterionDeclRe, text); m != nil {
+	if m = matchRe(semanticCriterionDeclRe.Regexp(), text); m != nil {
 		return "criterion", "criterion-decl", m
 	}
 	for _, f := range semanticForms {

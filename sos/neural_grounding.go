@@ -9,28 +9,27 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 )
 
 var (
-	sanitizeFindWhereRe        = regexp.MustCompile(`^find\s+([A-Za-z_][A-Za-z0-9_]*)\s+where\s+(.+)$`)
-	sanitizeCreateFolderRe     = regexp.MustCompile(`^create\s+([A-Za-z_][A-Za-z0-9_/-]*)\s+folder(?:\s+if\s+missing)?$`)
-	sanitizeCreateBareDirRe    = regexp.MustCompile(`^create\s+([A-Za-z_][A-Za-z0-9_/-]*)\s+if\s+missing$`)
-	sanitizeCreateFolderBareRe = regexp.MustCompile(`^create\s+folder\s+([A-Za-z_][A-Za-z0-9_/-]*)(?:\s+if\s+missing)?$`)
-	sanitizeGroupFileRe        = regexp.MustCompile(`^group\s+("[^"\n]+")\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\s+called\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	sanitizeForFileRe          = regexp.MustCompile(`^for\s+each\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+("[^"\n]+"):$`)
-	sanitizeRemoveDupRe        = regexp.MustCompile(`^remove\s+duplicates\s+from\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	sanitizeMakeUniqueBareRe   = regexp.MustCompile(`^make\s+unique\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z_][A-Za-z0-9_]*)$`)
-	sanitizeStopLoopSlipRe     = regexp.MustCompile(`^(?:stop\s+processing|stop\s+looping|break\s+loop)$`)
-	sanitizeDoubleInAggRe      = regexp.MustCompile(`\b(sum|average|min|max)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	sanitizeBareAggRe          = regexp.MustCompile(`\b(sum|average|min|max)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	sanitizeReadOriginRe       = regexp.MustCompile(`^read\s+("[^"\n]+")\s+as\s+`)
-	sanitizeDottedFieldRe    = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\b`)
-	sanitizeCondBareRhsRe    = regexp.MustCompile(`\b(is\s+not|is|contains)\s+([A-Za-z_][A-Za-z0-9_-]*)\b`)
-	sanitizeWordRoundRe      = regexp.MustCompile(`(?i)\bto\s+(zero|one|two|three|four|five|six)\s+decimals\b`)
-	sanitizeHyphenPriorityRe = regexp.MustCompile(`(?i)\b(high|medium|low|critical|urgent)-priority\s+is\s+true\b`)
+	sanitizeFindWhereRe        = mustCompileLazy(`^find\s+([A-Za-z_][A-Za-z0-9_]*)\s+where\s+(.+)$`)
+	sanitizeCreateFolderRe     = mustCompileLazy(`^create\s+([A-Za-z_][A-Za-z0-9_/-]*)\s+folder(?:\s+if\s+missing)?$`)
+	sanitizeCreateBareDirRe    = mustCompileLazy(`^create\s+([A-Za-z_][A-Za-z0-9_/-]*)\s+if\s+missing$`)
+	sanitizeCreateFolderBareRe = mustCompileLazy(`^create\s+folder\s+([A-Za-z_][A-Za-z0-9_/-]*)(?:\s+if\s+missing)?$`)
+	sanitizeGroupFileRe        = mustCompileLazy(`^group\s+("[^"\n]+")\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\s+called\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	sanitizeForFileRe          = mustCompileLazy(`^for\s+each\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+("[^"\n]+"):$`)
+	sanitizeRemoveDupRe        = mustCompileLazy(`^remove\s+duplicates\s+from\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	sanitizeMakeUniqueBareRe   = mustCompileLazy(`^make\s+unique\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+	sanitizeStopLoopSlipRe     = mustCompileLazy(`^(?:stop\s+processing|stop\s+looping|break\s+loop)$`)
+	sanitizeDoubleInAggRe      = mustCompileLazy(`\b(sum|average|min|max)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	sanitizeBareAggRe          = mustCompileLazy(`\b(sum|average|min|max)\s+of\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	sanitizeReadOriginRe       = mustCompileLazy(`^read\s+("[^"\n]+")\s+as\s+`)
+	sanitizeDottedFieldRe    = mustCompileLazy(`\b([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\b`)
+	sanitizeCondBareRhsRe    = mustCompileLazy(`\b(is\s+not|is|contains)\s+([A-Za-z_][A-Za-z0-9_-]*)\b`)
+	sanitizeWordRoundRe      = mustCompileLazy(`(?i)\bto\s+(zero|one|two|three|four|five|six)\s+decimals\b`)
+	sanitizeHyphenPriorityRe = mustCompileLazy(`(?i)\b(high|medium|low|critical|urgent)-priority\s+is\s+true\b`)
 )
 
 // peekLocalFileSchema performs a bounded, read-only peek (<= 64 KiB) of a local

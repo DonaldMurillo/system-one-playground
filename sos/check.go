@@ -102,7 +102,7 @@ func analyze(p *Program) []Diagnostic {
 		depth := []string{}
 		for i, t := range tokens {
 			if t.quoted {
-				for _, m := range regexp.MustCompile(`\{([^{}]+)\}`).FindAllStringSubmatch(t.text, -1) {
+				for _, m := range cachedMustCompile(`\{([^{}]+)\}`).FindAllStringSubmatch(t.text, -1) {
 					checkExpr(s, m[1], fields)
 				}
 				continue
@@ -2401,7 +2401,7 @@ func actionBodyBinds(stmts []*Statement, wanted string) bool {
 // checks for the canonical stream-handling grammar (docs/sysonescript-
 // stream-handling-spec.md).
 
-var streamDurationRe = regexp.MustCompile(`^(\d+(?:\.\d+)?)\s+(?:milliseconds?|seconds?|minutes?|hours?|days?)$`)
+var streamDurationRe = mustCompileLazy(`^(\d+(?:\.\d+)?)\s+(?:milliseconds?|seconds?|minutes?|hours?|days?)$`)
 
 // positiveDurationLiteral reports whether text is a positive duration literal
 // such as "500 milliseconds". Zero is invalid unless a construction explicitly
@@ -3074,7 +3074,7 @@ func checkStreamAliasCalls(p *Program) []Diagnostic {
 	return ds
 }
 
-var streamAliasStatusRe = regexp.MustCompile(`^reject with status (\d+)$`)
+var streamAliasStatusRe = mustCompileLazy(`^reject with status (\d+)$`)
 
 // validateStreamAliasArguments checks every technical alias argument against
 // its canonical meaning: durations must be positive, counts positive

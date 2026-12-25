@@ -95,18 +95,18 @@ type PlanningBrief struct {
 }
 
 var (
-	planVagueThresholdRe = regexp.MustCompile(`(?i)\b(big\s+(?:expenses?|price\s+jumps?|jumps?|orders?|invoices?|amounts?|numbers?)|pricier\s+\w+|actually\s+matter|high[\s-]+value|really\s+important|suspicious|sketchy|weird|unusual|broken\s+rows?|sloppy\s+formatting)\b`)
-	planVagueCleanupRe   = regexp.MustCompile(`(?i)\b(sketchy|suspicious|weird|broken\s+rows?|sloppy\s+formatting|messy\s+rows?|junk\s+rows?)\b`)
-	planOverwriteRe      = regexp.MustCompile(`(?i)\b(?:overwrite\s+(?:the\s+(?:original\s+|same\s+)?file|it|[A-Za-z0-9_./-]+\.(?:csv|json|jsonl|txt|md|xlsx|docx|pdf|eml))(?:\s+(?:directly|in\s+place))?|save\s+back\s+to\s+the\s+same\s+file)\b`)
-	planExternalDelivRe  = regexp.MustCompile(`(?i)\b(slack(?:\s+channel)?|email(?:\s+it)?\s+(?:over\s+)?to|send\s+(?:an?\s+)?email|google\s+sheets?|postgresql|postgres|mysql|sqlite)\b`)
-	planProseExtractRe   = regexp.MustCompile(`(?i)\b(action\s+items?|meeting\s+notes|brainstorm|side\s+tangents?|summarize\s+(?:the\s+)?(?:notes|document|meeting|transcript))\b`)
-	planWriteCueRe       = regexp.MustCompile(`(?i)\b(save|export|write|dump|report|summary|breakdown|alert\s+me|easy\s+to\s+skim|exec\s+sync|meeting\s+doc)\b`)
-	planConsoleCueRe     = regexp.MustCompile(`(?i)\b(print|show|display|console|stdout)\b`)
-	planFileMentionRe    = regexp.MustCompile(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|json|jsonl|txt|md|log|xlsx|docx|pdf|eml))\b`)
-	planMultiFileCueRe   = regexp.MustCompile(`(?i)\b(compare|reconcil|merge|join|old\s+and\s+new|against|both)\b`)
-	planGroupByCueRe     = regexp.MustCompile(`(?i)\bgroup(?:\s+(?:them|rows|items|records))?\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	planSortDescCueRe    = regexp.MustCompile(`(?i)\b(pricier|most\s+expensive|highest|largest|biggest|top\s+\d+|at\s+the\s+top|descending)\b`)
-	planLeadingDiscRe    = regexp.MustCompile(`(?i)^(?:(?:first|second|next|then|finally|after\s+that|after\s+the\s+numbers\s+are\s+ready|after\s+both\s+reports\s+are\s+saved|once\s+that\s+brief\s+is\s+saved|in\s+the\s+same\s+run|from\s+that\s+same\s+merged\s+dataset),?\s+|(?:start|begin|wrap\s+up|finish)\s+by\s+)`)
+	planVagueThresholdRe = mustCompileLazy(`(?i)\b(big\s+(?:expenses?|price\s+jumps?|jumps?|orders?|invoices?|amounts?|numbers?)|pricier\s+\w+|actually\s+matter|high[\s-]+value|really\s+important|suspicious|sketchy|weird|unusual|broken\s+rows?|sloppy\s+formatting)\b`)
+	planVagueCleanupRe   = mustCompileLazy(`(?i)\b(sketchy|suspicious|weird|broken\s+rows?|sloppy\s+formatting|messy\s+rows?|junk\s+rows?)\b`)
+	planOverwriteRe      = mustCompileLazy(`(?i)\b(?:overwrite\s+(?:the\s+(?:original\s+|same\s+)?file|it|[A-Za-z0-9_./-]+\.(?:csv|json|jsonl|txt|md|xlsx|docx|pdf|eml))(?:\s+(?:directly|in\s+place))?|save\s+back\s+to\s+the\s+same\s+file)\b`)
+	planExternalDelivRe  = mustCompileLazy(`(?i)\b(slack(?:\s+channel)?|email(?:\s+it)?\s+(?:over\s+)?to|send\s+(?:an?\s+)?email|google\s+sheets?|postgresql|postgres|mysql|sqlite)\b`)
+	planProseExtractRe   = mustCompileLazy(`(?i)\b(action\s+items?|meeting\s+notes|brainstorm|side\s+tangents?|summarize\s+(?:the\s+)?(?:notes|document|meeting|transcript))\b`)
+	planWriteCueRe       = mustCompileLazy(`(?i)\b(save|export|write|dump|report|summary|breakdown|alert\s+me|easy\s+to\s+skim|exec\s+sync|meeting\s+doc)\b`)
+	planConsoleCueRe     = mustCompileLazy(`(?i)\b(print|show|display|console|stdout)\b`)
+	planFileMentionRe    = mustCompileLazy(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|json|jsonl|txt|md|log|xlsx|docx|pdf|eml))\b`)
+	planMultiFileCueRe   = mustCompileLazy(`(?i)\b(compare|reconcil|merge|join|old\s+and\s+new|against|both)\b`)
+	planGroupByCueRe     = mustCompileLazy(`(?i)\bgroup(?:\s+(?:them|rows|items|records))?\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	planSortDescCueRe    = mustCompileLazy(`(?i)\b(pricier|most\s+expensive|highest|largest|biggest|top\s+\d+|at\s+the\s+top|descending)\b`)
+	planLeadingDiscRe    = mustCompileLazy(`(?i)^(?:(?:first|second|next|then|finally|after\s+that|after\s+the\s+numbers\s+are\s+ready|after\s+both\s+reports\s+are\s+saved|once\s+that\s+brief\s+is\s+saved|in\s+the\s+same\s+run|from\s+that\s+same\s+merged\s+dataset),?\s+|(?:start|begin|wrap\s+up|finish)\s+by\s+)`)
 )
 
 // BuildPlan inspects source and local workspace files under dir using Pass-1
@@ -923,11 +923,11 @@ func detectBookStyleNudge(source string, avail []WorkspaceFile) *BookStyleNudge 
 	// Ordered from most specific sink/phase markers to broader analysis markers
 	// so terminal report/archive sentences are not swallowed into analyze.
 	phases := []phaseSpec{
-		{"archive", "Log run history and archive snapshots", regexp.MustCompile(`(?i)\b(append\s+(?:a\s+|an\s+)?(?:single\s+)?(?:json|stats|audit|summary)\s+(?:record|entry)|logs/|archive/|copy\s+(?:the\s+)?(?:original|raw|support_inbox)|older\s+than\s+\d+\s+days)\b`)},
-		{"report", "Generate Markdown and export reports", regexp.MustCompile(`(?i)\b(markdown|executive\s+brief|leaderboard|catalog\s+review|first\s+markdown|second\s+markdown|reports/[A-Za-z0-9_.-]+\.md)\b`)},
-		{"reconcile", "Reconcile and merge datasets", regexp.MustCompile(`(?i)\b(reconcil|merge|join|match(?:ing)?\s+(?:them|on|case)|old\s+and\s+new\s+price|unpaid\s+balance|billing\s+totals?)\b`)},
-		{"clean", "Clean and normalize source data", regexp.MustCompile(`(?i)\b(trim|lowercase|uppercase|deduplicat|remove\s+duplicate|drop\s+(?:any\s+)?rows|sanitiz|clean(?:ed)?\s+file|margin\s+adjustment|round(?:ed)?\s+to\s+two)\b`)},
-		{"analyze", "Analyze, filter, and group metrics", regexp.MustCompile(`(?i)\b(group\s+(?:the\s+)?|roll\s*up|filter\s+(?:it|for)|high[\s-]+price|overdue|escalat|sort(?:ed)?\s+(?:from|by)|breakdown)\b`)},
+		{"archive", "Log run history and archive snapshots", cachedMustCompile(`(?i)\b(append\s+(?:a\s+|an\s+)?(?:single\s+)?(?:json|stats|audit|summary)\s+(?:record|entry)|logs/|archive/|copy\s+(?:the\s+)?(?:original|raw|support_inbox)|older\s+than\s+\d+\s+days)\b`)},
+		{"report", "Generate Markdown and export reports", cachedMustCompile(`(?i)\b(markdown|executive\s+brief|leaderboard|catalog\s+review|first\s+markdown|second\s+markdown|reports/[A-Za-z0-9_.-]+\.md)\b`)},
+		{"reconcile", "Reconcile and merge datasets", cachedMustCompile(`(?i)\b(reconcil|merge|join|match(?:ing)?\s+(?:them|on|case)|old\s+and\s+new\s+price|unpaid\s+balance|billing\s+totals?)\b`)},
+		{"clean", "Clean and normalize source data", cachedMustCompile(`(?i)\b(trim|lowercase|uppercase|deduplicat|remove\s+duplicate|drop\s+(?:any\s+)?rows|sanitiz|clean(?:ed)?\s+file|margin\s+adjustment|round(?:ed)?\s+to\s+two)\b`)},
+		{"analyze", "Analyze, filter, and group metrics", cachedMustCompile(`(?i)\b(group\s+(?:the\s+)?|roll\s*up|filter\s+(?:it|for)|high[\s-]+price|overdue|escalat|sort(?:ed)?\s+(?:from|by)|breakdown)\b`)},
 	}
 
 	buckets := map[string][]string{}

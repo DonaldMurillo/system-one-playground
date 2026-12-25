@@ -3,18 +3,17 @@ package sos
 import (
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 )
 
 var (
-	officeGroupedNumRe  = regexp.MustCompile(`^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$`)
-	officeCurrencyRe    = regexp.MustCompile(`^([+-])?\s*[\$€£¥]\s*([+-])?\s*(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d+))?$`)
-	officeAccountingRe  = regexp.MustCompile(`^\(\s*[\$€£¥]?\s*(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d+))?\s*\)$`)
-	officePercentRe     = regexp.MustCompile(`^([+-]?\d+(?:\.\d+)?)\s*%$`)
-	msGroupSheetRe      = regexp.MustCompile(`(?is)^(.*?)\b(?:each|separate|its\s+own|different)\b[^.!?\n]*?\b(?:sheets?|tabs?|worksheets?)\b[^.!?\n]*?\b(?:in|to|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.xlsx)`)
-	msSplitBySheetRe    = regexp.MustCompile(`(?is)\bsplit\s+("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|xlsx|json))\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\s+into\s+(?:separate\s+)?(?:sheets?|tabs?|worksheets?)\s+(?:in|of|at|to)\s+("[^"]+"|[A-Za-z0-9_./-]+\.xlsx)`)
+	officeGroupedNumRe  = mustCompileLazy(`^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$`)
+	officeCurrencyRe    = mustCompileLazy(`^([+-])?\s*[\$€£¥]\s*([+-])?\s*(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d+))?$`)
+	officeAccountingRe  = mustCompileLazy(`^\(\s*[\$€£¥]?\s*(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d+))?\s*\)$`)
+	officePercentRe     = mustCompileLazy(`^([+-]?\d+(?:\.\d+)?)\s*%$`)
+	msGroupSheetRe      = mustCompileLazy(`(?is)^(.*?)\b(?:each|separate|its\s+own|different)\b[^.!?\n]*?\b(?:sheets?|tabs?|worksheets?)\b[^.!?\n]*?\b(?:in|to|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.xlsx)`)
+	msSplitBySheetRe    = mustCompileLazy(`(?is)\bsplit\s+("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|xlsx|json))\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\s+into\s+(?:separate\s+)?(?:sheets?|tabs?|worksheets?)\s+(?:in|of|at|to)\s+("[^"]+"|[A-Za-z0-9_./-]+\.xlsx)`)
 )
 
 // detectTabularHeaderRow locates the genuine header row in messy real-world
@@ -228,7 +227,7 @@ func compileMultiSheetExcelEnglish(joined, dir string) ([]string, string, bool) 
 		return nil, "", false
 	}
 	prefix := strings.TrimSpace(strings.TrimRight(sub[1], ",;. "))
-	prefix = regexp.MustCompile(`(?i)\s+(?:and\s+)?(?:save|write|export|put)\s*$`).ReplaceAllString(prefix, "")
+	prefix = cachedMustCompile(`(?i)\s+(?:and\s+)?(?:save|write|export|put)\s*$`).ReplaceAllString(prefix, "")
 	outPath := cleanQuotedToken(sub[2])
 	if prefix == "" || outPath == "" {
 		return nil, "", false
@@ -265,7 +264,7 @@ func compileMultiSheetExcelEnglish(joined, dir string) ([]string, string, bool) 
 
 	// If prefix didn't already include `group by <field>`, infer <field> from "save each <field> to..."
 	if !hasGroup {
-		eachRe := regexp.MustCompile(`(?i)\beach\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+		eachRe := cachedMustCompile(`(?i)\beach\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 		if esub := eachRe.FindStringSubmatch(joined); len(esub) == 2 {
 			f := resolveFieldAlias(esub[1], schema)
 			if isSafeVarName(f) && (len(schema) == 0 || schemaHasField(schema, f)) {

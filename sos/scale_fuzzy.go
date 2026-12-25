@@ -9,7 +9,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,12 +16,12 @@ import (
 )
 
 var (
-	sfLegalSuffixRe = regexp.MustCompile(`\b(?:incorporated|inc|corporation|corp|limited|ltd|llc|llp|lp|plc|gmbh|s\.?a\.?|co|company|holdings?|group|international|intl|technologies|tech)\b`)
-	sfStreamCueRe   = regexp.MustCompile(`(?is)^(?:stream|process)\s+(?:the\s+)?(?:large\s+)?(?:file\s+)?("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|jsonl))\s+in\s+(?:chunks?|batches?)\s+of\s+(\d[\d,]*)\s*(?:rows?|records?|lines?)?\s*(?:at\s+a\s+time\s*)?(?:,|and|\.)\s*(.+)$`)
-	sfStreamOutRe   = regexp.MustCompile(`(?i)\b(?:append|save|write|export|output)\b[^.;\n]*?\b(?:to|in|into|as)\s+("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|jsonl))`)
-	sfDedupeCueRe   = regexp.MustCompile(`(?i)\b(?:dedup(?:e|licate)?|remove\s+(?:fuzzy|approximate|near|similar)?\s*duplicates?|merge\s+(?:fuzzy|approximate|near|similar)\s*duplicates?)\b`)
-	sfFuzzyJoinRe   = regexp.MustCompile(`(?i)\b(?:fuzzy[-\s]+(?:join|match|merge|reconcile)|match\s+similar|approximately\s+match)\b`)
-	sfFolderRecRe   = regexp.MustCompile(`(?is)\b(?:read|load|combine|collect|scan)\s+(?:all|every)\s+\.?(csv|json|jsonl|xlsx|docx|pdf)\s+files?\s+(?:in|inside|from)\s+(?:the\s+)?(?:subfolder\s+|folder\s+|directory\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))/?(?:\s+(?:subfolder|folder|directory))?\b(.+)$`)
+	sfLegalSuffixRe = mustCompileLazy(`\b(?:incorporated|inc|corporation|corp|limited|ltd|llc|llp|lp|plc|gmbh|s\.?a\.?|co|company|holdings?|group|international|intl|technologies|tech)\b`)
+	sfStreamCueRe   = mustCompileLazy(`(?is)^(?:stream|process)\s+(?:the\s+)?(?:large\s+)?(?:file\s+)?("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|jsonl))\s+in\s+(?:chunks?|batches?)\s+of\s+(\d[\d,]*)\s*(?:rows?|records?|lines?)?\s*(?:at\s+a\s+time\s*)?(?:,|and|\.)\s*(.+)$`)
+	sfStreamOutRe   = mustCompileLazy(`(?i)\b(?:append|save|write|export|output)\b[^.;\n]*?\b(?:to|in|into|as)\s+("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|jsonl))`)
+	sfDedupeCueRe   = mustCompileLazy(`(?i)\b(?:dedup(?:e|licate)?|remove\s+(?:fuzzy|approximate|near|similar)?\s*duplicates?|merge\s+(?:fuzzy|approximate|near|similar)\s*duplicates?)\b`)
+	sfFuzzyJoinRe   = mustCompileLazy(`(?i)\b(?:fuzzy[-\s]+(?:join|match|merge|reconcile)|match\s+similar|approximately\s+match)\b`)
+	sfFolderRecRe   = mustCompileLazy(`(?is)\b(?:read|load|combine|collect|scan)\s+(?:all|every)\s+\.?(csv|json|jsonl|xlsx|docx|pdf)\s+files?\s+(?:in|inside|from)\s+(?:the\s+)?(?:subfolder\s+|folder\s+|directory\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))/?(?:\s+(?:subfolder|folder|directory))?\b(.+)$`)
 )
 
 // NormalizeEntityName canonicalizes messy real-world company/entity names so
@@ -690,7 +689,7 @@ func tryCompileStreamChunksEnglish(joined, dir string) ([]string, string, bool) 
 			bodyLines = append(bodyLines, fmt.Sprintf("keep chunk where %s", strings.Join(conds, " and ")))
 		}
 	} else {
-		whereRe := regexp.MustCompile(`(?i)\bwhere\s+([A-Za-z_][A-Za-z0-9_]*)\s*(>=|<=|!=|==|>|<)\s*("[^"]+"|'[^']+'|\d+(?:\.\d+)?)`)
+		whereRe := cachedMustCompile(`(?i)\bwhere\s+([A-Za-z_][A-Za-z0-9_]*)\s*(>=|<=|!=|==|>|<)\s*("[^"]+"|'[^']+'|\d+(?:\.\d+)?)`)
 		if wm := whereRe.FindStringSubmatch(bodyProse); len(wm) == 4 {
 			bodyLines = append(bodyLines, fmt.Sprintf("keep chunk where %s %s %s", wm[1], wm[2], wm[3]))
 		}
@@ -741,7 +740,7 @@ func tryCompileFuzzyDedupeEnglish(joined, dir string) ([]string, string, bool) {
 	}
 	// Resolve dedupe key field from "by <col>" or company/vendor/name column
 	keyCol := ""
-	if bm := regexp.MustCompile(`(?i)\b(?:by|on)\s+([A-Za-z_][A-Za-z0-9_ ]{1,24}?)(?:\s+(?:using|with|and|saving|save|into|to)|[.,;]|$)`).FindStringSubmatch(joined); len(bm) == 2 {
+	if bm := cachedMustCompile(`(?i)\b(?:by|on)\s+([A-Za-z_][A-Za-z0-9_ ]{1,24}?)(?:\s+(?:using|with|and|saving|save|into|to)|[.,;]|$)`).FindStringSubmatch(joined); len(bm) == 2 {
 		keyCol = prof.resolveColumn(bm[1])
 	}
 	if keyCol == "" {
@@ -869,7 +868,7 @@ func findFuzzyJoinKeys(prose, f1, f2 string, p1, p2 *localFileProfile) (string, 
 	return leftKey, rightKey
 }
 
-var sfCatalogSaveRe = regexp.MustCompile(`(?i)\b(?:to|in|into)\s+(?:our\s+|the\s+)?(?:local\s+)?catalog\s+(?:as|table|called|named)\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))`)
+var sfCatalogSaveRe = mustCompileLazy(`(?i)\b(?:to|in|into)\s+(?:our\s+|the\s+)?(?:local\s+)?catalog\s+(?:as|table|called|named)\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))`)
 
 func tryCompileFolderReconcileEnglish(joined, dir string) ([]string, string, bool) {
 	if dir == "" {

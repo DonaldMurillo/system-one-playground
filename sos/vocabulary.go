@@ -3,7 +3,6 @@ package sos
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -16,8 +15,8 @@ import (
 // quote-masked text, so quoted argument text containing " called " stays
 // argument text, and zero-argument calls carry no argument groups.
 var (
-	sentNameRe = regexp.MustCompile(`^([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)`)
-	sentSinkRe = regexp.MustCompile(` called ([A-Za-z_]\w*)$`)
+	sentNameRe = mustCompileLazy(`^([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)`)
+	sentSinkRe = mustCompileLazy(` called ([A-Za-z_]\w*)$`)
 )
 
 func matchSent(text string) []string {

@@ -324,7 +324,7 @@ func (r *runtime) eval(s string, item any) (any, error) {
 	}); handled {
 		return val, err
 	}
-	if regexp.MustCompile(`\bnow\b`).MatchString(s) {
+	if cachedMustCompile(`\bnow\b`).MatchString(s) {
 		const name = "__runtime_now"
 		old, had := r.env[name]
 		r.env[name] = r.nowUTC()
@@ -335,7 +335,7 @@ func (r *runtime) eval(s string, item any) (any, error) {
 				delete(r.env, name)
 			}
 		}()
-		s = regexp.MustCompile(`\bnow\b`).ReplaceAllString(s, name)
+		s = cachedMustCompile(`\bnow\b`).ReplaceAllString(s, name)
 	}
 	if dateTodayWordRe.MatchString(s) {
 		if _, had := r.env["today"]; !had {
@@ -718,7 +718,7 @@ func failureHandlerHeader(text string) (kind, binding string, fields []string, t
 	if rest == "discard" || strings.HasPrefix(rest, "stop ") || rest == "stop" || rest == "rethrow" || rest == "pass failure on" || strings.HasPrefix(rest, "recover") {
 		return "", "", nil, false
 	}
-	m := regexp.MustCompile(`^([A-Z][A-Za-z0-9_]*)(?: called ([a-z_][A-Za-z0-9_]*)| using (.+))?$`).FindStringSubmatch(strings.TrimSuffix(rest, ":"))
+	m := cachedMustCompile(`^([A-Z][A-Za-z0-9_]*)(?: called ([a-z_][A-Za-z0-9_]*)| using (.+))?$`).FindStringSubmatch(strings.TrimSuffix(rest, ":"))
 	if m == nil {
 		return "", "", nil, false
 	}

@@ -3,7 +3,6 @@ package sos
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -15,11 +14,11 @@ import (
 // tooling, adapters, and advanced use.
 
 var (
-	httpDurationRE = regexp.MustCompile(`^(\d+(?:\.\d+)?)\s*(milliseconds?|ms|seconds?|s|minutes?|m|hours?|h)$`)
-	httpSizeRE     = regexp.MustCompile(`^(\d+(?:\.\d+)?)\s*(KiB|MiB|GiB|B)?$`)
+	httpDurationRE = mustCompileLazy(`^(\d+(?:\.\d+)?)\s*(milliseconds?|ms|seconds?|s|minutes?|m|hours?|h)$`)
+	httpSizeRE     = mustCompileLazy(`^(\d+(?:\.\d+)?)\s*(KiB|MiB|GiB|B)?$`)
 )
 
-var httpRespondOptionKeyRE = regexp.MustCompile(`^(status|headers|text body|JSON body) from (.+)$`)
+var httpRespondOptionKeyRE = mustCompileLazy(`^(status|headers|text body|JSON body) from (.+)$`)
 
 func httpRespondOptionParts(text string) (key, value string, ok bool) {
 	if m := httpRespondOptionKeyRE.FindStringSubmatch(text); m != nil {
@@ -28,11 +27,11 @@ func httpRespondOptionParts(text string) (key, value string, ok bool) {
 	return "", "", false
 }
 
-var httpRequestOptionKeyRE = regexp.MustCompile(`^(method|headers|query|text body|JSON body|timeout|following redirects) from (.+)$`)
-var httpRequestAcceptRE = regexp.MustCompile(`^accepting at most (.+)$`)
-var httpListenOptionKeyRE = regexp.MustCompile(`^(request deadline|shutdown deadline) (.+)$`)
-var httpListenBodyRE = regexp.MustCompile(`^allow bodies up to (.+)$`)
-var httpListenHeadersRE = regexp.MustCompile(`^allow headers up to (.+)$`)
+var httpRequestOptionKeyRE = mustCompileLazy(`^(method|headers|query|text body|JSON body|timeout|following redirects) from (.+)$`)
+var httpRequestAcceptRE = mustCompileLazy(`^accepting at most (.+)$`)
+var httpListenOptionKeyRE = mustCompileLazy(`^(request deadline|shutdown deadline) (.+)$`)
+var httpListenBodyRE = mustCompileLazy(`^allow bodies up to (.+)$`)
+var httpListenHeadersRE = mustCompileLazy(`^allow headers up to (.+)$`)
 
 // httpRequestOptionParts recognizes one request option line, returning its
 // canonical option key and raw value text.

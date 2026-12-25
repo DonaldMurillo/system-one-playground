@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,11 +11,11 @@ import (
 )
 
 var (
-	wsWatchFolderRe = regexp.MustCompile(`(?is)^(?:whenever\s+(?:a\s+)?new\s+\.?(csv|json|jsonl|xlsx|docx|pdf|txt)\s+(?:file\s+)?(?:lands|arrives|appears|drops)\s+in\s+|watch\s+(?:the\s+)?(?:folder\s+)?)(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))/?(?:\s+for\s+(?:any\s+|new\s+)?\.?(csv|json|jsonl|xlsx|docx|pdf|txt)\s+files?)?\s*(?:,\s*|\s+and\s+)(.+)$`)
-	wsSchedWeekday  = regexp.MustCompile(`(?is)^every\s+(weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:in\s+(?:time\s+zone\s+)?([A-Za-z0-9_/+.-]+))?\s*,\s*(.+)$`)
-	wsSchedMonth    = regexp.MustCompile(`(?is)^on\s+the\s+(first|last)\s+day\s+of\s+each\s+month\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:in\s+(?:time\s+zone\s+)?([A-Za-z0-9_/+.-]+))?\s*,\s*(.+)$`)
-	wsSchedEveryDur = regexp.MustCompile(`(?is)^every\s+(?:(\d+)\s+)?(minute|minutes|hour|hours|second|seconds|day|days)\s*,\s*(.+)$`)
-	wsStemPlaceRe   = regexp.MustCompile(`\{(?:stem|file|filename|name)\}`)
+	wsWatchFolderRe = mustCompileLazy(`(?is)^(?:whenever\s+(?:a\s+)?new\s+\.?(csv|json|jsonl|xlsx|docx|pdf|txt)\s+(?:file\s+)?(?:lands|arrives|appears|drops)\s+in\s+|watch\s+(?:the\s+)?(?:folder\s+)?)(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))/?(?:\s+for\s+(?:any\s+|new\s+)?\.?(csv|json|jsonl|xlsx|docx|pdf|txt)\s+files?)?\s*(?:,\s*|\s+and\s+)(.+)$`)
+	wsSchedWeekday  = mustCompileLazy(`(?is)^every\s+(weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:in\s+(?:time\s+zone\s+)?([A-Za-z0-9_/+.-]+))?\s*,\s*(.+)$`)
+	wsSchedMonth    = mustCompileLazy(`(?is)^on\s+the\s+(first|last)\s+day\s+of\s+each\s+month\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:in\s+(?:time\s+zone\s+)?([A-Za-z0-9_/+.-]+))?\s*,\s*(.+)$`)
+	wsSchedEveryDur = mustCompileLazy(`(?is)^every\s+(?:(\d+)\s+)?(minute|minutes|hour|hours|second|seconds|day|days)\s*,\s*(.+)$`)
+	wsStemPlaceRe   = mustCompileLazy(`\{(?:stem|file|filename|name)\}`)
 )
 
 // execWatchInbox executes `watch folder <dir> [matching <glob>] [tracking <kv>] [every <dur>] called <var>:`.
@@ -271,11 +270,11 @@ func compileWatchAndScheduleEnglish(joined, dir string) ([]string, string, bool)
 }
 
 var (
-	wsWatchTriggerRe = regexp.MustCompile(`(?is)^(?:set\s+up\s+(?:a\s+)?watcher\s+on\s+(?:the\s+)?|watch\s+(?:the\s+)?(?:folder\s+)?)(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))/?(?:\s+folder|\s+directory)?\b(.*)$`)
-	wsParenExampleRe = regexp.MustCompile(`\([^)]*\)`)
-	wsOutAsFmtDirRe  = regexp.MustCompile(`(?i)\b(?:save|write|export)\b[^.;\n]*?\bas\s+(?:a\s+|an\s+)?(csv|json|xlsx|html|docx|pptx)\b[^.;\n]*?\b(?:inside|in|into|to)\s+(?:the\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))/?(?:\s+folder|\s+directory)?\b`)
-	wsOutFolderRe    = regexp.MustCompile(`(?i)\b(?:saves?|writes?|exports?|puts?)\b[^.;\n]*?\b(?:into|inside|in|to)\s+(?:the\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))/?(?:\s+folder|\s+directory)?(?:\s+using|\s+with|\s*\.|\s*$)`)
-	wsWatchSortRe    = regexp.MustCompile(`(?i)\bsort(?:s|ed)?\b[^.;\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_ ]{1,28}?)(?:\s+(?:from\s+)?(highest\s+to\s+lowest|lowest\s+to\s+highest|descending|ascending|desc|asc))?(?:[.,;]|$|\s+and\b)`)
+	wsWatchTriggerRe = mustCompileLazy(`(?is)^(?:set\s+up\s+(?:a\s+)?watcher\s+on\s+(?:the\s+)?|watch\s+(?:the\s+)?(?:folder\s+)?)(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))/?(?:\s+folder|\s+directory)?\b(.*)$`)
+	wsParenExampleRe = mustCompileLazy(`\([^)]*\)`)
+	wsOutAsFmtDirRe  = mustCompileLazy(`(?i)\b(?:save|write|export)\b[^.;\n]*?\bas\s+(?:a\s+|an\s+)?(csv|json|xlsx|html|docx|pptx)\b[^.;\n]*?\b(?:inside|in|into|to)\s+(?:the\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))/?(?:\s+folder|\s+directory)?\b`)
+	wsOutFolderRe    = mustCompileLazy(`(?i)\b(?:saves?|writes?|exports?|puts?)\b[^.;\n]*?\b(?:into|inside|in|to)\s+(?:the\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))/?(?:\s+folder|\s+directory)?(?:\s+using|\s+with|\s*\.|\s*$)`)
+	wsWatchSortRe    = mustCompileLazy(`(?i)\bsort(?:s|ed)?\b[^.;\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_ ]{1,28}?)(?:\s+(?:from\s+)?(highest\s+to\s+lowest|lowest\s+to\s+highest|descending|ascending|desc|asc))?(?:[.,;]|$|\s+and\b)`)
 )
 
 func tryCompileWatchFolderEnglish(joined, dir string) ([]string, string, bool) {
@@ -291,7 +290,7 @@ func tryCompileWatchFolderEnglish(joined, dir string) ([]string, string, bool) {
 	} else if sub := wsWatchTriggerRe.FindStringSubmatch(trimmed); len(sub) == 5 {
 		folder = strings.TrimRight(cleanQuotedToken(firstNonEmptyStr(sub[1], sub[2], sub[3])), "/")
 		bodyText = strings.TrimSpace(sub[4])
-		if em := regexp.MustCompile(`(?i)\b(?:new|any|incoming)\s+\.?(csv|json|jsonl|xlsx|docx|pdf|txt)\b`).FindStringSubmatch(bodyText); len(em) == 2 {
+		if em := cachedMustCompile(`(?i)\b(?:new|any|incoming)\s+\.?(csv|json|jsonl|xlsx|docx|pdf|txt)\b`).FindStringSubmatch(bodyText); len(em) == 2 {
 			ext = strings.ToLower(em[1])
 		}
 	} else {
@@ -380,7 +379,7 @@ func tryCompileWatchFolderEnglish(joined, dir string) ([]string, string, bool) {
 		}
 	} else {
 		// Fallback simple `where <field> <op> <val>` without sample file on disk
-		whereRe := regexp.MustCompile(`(?i)\bwhere\s+([A-Za-z_][A-Za-z0-9_]*)\s*(>=|<=|!=|==|>|<|is|equals?)\s*("[^"]+"|'[^']+'|\d+(?:\.\d+)?|[A-Za-z0-9_.-]+)`)
+		whereRe := cachedMustCompile(`(?i)\bwhere\s+([A-Za-z_][A-Za-z0-9_]*)\s*(>=|<=|!=|==|>|<|is|equals?)\s*("[^"]+"|'[^']+'|\d+(?:\.\d+)?|[A-Za-z0-9_.-]+)`)
 		if wm := whereRe.FindStringSubmatch(cleanBody); len(wm) == 4 {
 			op := strings.ToLower(strings.TrimSpace(wm[2]))
 			if op == "is" || op == "equal" || op == "equals" {

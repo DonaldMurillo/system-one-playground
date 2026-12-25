@@ -3,27 +3,26 @@ package sos
 import (
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
 var (
-	cfFanOutRe       = regexp.MustCompile(`(?i)\bfor\s+each\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+in\s+("[^"]+"|[^\s,;]+))?\s*,?\s*(.+)$`)
-	cfRenderTplRe    = regexp.MustCompile(`(?i)\brender\s+(?:the\s+)?(?:template\s+)?("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
-	cfSavePathRe     = regexp.MustCompile(`(?i)\b(?:save|write|export)\b[^.;\n]*?\b(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./{}\-]+\.[A-Za-z0-9]+)`)
-	cfPlaceholderRe  = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)\}`)
-	cfIfElseRe        = regexp.MustCompile(`(?is)^(.*?)\bif\s+([^,;.?!]+?)\s*,\s*([^;]+?)\s*(?:;|,|\.)\s*(?:otherwise|else)\s*,?\s*(.+?)\s*\.?$`)
-	cfRetryRe         = regexp.MustCompile(`(?is)\bretry\s+(?:up\s+to\s+)?(\d+)\s+times\s+(.+?)\s*(?:;|,|\.)\s*(?:otherwise|else)\s*,?\s*(.+?)\s*\.?$`)
-	cfRetryMultiRe    = regexp.MustCompile(`(?is)^(.*?)\bretry\s+(?:up\s+to\s+)?(\d+)\s+times\b[^.]*\.\s*(.+)$`)
-	cfWhenSucceedsRe  = regexp.MustCompile(`(?is)\b(?:when|if)\s+it\s+succeeds\s*,?\s*(.+?)\.\s*(?:if\s+it\s+(?:still\s+)?fails|otherwise|else)\b[^,]*,?\s*(.+?)\.?$`)
-	cfWriteLitToRe    = regexp.MustCompile(`(?i)\b(?:write|save)\s+("[^"]+"|'[^']+')\s+(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
-	cfWriteFileSayRe  = regexp.MustCompile(`(?i)\b(?:write|save|create)\b[^'"]*?\b(?:called|named|to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\s+(?:saying|with|containing)\s+("[^"]+"|'[^']+')`)
-	cfPrintLitRe      = regexp.MustCompile(`(?i)\b(?:print|show|log|output)\s+("[^"]+"|'[^']+')`)
-	cfInlineFilterRe  = regexp.MustCompile(`(?i)\b(?:any\s+)?(?:rows?|records?|items?|tickets?|invoices?|entries?)\s+(?:have|with|where)\s+(.+)$`)
-	cfCountCmpRe      = regexp.MustCompile(`(?i)\b(?:count|total|number)\s+(?:is\s+)?(?:greater\s+than|>|more\s+than|at\s+least|>=)\s*(\d+)`)
-	cfFallbackFileRe  = regexp.MustCompile(`(?i)\b(?:fall\s*back\s+to|read|load|open|use)\s+(?:reading\s+|loading\s+)?("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|json|jsonl|xlsx|txt|md|docx|pdf|eml))`)
-	cfThenSaveRe      = regexp.MustCompile(`(?i)\band\s+(?:save|write|export)\b[^.;\n]*?\b(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
-	cfBranchSortByRe  = regexp.MustCompile(`(?i)\bsort(?:ed)?\s+by\s+([A-Za-z_][A-Za-z0-9_ ]{1,24}?)\s+(?:from\s+)?(highest\s+to\s+lowest|lowest\s+to\s+highest|descending|desc|ascending|asc|highest\s+first|lowest\s+first)\b`)
+	cfFanOutRe       = mustCompileLazy(`(?i)\bfor\s+each\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+in\s+("[^"]+"|[^\s,;]+))?\s*,?\s*(.+)$`)
+	cfRenderTplRe    = mustCompileLazy(`(?i)\brender\s+(?:the\s+)?(?:template\s+)?("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
+	cfSavePathRe     = mustCompileLazy(`(?i)\b(?:save|write|export)\b[^.;\n]*?\b(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./{}\-]+\.[A-Za-z0-9]+)`)
+	cfPlaceholderRe  = mustCompileLazy(`\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+	cfIfElseRe        = mustCompileLazy(`(?is)^(.*?)\bif\s+([^,;.?!]+?)\s*,\s*([^;]+?)\s*(?:;|,|\.)\s*(?:otherwise|else)\s*,?\s*(.+?)\s*\.?$`)
+	cfRetryRe         = mustCompileLazy(`(?is)\bretry\s+(?:up\s+to\s+)?(\d+)\s+times\s+(.+?)\s*(?:;|,|\.)\s*(?:otherwise|else)\s*,?\s*(.+?)\s*\.?$`)
+	cfRetryMultiRe    = mustCompileLazy(`(?is)^(.*?)\bretry\s+(?:up\s+to\s+)?(\d+)\s+times\b[^.]*\.\s*(.+)$`)
+	cfWhenSucceedsRe  = mustCompileLazy(`(?is)\b(?:when|if)\s+it\s+succeeds\s*,?\s*(.+?)\.\s*(?:if\s+it\s+(?:still\s+)?fails|otherwise|else)\b[^,]*,?\s*(.+?)\.?$`)
+	cfWriteLitToRe    = mustCompileLazy(`(?i)\b(?:write|save)\s+("[^"]+"|'[^']+')\s+(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
+	cfWriteFileSayRe  = mustCompileLazy(`(?i)\b(?:write|save|create)\b[^'"]*?\b(?:called|named|to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\s+(?:saying|with|containing)\s+("[^"]+"|'[^']+')`)
+	cfPrintLitRe      = mustCompileLazy(`(?i)\b(?:print|show|log|output)\s+("[^"]+"|'[^']+')`)
+	cfInlineFilterRe  = mustCompileLazy(`(?i)\b(?:any\s+)?(?:rows?|records?|items?|tickets?|invoices?|entries?)\s+(?:have|with|where)\s+(.+)$`)
+	cfCountCmpRe      = mustCompileLazy(`(?i)\b(?:count|total|number)\s+(?:is\s+)?(?:greater\s+than|>|more\s+than|at\s+least|>=)\s*(\d+)`)
+	cfFallbackFileRe  = mustCompileLazy(`(?i)\b(?:fall\s*back\s+to|read|load|open|use)\s+(?:reading\s+|loading\s+)?("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|json|jsonl|xlsx|txt|md|docx|pdf|eml))`)
+	cfThenSaveRe      = mustCompileLazy(`(?i)\band\s+(?:save|write|export)\b[^.;\n]*?\b(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
+	cfBranchSortByRe  = mustCompileLazy(`(?i)\bsort(?:ed)?\s+by\s+([A-Za-z_][A-Za-z0-9_ ]{1,24}?)\s+(?:from\s+)?(highest\s+to\s+lowest|lowest\s+to\s+highest|descending|desc|ascending|asc|highest\s+first|lowest\s+first)\b`)
 )
 
 // compileControlFlowEnglish lowers natural-English fan-out loops, rich
@@ -140,7 +139,7 @@ func tryCompileFanOutEnglish(joined, dir string) ([]string, string, bool) {
 	// Parse optional prefix clauses (read, filter, sort, etc.) if present.
 	if prefix != "" {
 		prefix = strings.TrimRight(prefix, ",;. ")
-		prefix = regexp.MustCompile(`(?i)\s+and$`).ReplaceAllString(prefix, "")
+		prefix = cachedMustCompile(`(?i)\s+and$`).ReplaceAllString(prefix, "")
 		if prefix != "" {
 			clauses := splitEnglishIntoClauses(prefix)
 			if len(clauses) > 0 {

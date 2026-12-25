@@ -2,20 +2,19 @@ package sos
 
 import (
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
 var (
-	dateDaysSinceRe  = regexp.MustCompile(`(?i)^days\s+since\s+(.+)$`)
-	dateDaysUntilRe  = regexp.MustCompile(`(?i)^days\s+until\s+(.+)$`)
-	dateBeforeToday  = regexp.MustCompile(`(?i)^(.+?)\s+is\s+before\s+today$`)
-	dateAfterToday   = regexp.MustCompile(`(?i)^(.+?)\s+is\s+after\s+today$`)
-	dateWithinLastRe = regexp.MustCompile(`(?i)^(.+?)\s+is\s+within\s+(?:the\s+)?last\s+(\d+)\s+days?$`)
-	dateISODateRe    = regexp.MustCompile(`(?i)^iso_date\s+of\s+(.+)$`)
-	dateTodayWordRe  = regexp.MustCompile(`\btoday\b`)
+	dateDaysSinceRe  = mustCompileLazy(`(?i)^days\s+since\s+(.+)$`)
+	dateDaysUntilRe  = mustCompileLazy(`(?i)^days\s+until\s+(.+)$`)
+	dateBeforeToday  = mustCompileLazy(`(?i)^(.+?)\s+is\s+before\s+today$`)
+	dateAfterToday   = mustCompileLazy(`(?i)^(.+?)\s+is\s+after\s+today$`)
+	dateWithinLastRe = mustCompileLazy(`(?i)^(.+?)\s+is\s+within\s+(?:the\s+)?last\s+(\d+)\s+days?$`)
+	dateISODateRe    = mustCompileLazy(`(?i)^iso_date\s+of\s+(.+)$`)
+	dateTodayWordRe  = mustCompileLazy(`\btoday\b`)
 )
 
 // parseFlexibleDate parses common office date strings and timestamps into a UTC
@@ -229,12 +228,12 @@ func splitGroupKeyExprs(expr string) []string {
 	}
 	low := strings.ToLower(s)
 	if strings.Contains(low, " and ") {
-		parts := regexp.MustCompile(`(?i)\s+and\s+`).Split(s, -1)
+		parts := cachedMustCompile(`(?i)\s+and\s+`).Split(s, -1)
 		var out []string
 		allSimple := true
 		for _, p := range parts {
 			t := strings.TrimSpace(p)
-			if t == "" || !regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*$`).MatchString(t) {
+			if t == "" || !cachedMustCompile(`^[A-Za-z_][A-Za-z0-9_.]*$`).MatchString(t) {
 				allSimple = false
 				break
 			}

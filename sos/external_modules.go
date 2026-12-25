@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	stdruntime "runtime"
 	"slices"
 	"sort"
@@ -3053,7 +3052,7 @@ func StreamAliasRewrite(action string, args []string, sink string) (string, bool
 	return "", false
 }
 
-var streamObligationNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+var streamObligationNameRe = mustCompileLazy(`^[a-z][a-z0-9-]*$`)
 
 func init() {
 	ops := map[string]NativeOp{}
