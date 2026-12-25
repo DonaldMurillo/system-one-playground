@@ -55,6 +55,7 @@ func (g *IntentGraph) Plan(scan *semanticScan, dir string) {
 	g.planCompoundDataPipelines(&scan.nodes, dir)
 	g.planWithLexicon(&scan.nodes, dir)
 	g.planDomainWorkflows(&scan.nodes, dir)
+	g.planOfficePipelines(&scan.nodes, dir)
 	g.planGraphGaps(scan.nodes)
 }
 

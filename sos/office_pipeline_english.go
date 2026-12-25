@@ -1,0 +1,643 @@
+package sos
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+var (
+	opFileMentionRe  = regexp.MustCompile(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|tsv|xlsx|json|jsonl|html|htm|docx|pdf|txt|md))\b`)
+	opParenFormulaRe = regexp.MustCompile(`(?i)(?:([A-Za-z_][A-Za-z0-9_ ]{1,36}?)\s+)?\(\s*([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s+(times|multiplied\s+by|\*|plus|\+|minus|-|divided\s+by|\/)\s+([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s*\)`)
+	opJoinHintRe     = regexp.MustCompile(`(?i)\b(?:match\s+up|join|combine|merge)\b`)
+	opJoinKeyRe      = regexp.MustCompile(`(?i)\b(?:using|on|by)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
+	opDateNormRe     = regexp.MustCompile(`(?i)\b(?:standardize|normalize|convert|format)\b[^.,;]*?\b(?:date|yyyy-mm-dd)\b|\byyyy-mm-dd\b`)
+	opMultiSheetRe   = regexp.MustCompile(`(?i)\b(?:two|2|multiple|separate)\s+(?:tabs?|sheets?|worksheets?)\b`)
+	opQuotedNameRe   = regexp.MustCompile(`"([^"]{2,40})"|'([^']{2,40})'`)
+	opFanOutFolderRe = regexp.MustCompile(`(?i)\b(?:split|break)\b[^.!?\n]*?\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b[^.!?\n]*?\b(?:separate|own)\b[^.!?\n]*?\b(csv|json|xlsx|html|docx)\b[^.!?\n]*?\b(?:inside|in|into|under)\s+(?:a\s+|the\s+)?([A-Za-z0-9_.-]+)\s+(?:folder|directory)\b`)
+	opGroupCueRe     = regexp.MustCompile(`(?i)\b(?:group(?:ed)?\s+by|for\s+each|each\s+(?:department|category|company|person|team|region|client|customer|vendor|rep|owner|warehouse|segment)|by\s+(?:department|category|company|person|team|region|client|customer|vendor|rep|owner))\b`)
+	opSortCueRe      = regexp.MustCompile(`(?i)\b(?:sort|order|rank|put\s+the\s+(?:biggest|highest|largest|priciest|most\s+expensive|top|oldest|lowest|smallest))\b`)
+	opTopNCueRe      = regexp.MustCompile(`(?i)\b(?:top|first|only\s+the\s+top|just\s+keep\s+the\s+top)\s+(\d+)\b`)
+	opShortfallCueRe = regexp.MustCompile(`(?i)\b(?:how\s+many\s+(?:units\s+)?(?:we'?re\s+|are\s+)?short|shortfall|bring\s+them\s+back\s+up\s+to)\b`)
+)
+
+// planOfficePipelines lowers rich multi-sentence natural-English office
+// workflows that were not settled by narrower single-clause passes (or where
+// a currency threshold such as "$40,000" was dropped by a narrower pass).
+func (g *IntentGraph) planOfficePipelines(nodes *[]*semNode, dir string) {
+	if nodes == nil || len(*nodes) == 0 || dir == "" {
+		return
+	}
+	list := *nodes
+	for _, n := range list {
+		nd := g.NodeAtLine(n.line.num)
+		if nd != nil && (nd.Status == IntentNeedsInfo || nd.Status == IntentAmbiguous || nd.Status == IntentSubjective) {
+			return
+		}
+	}
+	joined := joinNodeTexts(list)
+	if ccUnsafeOrExtRe.MatchString(joined) {
+		return
+	}
+
+	// Check whether all nodes are still unparsed, OR whether a single settled
+	// node dropped a currency threshold like "$40,000" that exists in prose.
+	allUnparsed := true
+	droppedCurrency := false
+	for _, n := range list {
+		nd := g.NodeAtLine(n.line.num)
+		if !isPlannableEnglishNode(n, nd) || len(n.children) > 0 || len(n.extraLines) > 0 {
+			allUnparsed = false
+			if nd != nil && nd.Status == IntentSettled && len(nd.Lowering) > 0 && strings.Contains(joined, "$") {
+				if cm := regexp.MustCompile(`\$\s*(\d[\d,]*(?:\.\d+)?)`).FindStringSubmatch(joined); len(cm) == 2 {
+					numStr, ok := parseHumanNumberToken(cm[1])
+					if ok && !strings.Contains(strings.Join(nd.Lowering, "\n"), numStr) {
+						droppedCurrency = true
+					}
+				}
+			}
+		}
+	}
+	if !allUnparsed && !droppedCurrency {
+		return
+	}
+
+	lines, reason, ok := compileOfficePipelineEnglish(joined, dir)
+	if !ok || len(lines) == 0 {
+		return
+	}
+	if _, err := validateNeuralLoweringLines(lines); err != nil {
+		return
+	}
+
+	head := list[0]
+	headNd := g.NodeAtLine(head.line.num)
+	if headNd == nil {
+		return
+	}
+	headNd.Role = "pipeline.office_workflow"
+	headNd.Status = IntentSettled
+	headNd.Lowering = lines
+	headNd.Trace = IntentTrace{
+		Stage:      "office_pipeline",
+		Confidence: 1.0,
+		Reason:     reason,
+	}
+	for _, tail := range list[1:] {
+		head.extraLines = append(head.extraLines, tail.line.num)
+		if tnd := g.NodeAtLine(tail.line.num); tnd != nil {
+			tnd.Role = "workflow.step"
+			tnd.Status = IntentSettled
+			tnd.Lowering = nil
+			tnd.Trace = IntentTrace{
+				Stage:      "office_pipeline",
+				Confidence: 1.0,
+				Reason:     fmt.Sprintf("composed into office workflow at line %d", head.line.num),
+			}
+			g.AddEdge(tnd.ID, headNd.ID, EdgeFlowsTo, "office_pipeline_step")
+		}
+	}
+	*nodes = []*semNode{head}
+}
+
+// compileOfficePipelineEnglish compiles rich, multi-sentence, natural-English
+// office workflows (dirty CSV/XLSX cleanup, joins, date standardization,
+// value-aware filtering, multi-formula derived columns, grouped rollups,
+// multi-sheet Excel workbooks, per-group folder fan-out, and multi-output
+// HTML-chart + DOCX reports) into verified canonical SysOneScript.
+func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
+	if dir == "" || strings.TrimSpace(joined) == "" {
+		return nil, "", false
+	}
+	low := strings.ToLower(joined)
+	// Leave explicit control-flow (if/otherwise, retry) and OpenAPI prompts to their dedicated planners.
+	if regexp.MustCompile(`(?i)\b(?:otherwise|retry\s+(?:up\s+to\s+)?\d+|openapi)\b`).MatchString(joined) {
+		return nil, "", false
+	}
+	if strings.Contains(low, "if there are any") || strings.Contains(low, "if any ") {
+		return nil, "", false
+	}
+
+	// 1. Discover input files (must exist on disk in dir) vs output files (do not exist as inputs).
+	var inputFiles []string
+	var outputFiles []string
+	seenIn := map[string]bool{}
+	seenOut := map[string]bool{}
+	for _, m := range opFileMentionRe.FindAllStringSubmatch(joined, -1) {
+		f := strings.TrimSpace(m[1])
+		if f == "" {
+			continue
+		}
+		// Skip example names inside parentheticals like "(for example West.csv, Midwest.csv, Northeast.csv)"
+		if idx := strings.Index(joined, f); idx > 0 {
+			before := strings.ToLower(joined[maxInt(0, idx-45):idx])
+			if strings.Contains(before, "for example") || strings.Contains(before, "e.g.") || strings.Contains(before, "such as") {
+				continue
+			}
+		}
+		full := filepath.Join(dir, f)
+		if st, err := os.Stat(full); err == nil && !st.IsDir() {
+			ext := strings.ToLower(filepath.Ext(f))
+			if ext == ".csv" || ext == ".tsv" || ext == ".xlsx" || ext == ".json" || ext == ".jsonl" {
+				if !seenIn[f] {
+					seenIn[f] = true
+					inputFiles = append(inputFiles, f)
+				}
+				continue
+			}
+		}
+		if !seenOut[f] {
+			seenOut[f] = true
+			outputFiles = append(outputFiles, f)
+		}
+	}
+	if len(inputFiles) == 0 {
+		return nil, "", false
+	}
+
+	// Require at least one output target (file or fan-out folder) so we don't swallow incomplete/ambiguous prompts.
+	fanOutSub := opFanOutFolderRe.FindStringSubmatch(joined)
+	if len(outputFiles) == 0 && len(fanOutSub) == 0 {
+		return nil, "", false
+	}
+
+	var lines []string
+	var activeCol string
+	prof := newLocalFileProfile()
+
+	// 2. Read 1 or 2 input files (with inner join when 2 inputs + join cue).
+	if len(inputFiles) >= 2 && opJoinHintRe.MatchString(joined) {
+		f1, f2 := inputFiles[0], inputFiles[1]
+		fmt1, stem1 := inferFileFormatAndStem(f1)
+		fmt2, stem2 := inferFileFormatAndStem(f2)
+		if fmt1 == "" || fmt2 == "" || !isSafeVarName(stem1) || !isSafeVarName(stem2) {
+			return nil, "", false
+		}
+		p1 := peekLocalFileProfile(dir, f1)
+		p2 := peekLocalFileProfile(dir, f2)
+		joinKey := findJoinKey(joined, p1, p2)
+		if joinKey == "" {
+			return nil, "", false
+		}
+		lines = append(lines,
+			fmt.Sprintf("read %q as %s called %s", f1, fmt1, stem1),
+			fmt.Sprintf("read %q as %s called %s", f2, fmt2, stem2),
+			fmt.Sprintf("inner join %s with %s on %s called joined_rows", stem1, stem2, joinKey),
+		)
+		activeCol = "joined_rows"
+		prof.merge(p1)
+		prof.merge(p2)
+	} else {
+		f1 := inputFiles[0]
+		fmt1, stem1 := inferFileFormatAndStem(f1)
+		if fmt1 == "" || !isSafeVarName(stem1) {
+			return nil, "", false
+		}
+		lines = append(lines, fmt.Sprintf("read %q as %s called %s", f1, fmt1, stem1))
+		activeCol = stem1
+		prof.merge(peekLocalFileProfile(dir, f1))
+	}
+
+	// 3. Date standardization (e.g. "standardize the ClaimDate column to YYYY-MM-DD dates")
+	if opDateNormRe.MatchString(joined) {
+		dateCol := prof.firstDateColumn()
+		if dateCol != "" {
+			lines = append(lines,
+				fmt.Sprintf("for each row in %s:", activeCol),
+				fmt.Sprintf("  set %s of row to iso_date of %s of row", dateCol, dateCol),
+			)
+		}
+	}
+
+	// 4. Value-aware + numeric + column-to-column + year filtering
+	conds := prof.inferFiltersFromText(joined)
+	if len(conds) > 0 {
+		lines = append(lines, fmt.Sprintf("keep %s where %s", activeCol, strings.Join(conds, " and ")))
+	}
+
+	// 5. Derived arithmetic columns (shortfall + parenthesized formulas)
+	derivedCols, derivedLines := extractDerivedColumnStatements(joined, activeCol, prof)
+	if len(derivedLines) > 0 {
+		lines = append(lines, derivedLines...)
+	}
+
+	// 6. Shape A: Per-group folder fan-out ("split the data by Region ... inside a regional_reports folder")
+	if len(fanOutSub) == 4 {
+		rawGrpCol := strings.TrimSpace(fanOutSub[1])
+		outExt := strings.ToLower(strings.TrimSpace(fanOutSub[2]))
+		folder := strings.TrimSpace(fanOutSub[3])
+		grpCol := prof.resolveColumn(rawGrpCol)
+		if grpCol == "" {
+			grpCol = rawGrpCol
+		}
+		if !isSafeVarName(grpCol) || folder == "" {
+			return nil, "", false
+		}
+		grpVar := activeCol + "_by_" + grpCol
+		lines = append(lines,
+			fmt.Sprintf("group %s by %s called %s", activeCol, grpCol, grpVar),
+			fmt.Sprintf("for each grp in %s:", grpVar),
+			"  make grp_items copy of grp.items",
+		)
+		if sortCol, sortDir := inferSortSpec(joined, prof, derivedCols); sortCol != "" {
+			lines = append(lines, fmt.Sprintf("  sort grp_items by %s %s", sortCol, sortDir))
+		}
+		lines = append(lines, fmt.Sprintf("  save grp_items as %s in %q", outExt, folder+"/{grp.key}."+outExt))
+		return lines, "lowered natural-English per-group folder fan-out", true
+	}
+
+	// 7. Shape B: Multi-sheet Excel workbook with Summary + Details tabs
+	if len(outputFiles) == 1 && strings.EqualFold(filepath.Ext(outputFiles[0]), ".xlsx") && opMultiSheetRe.MatchString(joined) {
+		summarySheet, detailSheet := extractTwoSheetNames(joined)
+		grpCol := inferGroupColumn(joined, prof)
+		if summarySheet != "" && detailSheet != "" && grpCol != "" {
+			summaryLines, summaryVar, sumSortField := buildGroupedSummaryLines(joined, activeCol, grpCol, prof, derivedCols)
+			if len(summaryLines) > 0 {
+				lines = append(lines, summaryLines...)
+				if sumSortField != "" {
+					lines = append(lines, fmt.Sprintf("sort %s by %s descending", summaryVar, sumSortField))
+				}
+				// Sort detail rows chronologically by date if requested
+				if strings.Contains(low, "chronolog") || regexp.MustCompile(`(?i)\bsort(?:ed)?\b[^.,;]*?\bby\s+date\b`).MatchString(joined) {
+					if dc := prof.firstDateColumn(); dc != "" {
+						lines = append(lines, fmt.Sprintf("sort %s by %s ascending", activeCol, dc))
+					}
+				}
+				lines = append(lines, fmt.Sprintf("save sheets {%q: %s, %q: %s} as xlsx in %q", summarySheet, summaryVar, detailSheet, activeCol, outputFiles[0]))
+				return lines, "lowered natural-English multi-sheet Excel summary+details workbook", true
+			}
+		}
+	}
+
+	// 8. Shape C & D: Grouped rollup (single output or multi-output HTML chart + DOCX)
+	wantGroup := opGroupCueRe.MatchString(joined) && (strings.Contains(low, "add up") || strings.Contains(low, "total") || strings.Contains(low, "sum") || strings.Contains(low, "average") || strings.Contains(low, "count") || strings.Contains(low, "spent") || strings.Contains(low, "revenue"))
+	if wantGroup {
+		grpCol := inferGroupColumn(joined, prof)
+		if grpCol != "" {
+			summaryLines, summaryVar, sumSortField := buildGroupedSummaryLines(joined, activeCol, grpCol, prof, derivedCols)
+			if len(summaryLines) > 0 {
+				lines = append(lines, summaryLines...)
+				if opSortCueRe.MatchString(joined) || strings.Contains(low, "highest") || strings.Contains(low, "biggest") || strings.Contains(low, "top") {
+					dirStr := "descending"
+					if strings.Contains(low, "lowest to highest") || strings.Contains(low, "ascending") || strings.Contains(low, "smallest") {
+						dirStr = "ascending"
+					}
+					if sumSortField != "" {
+						lines = append(lines, fmt.Sprintf("sort %s by %s %s", summaryVar, sumSortField, dirStr))
+					}
+				}
+				if tm := opTopNCueRe.FindStringSubmatch(joined); len(tm) == 2 {
+					lines = append(lines, fmt.Sprintf("take first %s items from %s called top_rows", tm[1], summaryVar))
+					summaryVar = "top_rows"
+				}
+				for _, outF := range outputFiles {
+					outFmt := inferOutputFormatFromPath(outF)
+					lines = append(lines, fmt.Sprintf("save %s as %s in %q", summaryVar, outFmt, outF))
+				}
+				return lines, "lowered natural-English grouped summary workflow", true
+			}
+		}
+	}
+
+	// 9. Shape E: Clean flat table pipeline (sort + optional top-N + save to all outputs)
+	if opSortCueRe.MatchString(joined) || strings.Contains(low, "at the top") || strings.Contains(low, "highest to lowest") || strings.Contains(low, "lowest to highest") {
+		if sortCol, sortDir := inferSortSpec(joined, prof, derivedCols); sortCol != "" {
+			lines = append(lines, fmt.Sprintf("sort %s by %s %s", activeCol, sortCol, sortDir))
+		}
+	}
+	if tm := opTopNCueRe.FindStringSubmatch(joined); len(tm) == 2 {
+		lines = append(lines, fmt.Sprintf("take first %s items from %s called top_rows", tm[1], activeCol))
+		activeCol = "top_rows"
+	}
+	for _, outF := range outputFiles {
+		outFmt := inferOutputFormatFromPath(outF)
+		lines = append(lines, fmt.Sprintf("save %s as %s in %q", activeCol, outFmt, outF))
+	}
+	return lines, "lowered natural-English office workflow", true
+}
+
+func findJoinKey(text string, p1, p2 *localFileProfile) string {
+	// 1. Explicit "using AccountID" / "on sku"
+	for _, m := range opJoinKeyRe.FindAllStringSubmatch(text, -1) {
+		cand := strings.TrimSpace(m[1])
+		c1 := p1.resolveColumn(cand)
+		c2 := p2.resolveColumn(cand)
+		if c1 != "" && strings.EqualFold(c1, c2) {
+			return c1
+		}
+	}
+	// 2. Shared column name across both tables (preferring *id/*sku/*key columns)
+	p2Map := map[string]string{}
+	for _, c := range p2.Columns {
+		p2Map[strings.ToLower(c)] = c
+	}
+	fallback := ""
+	for _, c := range p1.Columns {
+		if _, ok := p2Map[strings.ToLower(c)]; ok {
+			cl := strings.ToLower(c)
+			if strings.Contains(cl, "id") || strings.Contains(cl, "sku") || strings.Contains(cl, "key") || strings.Contains(cl, "code") {
+				return c
+			}
+			if fallback == "" {
+				fallback = c
+			}
+		}
+	}
+	return fallback
+}
+
+func sanitizeDerivedColName(raw string, opSym string, lhs, rhs string) string {
+	low := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case strings.Contains(low, "total with tax"):
+		return "total_with_tax"
+	case strings.Contains(low, "tax amount") || low == "tax":
+		return "tax"
+	case strings.Contains(low, "budget") || strings.Contains(low, "variance"):
+		return "variance"
+	case strings.Contains(low, "commission"):
+		return "Commission"
+	case strings.Contains(low, "restock") || (strings.Contains(low, "cost") && strings.Contains(strings.ToLower(lhs), "shortfall")):
+		return "restock_cost"
+	case strings.Contains(low, "shortfall"):
+		return "shortfall"
+	}
+	// Strip filler words and build snake_case identifier from last 1-3 meaningful words
+	stop := map[string]bool{
+		"the": true, "a": true, "an": true, "calculate": true, "compute": true, "each": true,
+		"rep": true, "reps": true, "for": true, "and": true, "of": true, "to": true, "how": true,
+		"much": true, "it": true, "will": true, "roughly": true, "level": true, "up": true,
+		"back": true, "them": true, "bring": true, "are": true, "we": true, "over": true, "under": true,
+	}
+	words := splitIdentWords(raw)
+	var kept []string
+	for _, w := range words {
+		if !stop[w] && len(w) >= 2 {
+			kept = append(kept, w)
+		}
+	}
+	if len(kept) > 3 {
+		kept = kept[len(kept)-3:]
+	}
+	if len(kept) > 0 {
+		cand := strings.Join(kept, "_")
+		if isSafeVarName(cand) {
+			return cand
+		}
+	}
+	return strings.ToLower(lhs) + "_calc"
+}
+
+func extractDerivedColumnStatements(text, activeCol string, prof *localFileProfile) ([]string, []string) {
+	var derivedNames []string
+	var muts []string
+	seenName := map[string]bool{}
+
+	// 1. Natural shortfall formula: "how many units we're short ... bring them back up to the reorder level"
+	if opShortfallCueRe.MatchString(text) {
+		reorderCol := prof.resolveNumericColumnExact("reorder level")
+		if reorderCol == "" {
+			reorderCol = prof.resolveNumericColumnExact("reorder point")
+		}
+		onHandCol := prof.resolveNumericColumnExact("on hand")
+		if reorderCol != "" && onHandCol != "" && reorderCol != onHandCol {
+			name := "shortfall"
+			seenName[name] = true
+			derivedNames = append(derivedNames, name)
+			prof.addDerivedColumn(name, true)
+			muts = append(muts, fmt.Sprintf("  set %s of row to %s of row - %s of row", name, reorderCol, onHandCol))
+		}
+	}
+
+	// 2. Parenthesized formulas: "(Actual times TaxRate)", "(Actual plus tax)", "(Actual minus Budget)",
+	// "(SalesAmount multiplied by CommissionRate)", "(shortfall times unit cost)"
+	for _, m := range opParenFormulaRe.FindAllStringSubmatch(text, -1) {
+		labelHint := strings.TrimSpace(m[1])
+		rawLHS := strings.TrimSpace(m[2])
+		rawOp := strings.ToLower(strings.TrimSpace(m[3]))
+		rawRHS := strings.TrimSpace(m[4])
+
+		lhs := prof.resolveNumericColumnExact(rawLHS)
+		if lhs == "" {
+			lhs = prof.resolveColumn(rawLHS)
+		}
+		rhs := prof.resolveNumericColumnExact(rawRHS)
+		if rhs == "" {
+			rhs = prof.resolveColumn(rawRHS)
+		}
+		if lhs == "" || rhs == "" {
+			continue
+		}
+		opSym := ""
+		switch {
+		case rawOp == "*" || rawOp == "times" || strings.HasPrefix(rawOp, "multiplied"):
+			opSym = "*"
+		case rawOp == "+" || rawOp == "plus":
+			opSym = "+"
+		case rawOp == "-" || rawOp == "minus":
+			opSym = "-"
+		case rawOp == "/" || strings.HasPrefix(rawOp, "divided"):
+			opSym = "/"
+		default:
+			continue
+		}
+
+		colName := sanitizeDerivedColName(labelHint, opSym, lhs, rhs)
+		if seenName[colName] {
+			continue
+		}
+		seenName[colName] = true
+		derivedNames = append(derivedNames, colName)
+		prof.addDerivedColumn(colName, true)
+
+		var expr string
+		if opSym == "*" && prof.PercentCols[rhs] {
+			expr = fmt.Sprintf("round (%s of row * %s of row / 100) to 2 decimals", lhs, rhs)
+		} else if opSym == "*" && prof.PercentCols[lhs] {
+			expr = fmt.Sprintf("round (%s of row / 100 * %s of row) to 2 decimals", lhs, rhs)
+		} else {
+			expr = fmt.Sprintf("round (%s of row %s %s of row) to 2 decimals", lhs, opSym, rhs)
+		}
+		muts = append(muts, fmt.Sprintf("  set %s of row to %s", colName, expr))
+	}
+
+	if len(muts) == 0 {
+		return nil, nil
+	}
+	lines := make([]string, 0, len(muts)+1)
+	lines = append(lines, fmt.Sprintf("for each row in %s:", activeCol))
+	lines = append(lines, muts...)
+	return derivedNames, lines
+}
+
+func extractTwoSheetNames(text string) (string, string) {
+	// Look for quoted sheet names after "sheets"/"tabs"
+	idx := strings.Index(strings.ToLower(text), "sheet")
+	if idx < 0 {
+		idx = strings.Index(strings.ToLower(text), "tab")
+	}
+	scope := text
+	if idx >= 0 {
+		scope = text[idx:]
+	}
+	var names []string
+	for _, m := range opQuotedNameRe.FindAllStringSubmatch(scope, -1) {
+		n := m[1]
+		if n == "" {
+			n = m[2]
+		}
+		n = strings.TrimSpace(n)
+		if n != "" && !strings.Contains(n, ".") {
+			names = append(names, n)
+		}
+	}
+	if len(names) >= 2 {
+		return names[0], names[1]
+	}
+	return "Summary", "Details"
+}
+
+func inferGroupColumn(text string, prof *localFileProfile) string {
+	// Explicit "group by <col>" / "for each <col>" / "each <col>" / "by <col>"
+	patterns := []*regexp.Regexp{
+		regexp.MustCompile(`(?i)\bgroup(?:ed)?\s+by\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
+		regexp.MustCompile(`(?i)\b(?:for\s+)?each\s+([A-Za-z_][A-Za-z0-9_]*)(?:'s|’s)?\b`),
+		regexp.MustCompile(`(?i)\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
+	}
+	for _, re := range patterns {
+		for _, m := range re.FindAllStringSubmatch(text, -1) {
+			cand := strings.TrimSpace(m[1])
+			low := strings.ToLower(cand)
+			if low == "one" || low == "row" || low == "record" || low == "item" || low == "highest" || low == "lowest" || low == "total" || low == "date" || low == "skipping" {
+				continue
+			}
+			col := prof.resolveColumn(cand)
+			if col != "" && !prof.NumericCols[col] && !prof.DateCols[col] && !prof.BoolCols[col] && !prof.YesNoCols[col] {
+				return col
+			}
+		}
+	}
+	return ""
+}
+
+func buildGroupedSummaryLines(text, activeCol, grpCol string, prof *localFileProfile, derivedCols []string) ([]string, string, string) {
+	low := strings.ToLower(text)
+	// Primary numeric metric column: check explicit "total <col>" / "sum of <col>" first!
+	numCol := ""
+	if len(derivedCols) > 0 {
+		numCol = derivedCols[len(derivedCols)-1]
+	}
+	if numCol == "" {
+		totMetricRe := regexp.MustCompile(`(?i)\b(?:total|sum(?:\s+of)?)\s+([A-Za-z_][A-Za-z0-9_ ]{1,24}?)(?:,|;|\.|\band\b|\bfor\b|\bby\b|\bin\b|\binto\b|\bsorted\b|$)`)
+		if tm := totMetricRe.FindStringSubmatch(text); len(tm) == 2 {
+			numCol = prof.resolveNumericColumnExact(tm[1])
+		}
+	}
+	if numCol == "" {
+		avgFirstRe := regexp.MustCompile(`(?i)\baverage\s+([A-Za-z_][A-Za-z0-9_ ]{1,24}?)(?:,|;|\.|\band\b|\bby\b|\bin\b|\binto\b|$)`)
+		if am := avgFirstRe.FindStringSubmatch(text); len(am) == 2 {
+			numCol = prof.resolveNumericColumnExact(am[1])
+		}
+	}
+	if numCol == "" {
+		numCol = prof.resolveNumericColumn(text)
+	}
+	if numCol == "" {
+		return nil, "", ""
+	}
+
+	wantCount := strings.Contains(low, "count")
+	wantTotal := strings.Contains(low, "total") || strings.Contains(low, "sum") || strings.Contains(low, "add up") || strings.Contains(low, "revenue") || strings.Contains(low, "spent")
+	wantAvg := strings.Contains(low, "average") || strings.Contains(low, "avg")
+	if !wantCount && !wantTotal && !wantAvg {
+		wantTotal = true
+	}
+
+	// Check if a secondary numeric column average is requested (e.g. "and average tax rate")
+	extraAvgCol := ""
+	avgColRe := regexp.MustCompile(`(?i)\baverage\s+([A-Za-z_][A-Za-z0-9_ ]{1,24}?)(?:,|;|\.|\band\b|\binto\b|\bto\b|$)`)
+	for _, m := range avgColRe.FindAllStringSubmatch(text, -1) {
+		cand := prof.resolveNumericColumnExact(m[1])
+		if cand != "" && !strings.EqualFold(cand, numCol) {
+			extraAvgCol = cand
+			break
+		}
+	}
+
+	dst := activeCol + "_by_" + grpCol
+	lines := []string{
+		fmt.Sprintf("group %s by %s called %s", activeCol, grpCol, dst),
+		"make grouped_summary empty list",
+		fmt.Sprintf("for each grp in %s:", dst),
+	}
+	var fields []string
+	fields = append(fields, fmt.Sprintf("%q: grp.key", grpCol))
+
+	sortField := ""
+	if wantCount {
+		lines = append(lines, "  make grp_count count of grp.items")
+		fields = append(fields, `"count": grp_count`)
+		if sortField == "" {
+			sortField = "count"
+		}
+	}
+	if wantTotal {
+		lines = append(lines, fmt.Sprintf("  make grp_total round (sum of %s in grp.items) to 2 decimals", numCol))
+		fields = append(fields, `"total": grp_total`)
+		sortField = "total"
+	}
+	if wantAvg {
+		lines = append(lines, fmt.Sprintf("  make grp_avg round (average of %s in grp.items) to 2 decimals", numCol))
+		fields = append(fields, `"average": grp_avg`)
+		if sortField == "" {
+			sortField = "average"
+		}
+	}
+	if extraAvgCol != "" {
+		extraKey := "avg_" + strings.ToLower(extraAvgCol)
+		lines = append(lines, fmt.Sprintf("  make grp_extra_avg round (average of %s in grp.items) to 2 decimals", extraAvgCol))
+		fields = append(fields, fmt.Sprintf("%q: grp_extra_avg", extraKey))
+	}
+	lines = append(lines, fmt.Sprintf("  append {%s} to grouped_summary", strings.Join(fields, ", ")))
+	return lines, "grouped_summary", sortField
+}
+
+func inferSortSpec(text string, prof *localFileProfile, derivedCols []string) (string, string) {
+	low := strings.ToLower(text)
+	dir := "descending"
+	if strings.Contains(low, "lowest to highest") || strings.Contains(low, "ascending") || strings.Contains(low, "smallest first") || strings.Contains(low, "chronolog") {
+		dir = "ascending"
+	}
+
+	// 1. Check explicit "sort ... by <phrase>" or "biggest/highest/priciest <phrase> at the top"
+	patterns := []*regexp.Regexp{
+		regexp.MustCompile(`(?i)\b(?:biggest|highest|largest|priciest|most\s+expensive|oldest)\s+([A-Za-z_][A-Za-z0-9_ ]{1,30}?)\s+(?:at\s+the\s+top|first|to\s+lowest)`),
+		regexp.MustCompile(`(?i)\bsort(?:ed)?\b[^.,;]*?\bby\s+(?:the\s+)?(?:highest\s+|lowest\s+)?([A-Za-z_][A-Za-z0-9_ ]{1,30}?)(?:\s+(?:from|descending|ascending|desc|asc|first|at\s+the\s+top)|[.,;]|$)`),
+	}
+	for _, re := range patterns {
+		if m := re.FindStringSubmatch(text); len(m) == 2 {
+			phrase := strings.TrimSpace(m[1])
+			// Check derived columns first (e.g. "total with tax", "commission", "restock")
+			for _, dc := range derivedCols {
+				if strings.EqualFold(dc, phrase) ||
+					strings.Contains(strings.ToLower(phrase), strings.ReplaceAll(strings.ToLower(dc), "_", " ")) ||
+					strings.Contains(strings.ToLower(dc), strings.ToLower(strings.Fields(phrase)[0])) {
+					return dc, dir
+				}
+			}
+			if col := prof.resolveColumn(phrase); col != "" {
+				return col, dir
+			}
+		}
+	}
+	// 2. Fallback: last derived column if prompt asks for "biggest/highest/priciest ... at the top"
+	if len(derivedCols) > 0 && (strings.Contains(low, "at the top") || strings.Contains(low, "highest") || strings.Contains(low, "priciest") || strings.Contains(low, "biggest")) {
+		return derivedCols[len(derivedCols)-1], dir
+	}
+	if col := prof.resolveNumericColumn(text); col != "" {
+		return col, dir
+	}
+	return "", dir
+}
