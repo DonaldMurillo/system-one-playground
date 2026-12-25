@@ -699,6 +699,31 @@ func analyze(p *Program) []Diagnostic {
 				}
 				names = old
 				continue
+			case "validate":
+				if !names[m[1]] {
+					add(s, "unknown list "+m[1])
+				}
+				for _, bs := range s.Body {
+					switch bs.Kind {
+					case "validateRule":
+						// valid rule syntax
+					case "validateBound":
+						bm := match("validateBound", bs.Text)
+						checkExpr(bs, bm[3], false)
+					case "validateIn":
+						im := match("validateIn", bs.Text)
+						for _, part := range strings.Split(im[2], ",") {
+							checkExpr(bs, strings.TrimSpace(part), false)
+						}
+					default:
+						add(bs, "unexpected line inside validate block: "+bs.Text)
+					}
+				}
+				names[m[2]] = true
+				if m[3] != "" {
+					names[m[3]] = true
+				}
+				continue
 			case "when", "while":
 				checkExpr(s, m[1], false)
 				if v, e := evaluate(m[1], nil, nil); e == nil {

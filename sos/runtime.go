@@ -496,6 +496,8 @@ func (r *runtime) block(sts []*Statement) error {
 			err = r.executeRetry(s, hasOtherwise)
 		} else if s.Kind == "watchInbox" {
 			err = r.execWatchInbox(s)
+		} else if s.Kind == "validate" {
+			err = r.execValidate(s)
 		} else {
 			err = r.execute(s)
 		}
