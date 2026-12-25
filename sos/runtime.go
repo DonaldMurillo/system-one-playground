@@ -517,6 +517,16 @@ func (r *runtime) block(sts []*Statement) error {
 			err = r.execDedupe(s)
 		} else if s.Kind == "fuzzyJoin" {
 			err = r.execFuzzyJoin(s)
+		} else if s.Kind == "extractAttachments" {
+			err = r.execExtractAttachments(s)
+		} else if s.Kind == "storeTable" {
+			err = r.execStoreTable(s)
+		} else if s.Kind == "loadTable" {
+			err = r.execLoadTable(s)
+		} else if s.Kind == "listTables" {
+			err = r.execListTables(s)
+		} else if s.Kind == "dropTable" {
+			err = r.execDropTable(s)
 		} else {
 			err = r.execute(s)
 		}
@@ -2342,6 +2352,8 @@ func (r *runtime) execute(s *Statement) error {
 		case "pptx":
 			title := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 			data, e = encodePPTX(v, title)
+		case "ics":
+			data, e = encodeICS(v)
 		default:
 			data = []byte(display(v))
 		}
@@ -3213,6 +3225,10 @@ func readData(path, format string) (any, error) {
 		return decodePDFTables(data)
 	case "eml":
 		return decodeEML(data)
+	case "mbox":
+		return decodeMBOX(data)
+	case "ics":
+		return decodeICS(data)
 	}
 	return nil, fmt.Errorf("unknown format %s", format)
 }
@@ -3234,6 +3250,10 @@ func folderFileMatchesFormat(name, format string) bool {
 		return ext == ".pdf"
 	case "eml":
 		return ext == ".eml"
+	case "mbox":
+		return ext == ".mbox"
+	case "ics":
+		return ext == ".ics"
 	case "text":
 		return ext == ".txt" || ext == ".md" || ext == ".log"
 	default:

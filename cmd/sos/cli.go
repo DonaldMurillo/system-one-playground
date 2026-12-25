@@ -100,6 +100,8 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		return cmdRollback(rest, stdout, stderr)
 	case "daemon":
 		return cmdDaemon(rest, stdout, stderr)
+	case "catalog":
+		return cmdCatalog(rest, stdout, stderr)
 	case "canonicalize":
 		return cmdCanonicalize(rest, stdout, stderr)
 	case "config":
