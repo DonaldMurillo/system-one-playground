@@ -18,10 +18,11 @@ import (
 
 var (
 	sfLegalSuffixRe = regexp.MustCompile(`\b(?:incorporated|inc|corporation|corp|limited|ltd|llc|llp|lp|plc|gmbh|s\.?a\.?|co|company|holdings?|group|international|intl|technologies|tech)\b`)
-	sfStreamCueRe   = regexp.MustCompile(`(?is)^(?:stream|process)\s+(?:the\s+)?(?:large\s+)?(?:file\s+)?("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|jsonl))\s+in\s+(?:chunks?|batches?)\s+of\s+(\d[\d,]*)\s*(?:rows?|records?|lines?)?\s*(?:,|and|\.)\s*(.+)$`)
+	sfStreamCueRe   = regexp.MustCompile(`(?is)^(?:stream|process)\s+(?:the\s+)?(?:large\s+)?(?:file\s+)?("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|jsonl))\s+in\s+(?:chunks?|batches?)\s+of\s+(\d[\d,]*)\s*(?:rows?|records?|lines?)?\s*(?:at\s+a\s+time\s*)?(?:,|and|\.)\s*(.+)$`)
+	sfStreamOutRe   = regexp.MustCompile(`(?i)\b(?:append|save|write|export|output)\b[^.;\n]*?\b(?:to|in|into|as)\s+("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|jsonl))`)
 	sfDedupeCueRe   = regexp.MustCompile(`(?i)\b(?:dedup(?:e|licate)?|remove\s+(?:fuzzy|approximate|near|similar)?\s*duplicates?|merge\s+(?:fuzzy|approximate|near|similar)\s*duplicates?)\b`)
-	sfFuzzyJoinRe   = regexp.MustCompile(`(?i)\b(?:fuzzy\s+(?:join|match|merge|reconcile)|match\s+similar|approximately\s+match)\b`)
-	sfFolderRecRe   = regexp.MustCompile(`(?is)\b(?:read|load|combine|collect|scan)\s+(?:all|every)\s+\.?(csv|json|jsonl|xlsx|docx|pdf)\s+files?\s+(?:in|from)\s+(?:the\s+)?(?:folder\s+|directory\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))/?(?:\s+(?:folder|directory))?\b(.+)$`)
+	sfFuzzyJoinRe   = regexp.MustCompile(`(?i)\b(?:fuzzy[-\s]+(?:join|match|merge|reconcile)|match\s+similar|approximately\s+match)\b`)
+	sfFolderRecRe   = regexp.MustCompile(`(?is)\b(?:read|load|combine|collect|scan)\s+(?:all|every)\s+\.?(csv|json|jsonl|xlsx|docx|pdf)\s+files?\s+(?:in|inside|from)\s+(?:the\s+)?(?:subfolder\s+|folder\s+|directory\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))/?(?:\s+(?:subfolder|folder|directory))?\b(.+)$`)
 )
 
 // NormalizeEntityName canonicalizes messy real-world company/entity names so
@@ -92,8 +93,12 @@ func FuzzyEntitySimilarity(a, b string) float64 {
 	if union > 0 {
 		jaccard = float64(inter) / float64(union)
 	}
-	// Blend edit similarity and token Jaccard, rewarding strong prefix/substring containment.
+	// Blend edit similarity and token Jaccard, rewarding strong edit similarity
+	// (single-character typos in multi-word names) and prefix containment.
 	score := 0.6*editSim + 0.4*jaccard
+	if editSim >= 0.85 && editSim*0.95 > score {
+		score = editSim * 0.95
+	}
 	if strings.HasPrefix(na, nb) || strings.HasPrefix(nb, na) {
 		minLen := len(ra)
 		if len(rb) < minLen {
@@ -511,7 +516,7 @@ func (r *runtime) execDedupe(s *Statement) error {
 	return nil
 }
 
-// execFuzzyJoin executes `fuzzy join <left> with <right> on <key> [threshold <0.82>] called <outVar>`.
+// execFuzzyJoin executes `fuzzy join <left> with <right> on <leftKey> [= <rightKey>] [threshold <0.82>] called <outVar>`.
 func (r *runtime) execFuzzyJoin(s *Statement) error {
 	m := match("fuzzyJoin", s.Text)
 	if m == nil {
@@ -525,10 +530,14 @@ func (r *runtime) execFuzzyJoin(s *Statement) error {
 	if err != nil {
 		return err
 	}
-	keyField := unquoteFieldToken(m[3])
-	threshold := 0.82
+	leftKey := unquoteFieldToken(m[3])
+	rightKey := leftKey
 	if strings.TrimSpace(m[4]) != "" {
-		tv, terr := r.eval(m[4], nil)
+		rightKey = unquoteFieldToken(m[4])
+	}
+	threshold := 0.82
+	if strings.TrimSpace(m[5]) != "" {
+		tv, terr := r.eval(m[5], nil)
 		if terr != nil {
 			return terr
 		}
@@ -538,7 +547,7 @@ func (r *runtime) execFuzzyJoin(s *Statement) error {
 		}
 		threshold = n
 	}
-	outVar := strings.TrimSpace(m[5])
+	outVar := strings.TrimSpace(m[6])
 
 	type rightEntry struct {
 		rec  map[string]any
@@ -553,7 +562,7 @@ func (r *runtime) execFuzzyJoin(s *Statement) error {
 			return fmt.Errorf("fuzzy join requires lists of records")
 		}
 		raw := ""
-		if v, ok := rm[keyField]; ok && v != nil {
+		if v, ok := rm[rightKey]; ok && v != nil {
 			raw = strings.TrimSpace(display(v))
 		}
 		norm := NormalizeEntityName(raw)
@@ -571,7 +580,7 @@ func (r *runtime) execFuzzyJoin(s *Statement) error {
 			return fmt.Errorf("fuzzy join requires lists of records")
 		}
 		lRaw := ""
-		if v, ok := lm[keyField]; ok && v != nil {
+		if v, ok := lm[leftKey]; ok && v != nil {
 			lRaw = strings.TrimSpace(display(v))
 		}
 		lNorm := NormalizeEntityName(lRaw)
@@ -598,7 +607,7 @@ func (r *runtime) execFuzzyJoin(s *Statement) error {
 			row[fk] = fv
 		}
 		for rk, rv := range best.rec {
-			if rk == keyField {
+			if rk == rightKey && rightKey == leftKey {
 				continue
 			}
 			if _, dup := row[rk]; dup {
@@ -651,7 +660,10 @@ func tryCompileStreamChunksEnglish(joined, dir string) ([]string, string, bool) 
 	if strings.HasSuffix(strings.ToLower(inFile), ".jsonl") {
 		readFmt = "lines of json"
 	}
-	saveMatch := cfSavePathRe.FindStringSubmatch(bodyProse)
+	saveMatch := sfStreamOutRe.FindStringSubmatch(bodyProse)
+	if len(saveMatch) != 2 {
+		saveMatch = cfSavePathRe.FindStringSubmatch(bodyProse)
+	}
 	if len(saveMatch) != 2 {
 		return nil, "", false
 	}
@@ -771,17 +783,68 @@ func tryCompileFuzzyJoinEnglish(joined, dir string) ([]string, string, bool) {
 	} else if strings.EqualFold(filepath.Ext(f2), ".pdf") {
 		fmt2 = "pdf_table"
 	}
-	joinKey := findJoinKey(joined, p1, p2)
-	if joinKey == "" {
+	leftKey, rightKey := findFuzzyJoinKeys(joined, f1, f2, p1, p2)
+	if leftKey == "" || rightKey == "" {
 		return nil, "", false
+	}
+	onExpr := sosSetFieldKey(leftKey)
+	if rightKey != leftKey {
+		onExpr = fmt.Sprintf("%s = %s", sosSetFieldKey(leftKey), sosSetFieldKey(rightKey))
 	}
 	lines := []string{
 		fmt.Sprintf("read %q as %s called %s", f1, fmt1, stem1),
 		fmt.Sprintf("read %q as %s called %s", f2, fmt2, stem2),
-		fmt.Sprintf("fuzzy join %s with %s on %s threshold 0.82 called fuzzy_matched", stem1, stem2, sosSetFieldKey(joinKey)),
+		fmt.Sprintf("fuzzy join %s with %s on %s threshold 0.82 called fuzzy_matched", stem1, stem2, onExpr),
 		fmt.Sprintf("save fuzzy_matched as %s in %q", inferOutputFormatFromPath(outputs[0]), outputs[0]),
 	}
 	return lines, "lowered fuzzy entity join workflow", true
+}
+
+func findFuzzyJoinKeys(prose, f1, f2 string, p1, p2 *localFileProfile) (string, string) {
+	if shared := findJoinKey(prose, p1, p2); shared != "" {
+		return shared, shared
+	}
+	pickCol := func(prof *localFileProfile, segment string) string {
+		if prof == nil || len(prof.Columns) == 0 {
+			return ""
+		}
+		segLow := strings.ToLower(segment)
+		// 1. Exact column token mentioned in segment
+		for _, col := range prof.Columns {
+			cLow := strings.ToLower(col)
+			cSpaced := strings.ReplaceAll(cLow, "_", " ")
+			if strings.Contains(segLow, cLow) || strings.Contains(segLow, cSpaced) {
+				return col
+			}
+		}
+		// 2. Entity-name semantic fallback
+		for _, hint := range []string{"company_name", "vendor_name", "client_name", "customer_name", "vendor", "company", "client", "customer", "name"} {
+			if col := prof.resolveColumn(hint); col != "" {
+				return col
+			}
+		}
+		return ""
+	}
+	leftSeg, rightSeg := prose, prose
+	if idx := strings.Index(strings.ToLower(prose), strings.ToLower(f1)); idx >= 0 {
+		end := idx + len(f1)
+		leftSeg = prose[:end]
+		if end < len(prose) {
+			rightSeg = prose[end:]
+		}
+	} else if idx := strings.Index(strings.ToLower(prose), "against"); idx >= 0 {
+		leftSeg = prose[:idx]
+		rightSeg = prose[idx:]
+	}
+	leftKey := pickCol(p1, leftSeg)
+	if leftKey == "" {
+		leftKey = pickCol(p1, prose)
+	}
+	rightKey := pickCol(p2, rightSeg)
+	if rightKey == "" {
+		rightKey = pickCol(p2, prose)
+	}
+	return leftKey, rightKey
 }
 
 func tryCompileFolderReconcileEnglish(joined, dir string) ([]string, string, bool) {
@@ -847,8 +910,10 @@ func tryCompileFolderReconcileEnglish(joined, dir string) ([]string, string, boo
 		return nil, "", false
 	}
 
+	isAnti := false
 	joinLine := fmt.Sprintf("inner join folder_rows with %s on %s called reconciled_rows", masterStem, joinKey)
 	if strings.Contains(low, "unmatched") || strings.Contains(low, "missing") || strings.Contains(low, "not in") || strings.Contains(low, "anti") {
+		isAnti = true
 		joinLine = fmt.Sprintf("anti join folder_rows with %s on %s called reconciled_rows", masterStem, joinKey)
 	} else if strings.Contains(low, "fuzzy") || strings.Contains(low, "similar") {
 		joinLine = fmt.Sprintf("fuzzy join folder_rows with %s on %s threshold 0.82 called reconciled_rows", masterStem, sosSetFieldKey(joinKey))
@@ -862,10 +927,13 @@ func tryCompileFolderReconcileEnglish(joined, dir string) ([]string, string, boo
 		joinLine,
 	}
 	if opSortCueRe.MatchString(tail) {
-		mergedProf := newLocalFileProfile()
-		mergedProf.merge(folderProf)
-		mergedProf.merge(masterProf)
-		if sortCol, sortDir := inferSortSpec(tail, mergedProf, nil); sortCol != "" {
+		sortProf := folderProf
+		if !isAnti {
+			sortProf = newLocalFileProfile()
+			sortProf.merge(folderProf)
+			sortProf.merge(masterProf)
+		}
+		if sortCol, sortDir := inferSortSpec(tail, sortProf, nil); sortCol != "" {
 			lines = append(lines, fmt.Sprintf("sort reconciled_rows by %s %s", sosSortFieldExpr(sortCol), sortDir))
 		}
 	}

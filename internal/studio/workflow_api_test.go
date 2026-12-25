@@ -80,4 +80,45 @@ func TestStudioDryRunPreviewsRefineAndConnectorsAPI(t *testing.T) {
 	if getRes.StatusCode != http.StatusOK || !strings.Contains(string(rawGet), `"list_items"`) {
 		t.Fatalf("unexpected GET /api/connectors: %d %s", getRes.StatusCode, string(rawGet))
 	}
+
+	// 5. /api/run with snapshot=true + PPTX deck returns explainSteps, snapshotId, and PPTX preview; /api/rollback undoes it
+	pptxScript := "read \"summary.csv\" as csv called summary\nsave summary as pptx in \"deck.pptx\"\n"
+	pptxResp := postJSON("/api/run", map[string]any{"path": "deck.sos", "source": pptxScript, "snapshot": true})
+	if pptxResp["ok"] != true {
+		t.Fatalf("unexpected pptx run response: %+v", pptxResp)
+	}
+	if steps, ok := pptxResp["explainSteps"].([]any); !ok || len(steps) < 2 {
+		t.Fatalf("expected >=2 explainSteps, got %+v", pptxResp["explainSteps"])
+	}
+	snapID, _ := pptxResp["snapshotId"].(string)
+	if snapID == "" {
+		t.Fatalf("expected non-empty snapshotId")
+	}
+	if previews, ok := pptxResp["previews"].([]any); !ok || len(previews) == 0 {
+		t.Fatalf("expected PPTX preview card, got %+v", pptxResp["previews"])
+	}
+	rbResp := postJSON("/api/rollback", map[string]any{"snapshotId": snapID})
+	if rbResp["ok"] != true {
+		t.Fatalf("rollback failed: %+v", rbResp)
+	}
+	if _, err := os.Stat(filepath.Join(s.dir, "deck.pptx")); !os.IsNotExist(err) {
+		t.Fatalf("deck.pptx should have been removed by rollback")
+	}
+
+	// 6. /api/recipes/scaffold creates a reusable local module
+	scaffResp := postJSON("/api/recipes/scaffold", map[string]any{"package": "finance", "action": "clean_spend"})
+	if scaffResp["ok"] != true || scaffResp["path"] != "finance/finance.sos" {
+		t.Fatalf("unexpected scaffold response: %+v", scaffResp)
+	}
+
+	// 7. /api/daemon registers and ticks a job
+	_ = os.WriteFile(filepath.Join(s.dir, "job.sos"), []byte("read \"summary.csv\" as csv called s\nshow count of s\n"), 0o644)
+	addResp := postJSON("/api/daemon", map[string]any{"action": "add", "id": "count_job", "script": "job.sos"})
+	if addResp["ok"] != true {
+		t.Fatalf("daemon add failed: %+v", addResp)
+	}
+	tickResp := postJSON("/api/daemon", map[string]any{"action": "tick"})
+	if tickResp["ok"] != true {
+		t.Fatalf("daemon tick failed: %+v", tickResp)
+	}
 }

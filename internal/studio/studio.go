@@ -107,6 +107,10 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("/api/plan/split", s.guard(s.handlePlanSplit))
 	mux.HandleFunc("/api/refine", s.guard(s.handleRefine))
 	mux.HandleFunc("/api/connectors", s.guard(s.handleConnectors))
+	mux.HandleFunc("/api/snapshots", s.guard(s.handleSnapshots))
+	mux.HandleFunc("/api/rollback", s.guard(s.handleRollback))
+	mux.HandleFunc("/api/daemon", s.guard(s.handleDaemon))
+	mux.HandleFunc("/api/recipes/scaffold", s.guard(s.handleScaffoldRecipe))
 	mux.HandleFunc("/api/run", s.guard(s.handleRun))
 	mux.HandleFunc("/api/cancel", s.guard(s.handleCancel))
 	mux.HandleFunc("/api/streams", s.guard(s.handleStreams))
@@ -350,6 +354,7 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 		Args        map[string]any `json:"args"`
 		CommandPath []string       `json:"commandPath"`
 		DryRun      bool           `json:"dryRun"`
+		Snapshot    bool           `json:"snapshot"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
@@ -433,10 +438,13 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 	result, err := sos.Run(ctx, program, sos.Options{
 		Resolution: resolution, Locked: resolution != nil,
 		Dir:         runDir,
+		SourcePath:  filename,
 		Model:       req.Model,
 		Args:        req.Args,
 		CommandPath: req.CommandPath,
 		DryRun:      req.DryRun,
+		Explain:     true,
+		Snapshot:    req.Snapshot,
 		Stdout:      &stdout,
 		Stderr:      &stderr,
 		MaxSteps:    defaultMaxSteps,
@@ -469,6 +477,12 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 	if result != nil {
 		resp["traces"] = result.Traces[:min(len(result.Traces), maxTraces)]
 		resp["usage"] = result.Usage
+		if len(result.ExplainSteps) > 0 {
+			resp["explainSteps"] = result.ExplainSteps
+		}
+		if result.SnapshotID != "" {
+			resp["snapshotId"] = result.SnapshotID
+		}
 		if len(result.PlannedEffects) > 0 || req.DryRun {
 			effects := result.PlannedEffects
 			if effects == nil {

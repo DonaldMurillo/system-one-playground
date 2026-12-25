@@ -201,27 +201,43 @@ func tryCompileUseModuleEnglish(joined, dir string) ([]string, string, bool) {
 	if !ok {
 		return nil, "", false
 	}
-	var inFile, outFile string
+	var inFiles []string
+	var outFile string
+	seenIn := map[string]bool{}
 	for _, fm := range opFileMentionRe.FindAllStringSubmatch(trimmed, -1) {
 		f := strings.TrimSpace(fm[1])
 		if f == "" || strings.HasSuffix(strings.ToLower(f), ".sos") {
 			continue
 		}
 		if st, err := os.Stat(filepath.Join(dir, f)); err == nil && !st.IsDir() {
-			if inFile == "" {
-				inFile = f
+			if !seenIn[f] {
+				seenIn[f] = true
+				inFiles = append(inFiles, f)
 			}
 		} else if outFile == "" {
 			outFile = f
 		}
 	}
-	if inFile == "" {
+	if len(inFiles) == 0 {
 		return nil, "", false
 	}
-	resVar := actionName + "_result"
 	lines := []string{
 		fmt.Sprintf("import \"./%s\" as %s", modName, modName),
-		fmt.Sprintf("call %s.%s with %q called %s", modName, actionName, inFile, resVar),
+	}
+	resVar := actionName + "_result"
+	if len(inFiles) == 1 {
+		lines = append(lines, fmt.Sprintf("call %s.%s with %q called %s", modName, actionName, inFiles[0], resVar))
+	} else {
+		resVar = "combined_rows"
+		lines = append(lines, fmt.Sprintf("make %s empty list", resVar))
+		for idx, inF := range inFiles {
+			partVar := fmt.Sprintf("%s_%d", actionName, idx+1)
+			lines = append(lines,
+				fmt.Sprintf("call %s.%s with %q called %s", modName, actionName, inF, partVar),
+				fmt.Sprintf("for each row in %s:", partVar),
+				fmt.Sprintf("  append row to %s", resVar),
+			)
+		}
 	}
 	if outFile != "" {
 		outFmt := inferOutputFormatFromPath(outFile)
@@ -229,7 +245,7 @@ func tryCompileUseModuleEnglish(joined, dir string) ([]string, string, bool) {
 	} else {
 		lines = append(lines, fmt.Sprintf("show %s", resVar))
 	}
-	return lines, fmt.Sprintf("lowered local module import ./%s.%s", modName, actionName), true
+	return lines, fmt.Sprintf("lowered local module import ./%s.%s (%d input file(s))", modName, actionName, len(inFiles)), true
 }
 
 func resolveExportedModuleAction(dir, modName, preferredAction, prose string) (string, bool) {

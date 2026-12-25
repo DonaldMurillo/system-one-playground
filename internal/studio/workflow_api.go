@@ -114,7 +114,7 @@ func (s *Server) handleConnectors(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// collectRecentHTMLPreviews scans runDir (up to depth 2) for HTML/SVG files
+// collectRecentHTMLPreviews scans runDir (up to depth 2) for HTML/SVG/PPTX files
 // written during the just-finished run so Studio can render safe inline previews.
 func collectRecentHTMLPreviews(runDir string, since time.Time) []outputPreview {
 	if runDir == "" {
@@ -142,16 +142,19 @@ func collectRecentHTMLPreviews(runDir string, since time.Time) []outputPreview {
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(d.Name()))
-		if ext != ".html" && ext != ".htm" && ext != ".svg" {
+		if ext != ".html" && ext != ".htm" && ext != ".svg" && ext != ".pptx" {
 			return nil
 		}
 		info, statErr := d.Info()
-		if statErr != nil || info.Size() == 0 || info.Size() > 128<<10 || info.ModTime().Before(since) {
+		if statErr != nil || info.Size() == 0 || info.Size() > 512<<10 || info.ModTime().Before(since) {
 			return nil
 		}
 		kind := "html"
-		if ext == ".svg" {
+		switch ext {
+		case ".svg":
 			kind = "svg"
+		case ".pptx":
+			kind = "pptx"
 		}
 		found = append(found, cand{path: p, rel: filepath.ToSlash(rel), kind: kind, modTime: info.ModTime()})
 		return nil
@@ -166,7 +169,161 @@ func collectRecentHTMLPreviews(runDir string, since time.Time) []outputPreview {
 		if err != nil {
 			continue
 		}
+		if c.kind == "pptx" {
+			out = append(out, outputPreview{Path: c.rel, Kind: "pptx", Content: renderPPTXPreviewHTML(c.rel, raw)})
+			continue
+		}
 		out = append(out, outputPreview{Path: c.rel, Kind: c.kind, Content: string(raw)})
 	}
 	return out
+}
+
+func (s *Server) handleSnapshots(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method", "GET required")
+		return
+	}
+	s.mu.Lock()
+	dir := s.dir
+	s.mu.Unlock()
+	snaps, err := sos.ListSnapshots(dir)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "snapshots", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"snapshots": snaps,
+	})
+}
+
+func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method", "POST required")
+		return
+	}
+	var req struct {
+		SnapshotID string `json:"snapshotId"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.mu.Lock()
+	dir := s.dir
+	s.mu.Unlock()
+	res, err := sos.RollbackSnapshot(dir, req.SnapshotID)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	snaps, _ := sos.ListSnapshots(dir)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"rollback":  res,
+		"snapshots": snaps,
+	})
+}
+
+func (s *Server) handleDaemon(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	dir := s.dir
+	s.mu.Unlock()
+
+	switch r.Method {
+	case http.MethodGet:
+		jobs, _ := sos.ListDaemonJobs(dir)
+		history, _ := sos.ListDaemonHistory(dir, 20)
+		alerts, _ := sos.ListDaemonAlerts(dir, 20)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"jobs":    jobs,
+			"history": history,
+			"alerts":  alerts,
+		})
+	case http.MethodPost:
+		var req struct {
+			Action string `json:"action"` // "add", "remove", "tick"
+			ID     string `json:"id"`
+			Script string `json:"script"`
+			Cron   string `json:"cron"`
+		}
+		if !decodeBody(w, r, &req) {
+			return
+		}
+		switch req.Action {
+		case "add":
+			job, err := sos.AddDaemonJob(dir, sos.DaemonJob{ID: req.ID, Script: req.Script, Cron: req.Cron, Enabled: true})
+			if err != nil {
+				writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			jobs, _ := sos.ListDaemonJobs(dir)
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "job": job, "jobs": jobs})
+		case "remove":
+			if err := sos.RemoveDaemonJob(dir, req.ID); err != nil {
+				writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			jobs, _ := sos.ListDaemonJobs(dir)
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "jobs": jobs})
+		case "tick":
+			recs, err := sos.NewDaemonRunner(dir).Tick(context.Background(), time.Now())
+			if err != nil {
+				writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			jobs, _ := sos.ListDaemonJobs(dir)
+			history, _ := sos.ListDaemonHistory(dir, 20)
+			alerts, _ := sos.ListDaemonAlerts(dir, 20)
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":      true,
+				"ran":     recs,
+				"jobs":    jobs,
+				"history": history,
+				"alerts":  alerts,
+			})
+		default:
+			writeError(w, http.StatusBadRequest, "daemon", "action must be add, remove, or tick")
+		}
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method", "GET or POST required")
+	}
+}
+
+func (s *Server) handleScaffoldRecipe(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method", "POST required")
+		return
+	}
+	var req struct {
+		Package string   `json:"package"`
+		Action  string   `json:"action"`
+		Params  []string `json:"params"`
+		Body    []string `json:"body"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if len(req.Params) == 0 {
+		req.Params = []string{"file_path"}
+	}
+	if len(req.Body) == 0 {
+		req.Body = []string{
+			`read file_path as csv called rows`,
+			`return rows`,
+		}
+	}
+	s.mu.Lock()
+	dir := s.dir
+	s.mu.Unlock()
+	modPath, err := sos.WriteRecipeModule(dir, req.Package, req.Action, req.Params, req.Body)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	rel, _ := filepath.Rel(dir, modPath)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":   true,
+		"path": filepath.ToSlash(rel),
+	})
 }

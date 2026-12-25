@@ -1111,6 +1111,124 @@ function renderDryRunEffects(effects, isDryRun) {
   host.append(ul)
 }
 
+function renderExplainTimeline(steps, snapshotId) {
+  const host = $('explain-timeline')
+  if (!host) return
+  if ((!steps || !steps.length) && !snapshotId) {
+    host.hidden = true
+    host.textContent = ''
+    return
+  }
+  host.hidden = false
+  host.textContent = ''
+  const hdr = document.createElement('div')
+  hdr.className = 'wf-card-title'
+  hdr.textContent = `Execution Explain Timeline · ${(steps || []).length} step(s)`
+  host.append(hdr)
+  if (steps && steps.length) {
+    const ul = document.createElement('ul')
+    ul.className = 'wf-effects-list'
+    for (const st of steps) {
+      const li = document.createElement('li')
+      const delta = st.delta > 0 ? ` (+${st.delta})` : st.delta < 0 ? ` (${st.delta})` : ''
+      const rej = st.rejected > 0 ? ` · rejected=${st.rejected}` : ''
+      li.textContent = `Ln ${st.line} [${st.kind}] ${st.summary} (${st.rowsBefore} → ${st.rowsAfter}${delta}${rej}, ${st.durationMs}ms)`
+      ul.append(li)
+    }
+    host.append(ul)
+  }
+  if (snapshotId) {
+    const undoBtn = document.createElement('button')
+    undoBtn.className = 'btn'
+    undoBtn.type = 'button'
+    undoBtn.textContent = `Undo Run (${snapshotId})`
+    undoBtn.addEventListener('click', async () => {
+      const rb = await api('/api/rollback', { snapshotId })
+      if (rb.ok) {
+        undoBtn.textContent = `Rolled back ${snapshotId}`
+        undoBtn.disabled = true
+        refreshOpsPanel()
+      }
+    })
+    host.append(undoBtn)
+  }
+}
+
+async function refreshOpsPanel() {
+  const snapHost = $('ops-snapshots')
+  const daemonHost = $('ops-daemon')
+  if (!snapHost && !daemonHost) return
+  try {
+    if (snapHost) {
+      const sr = await api('/api/snapshots')
+      snapHost.textContent = ''
+      const snaps = sr.snapshots || []
+      if (!snaps.length) {
+        snapHost.textContent = 'No snapshots recorded yet.'
+      } else {
+        for (const s of snaps.slice(0, 8)) {
+          const row = document.createElement('div')
+          row.className = 'wf-conn-item'
+          const txt = document.createElement('span')
+          txt.textContent = `${s.id} · ${(s.files || []).length} file(s) · ${s.rolledBack ? 'rolled back' : 'active'}`
+          row.append(txt)
+          if (!s.rolledBack) {
+            const btn = document.createElement('button')
+            btn.className = 'btn'
+            btn.type = 'button'
+            btn.textContent = 'Rollback'
+            btn.addEventListener('click', async () => {
+              await api('/api/rollback', { snapshotId: s.id })
+              refreshOpsPanel()
+            })
+            row.append(btn)
+          }
+          snapHost.append(row)
+        }
+      }
+    }
+    if (daemonHost) {
+      const dr = await api('/api/daemon')
+      daemonHost.textContent = ''
+      const jobs = dr.jobs || []
+      const alerts = dr.alerts || []
+      if (!jobs.length && !alerts.length) {
+        daemonHost.textContent = 'No daemon jobs registered.'
+      } else {
+        for (const j of jobs) {
+          const row = document.createElement('div')
+          row.className = 'wf-conn-item'
+          row.textContent = `${j.id} [${j.kind}${j.cron ? ' ' + j.cron : ''}] · ${j.lastStatus || 'pending'} · ${j.script}`
+          daemonHost.append(row)
+        }
+        for (const a of alerts.slice(0, 3)) {
+          const row = document.createElement('div')
+          row.className = 'wf-conn-item'
+          row.textContent = `Alert [${a.jobId}]: ${a.message}`
+          daemonHost.append(row)
+        }
+      }
+    }
+  } catch (_) {}
+}
+
+if ($('ops-refresh')) $('ops-refresh').addEventListener('click', () => refreshOpsPanel())
+if ($('ops-daemon-tick')) $('ops-daemon-tick').addEventListener('click', async () => {
+  await api('/api/daemon', { action: 'tick' })
+  refreshOpsPanel()
+})
+if ($('ops-recipe-form')) $('ops-recipe-form').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const pkg = $('recipe-pkg')?.value.trim() || ''
+  const action = $('recipe-action')?.value.trim() || ''
+  const status = $('ops-status')
+  if (!pkg || !action) return
+  const r = await api('/api/recipes/scaffold', { package: pkg, action })
+  if (status) status.textContent = r.ok ? `Created ${r.path}` : (r.error || 'Failed')
+})
+const opsTabBtn = document.querySelector('[data-tab="ops"]')
+if (opsTabBtn) opsTabBtn.addEventListener('click', () => refreshOpsPanel())
+
 function renderHTMLPreviews(previews) {
   const host = $('html-previews')
   if (!host) return
@@ -1143,6 +1261,7 @@ async function executeScript(dryRun = false) {
   if (projects?.hasUnsavedImports()) { showOutput('', 'Save other edited project files before running; imports are loaded from disk.'); return }
   const epoch = documentEpoch
   setRunning(true)
+  renderExplainTimeline([], '')
   renderDryRunEffects([], false)
   renderHTMLPreviews([])
   streamRenderEpoch++; streamHistory.clear(); streamStopErrors.clear(); streamCursor = 0
@@ -1162,7 +1281,8 @@ async function executeScript(dryRun = false) {
       commandPath: selection ? selection.commandPath : [],
       args: selection ? selection.args : JSON.parse($('arguments').value || '{}'),
       timeoutMs: state.session ? state.session.defaultTimeoutMs : 30000,
-      dryRun
+      dryRun,
+      snapshot: !dryRun
     })
     clearInterval(tick)
     if (epoch !== documentEpoch) { setRunning(false); scheduleCheck(); return }
@@ -1170,6 +1290,7 @@ async function executeScript(dryRun = false) {
     if (r.output) parts.push(r.output)
     if (r.stderr) parts.push(r.stderr)
     showOutput(parts.join('\n') || (r.ok ? `(${dryRun ? 'dry-run ok' : 'no output'}, ${r.steps} steps)` : ''), r.ok ? null : failureOutput(r.error))
+    renderExplainTimeline(r.explainSteps || [], r.snapshotId || '')
     renderDryRunEffects(r.plannedEffects || [], Boolean(r.dryRun))
     renderHTMLPreviews(r.previews || [])
     renderTraces(r.traces, r.usage)

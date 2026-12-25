@@ -130,8 +130,8 @@ func (r *runtime) captureExplainBefore(s *Statement) explainPreState {
 	case "fuzzyJoin":
 		st.track = true
 		st.inVar = m[1]
-		st.outVar = m[5]
-		st.target = m[5]
+		st.outVar = m[6]
+		st.target = m[6]
 		st.rowsBefore = envRowCount(r.env, m[1])
 	case "dedupe":
 		st.track = true
