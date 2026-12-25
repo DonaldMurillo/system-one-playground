@@ -154,7 +154,7 @@ func analyze(p *Program) []Diagnostic {
 				continue
 			}
 			switch base {
-			case "true", "false", "on", "off", "null", "now", "today", "before", "after", "since", "until", "within", "empty", "list", "record", "not", "count", "length", "of", "words", "first", "last", "items", "and", "or", "is", "contains", "has", "in", "by", "to", "sum", "average", "min", "max", "round", "decimal", "decimals", "lowercase", "uppercase", "trim", "unique", "copy", "env", "default", "markdown", "table", "json", "plus", "minus", "times", "millisecond", "milliseconds", "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days":
+			case "true", "false", "on", "off", "null", "now", "today", "before", "after", "since", "until", "within", "iso_date", "empty", "list", "record", "not", "count", "length", "of", "words", "first", "last", "items", "and", "or", "is", "contains", "has", "in", "by", "to", "sum", "average", "min", "max", "round", "decimal", "decimals", "lowercase", "uppercase", "trim", "unique", "copy", "env", "default", "markdown", "table", "json", "plus", "minus", "times", "millisecond", "milliseconds", "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days":
 				continue
 			}
 			if i > 0 && isDurationUnit(base) {

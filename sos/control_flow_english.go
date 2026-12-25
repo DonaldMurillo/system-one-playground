@@ -12,14 +12,18 @@ var (
 	cfRenderTplRe    = regexp.MustCompile(`(?i)\brender\s+(?:the\s+)?(?:template\s+)?("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
 	cfSavePathRe     = regexp.MustCompile(`(?i)\b(?:save|write|export)\b[^.;\n]*?\b(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./{}\-]+\.[A-Za-z0-9]+)`)
 	cfPlaceholderRe  = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)\}`)
-	cfIfElseRe       = regexp.MustCompile(`(?is)^(.*?)\bif\s+([^,;.?!]+?)\s*,\s*([^;]+?)\s*(?:;|,|\.)\s*(?:otherwise|else)\s+(.+?)\s*\.?$`)
-	cfRetryRe        = regexp.MustCompile(`(?is)\bretry\s+(?:up\s+to\s+)?(\d+)\s+times\s+(.+?)\s*(?:;|,|\.)\s*(?:otherwise|else)\s+(.+?)\s*\.?$`)
-	cfWriteLitToRe   = regexp.MustCompile(`(?i)\b(?:write|save)\s+("[^"]+"|'[^']+')\s+(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
-	cfPrintLitRe     = regexp.MustCompile(`(?i)\b(?:print|show|log|output)\s+("[^"]+"|'[^']+')`)
-	cfInlineFilterRe = regexp.MustCompile(`(?i)\b(?:any\s+)?(?:rows?|records?|items?|tickets?|invoices?|entries?)\s+(?:have|with|where)\s+(.+)$`)
-	cfCountCmpRe     = regexp.MustCompile(`(?i)\b(?:count|total|number)\s+(?:is\s+)?(?:greater\s+than|>|more\s+than|at\s+least|>=)\s*(\d+)`)
-	cfFallbackFileRe = regexp.MustCompile(`(?i)\b(?:fall\s*back\s+to|read|load|open|use)\s+(?:reading\s+|loading\s+)?("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|json|jsonl|xlsx|txt|md|docx|pdf|eml))`)
-	cfThenSaveRe     = regexp.MustCompile(`(?i)\band\s+(?:save|write|export)\b[^.;\n]*?\b(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
+	cfIfElseRe        = regexp.MustCompile(`(?is)^(.*?)\bif\s+([^,;.?!]+?)\s*,\s*([^;]+?)\s*(?:;|,|\.)\s*(?:otherwise|else)\s*,?\s*(.+?)\s*\.?$`)
+	cfRetryRe         = regexp.MustCompile(`(?is)\bretry\s+(?:up\s+to\s+)?(\d+)\s+times\s+(.+?)\s*(?:;|,|\.)\s*(?:otherwise|else)\s*,?\s*(.+?)\s*\.?$`)
+	cfRetryMultiRe    = regexp.MustCompile(`(?is)^(.*?)\bretry\s+(?:up\s+to\s+)?(\d+)\s+times\b[^.]*\.\s*(.+)$`)
+	cfWhenSucceedsRe  = regexp.MustCompile(`(?is)\b(?:when|if)\s+it\s+succeeds\s*,?\s*(.+?)\.\s*(?:if\s+it\s+(?:still\s+)?fails|otherwise|else)\b[^,]*,?\s*(.+?)\.?$`)
+	cfWriteLitToRe    = regexp.MustCompile(`(?i)\b(?:write|save)\s+("[^"]+"|'[^']+')\s+(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
+	cfWriteFileSayRe  = regexp.MustCompile(`(?i)\b(?:write|save|create)\b[^'"]*?\b(?:called|named|to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\s+(?:saying|with|containing)\s+("[^"]+"|'[^']+')`)
+	cfPrintLitRe      = regexp.MustCompile(`(?i)\b(?:print|show|log|output)\s+("[^"]+"|'[^']+')`)
+	cfInlineFilterRe  = regexp.MustCompile(`(?i)\b(?:any\s+)?(?:rows?|records?|items?|tickets?|invoices?|entries?)\s+(?:have|with|where)\s+(.+)$`)
+	cfCountCmpRe      = regexp.MustCompile(`(?i)\b(?:count|total|number)\s+(?:is\s+)?(?:greater\s+than|>|more\s+than|at\s+least|>=)\s*(\d+)`)
+	cfFallbackFileRe  = regexp.MustCompile(`(?i)\b(?:fall\s*back\s+to|read|load|open|use)\s+(?:reading\s+|loading\s+)?("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|json|jsonl|xlsx|txt|md|docx|pdf|eml))`)
+	cfThenSaveRe      = regexp.MustCompile(`(?i)\band\s+(?:save|write|export)\b[^.;\n]*?\b(?:to|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`)
+	cfBranchSortByRe  = regexp.MustCompile(`(?i)\bsort(?:ed)?\s+by\s+([A-Za-z_][A-Za-z0-9_ ]{1,24}?)\s+(?:from\s+)?(highest\s+to\s+lowest|lowest\s+to\s+highest|descending|desc|ascending|asc|highest\s+first|lowest\s+first)\b`)
 )
 
 // compileControlFlowEnglish lowers natural-English fan-out loops, rich
@@ -189,7 +193,17 @@ func tryCompileFanOutEnglish(joined, dir string) ([]string, string, bool) {
 }
 
 func compileBranchActionLines(actionText, activeCol string) ([]string, bool) {
+	return compileBranchActionLinesWithProfile(actionText, activeCol, nil)
+}
+
+func compileBranchActionLinesWithProfile(actionText, activeCol string, prof *localFileProfile) ([]string, bool) {
 	text := strings.TrimSpace(actionText)
+	if sub := cfWriteFileSayRe.FindStringSubmatch(text); len(sub) == 3 {
+		outPath := cleanQuotedToken(sub[1])
+		lit := cleanQuotedToken(sub[2])
+		outFmt := inferOutputFormatFromPath(outPath)
+		return []string{fmt.Sprintf("save %q as %s in %q", lit, outFmt, outPath)}, true
+	}
 	if sub := cfWriteLitToRe.FindStringSubmatch(text); len(sub) == 3 {
 		lit := cleanQuotedToken(sub[1])
 		outPath := cleanQuotedToken(sub[2])
@@ -199,7 +213,29 @@ func compileBranchActionLines(actionText, activeCol string) ([]string, bool) {
 	if sub := cfSavePathRe.FindStringSubmatch(text); len(sub) == 2 && activeCol != "" {
 		outPath := cleanQuotedToken(sub[1])
 		outFmt := inferOutputFormatFromPath(outPath)
-		return []string{fmt.Sprintf("save %s as %s in %q", activeCol, outFmt, outPath)}, true
+		var out []string
+		if sm := cfBranchSortByRe.FindStringSubmatch(text); len(sm) == 3 {
+			rawField := strings.TrimSpace(sm[1])
+			dirPhrase := strings.ToLower(strings.TrimSpace(sm[2]))
+			field := rawField
+			if prof != nil {
+				if resolved := prof.resolveColumn(rawField); resolved != "" {
+					field = resolved
+				}
+			}
+			field = strings.ReplaceAll(field, " ", "_")
+			sortDir := "ascending"
+			if strings.Contains(dirPhrase, "lowest to highest") || strings.Contains(dirPhrase, "lowest first") || strings.Contains(dirPhrase, "asc") {
+				sortDir = "ascending"
+			} else if strings.Contains(dirPhrase, "desc") || strings.Contains(dirPhrase, "highest") {
+				sortDir = "descending"
+			}
+			if isSafeVarName(field) {
+				out = append(out, fmt.Sprintf("sort %s by %s %s", activeCol, field, sortDir))
+			}
+		}
+		out = append(out, fmt.Sprintf("save %s as %s in %q", activeCol, outFmt, outPath))
+		return out, true
 	}
 	if sub := cfPrintLitRe.FindStringSubmatch(text); len(sub) == 2 {
 		lit := cleanQuotedToken(sub[1])
@@ -215,7 +251,7 @@ func compileBranchActionLines(actionText, activeCol string) ([]string, bool) {
 // tryCompileConditionalBranchEnglish handles natural-English if/otherwise workflows:
 // - "Read tickets.csv, keep only rows where priority is high. If any rows remain, save them to escalations.docx; otherwise write \"All clear\" to status.txt."
 // - "Read invoices.csv. If any rows have amount > 1000, save them to big_invoices.csv; otherwise print \"No big invoices\"."
-// - "Read meeting_notes.txt and judge whether it contains leadership action items. If yes, save the result to action_alert.json; otherwise print \"No action items\"."
+// - "Load invoices.csv and look for any unpaid invoices that are more than 30 days overdue and at least $10,000. If there are any, save those matching invoices sorted by amount from highest to lowest into escalation_report.csv. Otherwise, write a short text file called all_clear.txt saying 'No critical overdue invoices found today.'"
 func tryCompileConditionalBranchEnglish(joined, dir string) ([]string, string, bool) {
 	sub := cfIfElseRe.FindStringSubmatch(joined)
 	if len(sub) != 5 {
@@ -229,46 +265,82 @@ func tryCompileConditionalBranchEnglish(joined, dir string) ([]string, string, b
 	if prefix == "" {
 		return nil, "", false
 	}
-	prefixClauses := splitEnglishIntoClauses(strings.TrimRight(prefix, ". "))
-	if len(prefixClauses) == 0 {
-		return nil, "", false
-	}
-	ops, ok := parseAtomicClauses(prefixClauses, dir)
-	if !ok || len(ops) == 0 {
-		return nil, "", false
-	}
-	prefixLines, _, _, okEmit := emitComposableOps(ops)
-	if !okEmit || len(prefixLines) == 0 {
-		return nil, "", false
-	}
 
+	var prefixLines []string
 	activeCol := ""
 	var schema []string
-	for _, op := range ops {
-		switch op.kind {
-		case opReadFile:
-			activeCol = op.stem
-			schema = peekLocalFileSchema(dir, op.fileLit)
-		case opReadFolder:
-			activeCol = op.stem
-			schema = peekFolderSchema(dir, op.fileLit, op.format, op.value)
-		case opLocalJudge:
-			activeCol = "local_judgment"
-			schema = []string{"label", "p_yes"}
-		case opPivot:
-			activeCol = "pivot_table"
-		case opDiff:
-			activeCol = "diff_result"
-		case opJoin:
-			activeCol = "joined_rows"
-		case opGroup:
-			if op.op == "summary" {
-				activeCol = "grouped_summary"
-			} else {
-				activeCol = activeCol + "_by_" + strings.Join(splitGroupKeyExprs(op.field), "_")
+	var prof *localFileProfile
+
+	prefixClauses := splitEnglishIntoClauses(strings.TrimRight(prefix, ". "))
+	if len(prefixClauses) > 0 {
+		if ops, ok := parseAtomicClauses(prefixClauses, dir); ok && len(ops) > 0 {
+			if emitted, _, _, okEmit := emitComposableOps(ops); okEmit && len(emitted) > 0 {
+				prefixLines = emitted
+				for _, op := range ops {
+					switch op.kind {
+					case opReadFile:
+						activeCol = op.stem
+						schema = peekLocalFileSchema(dir, op.fileLit)
+						prof = peekLocalFileProfile(dir, op.fileLit)
+					case opReadFolder:
+						activeCol = op.stem
+						schema = peekFolderSchema(dir, op.fileLit, op.format, op.value)
+					case opLocalJudge:
+						activeCol = "local_judgment"
+						schema = []string{"label", "p_yes"}
+					case opPivot:
+						activeCol = "pivot_table"
+					case opDiff:
+						activeCol = "diff_result"
+					case opJoin:
+						activeCol = "joined_rows"
+					case opGroup:
+						if op.op == "summary" {
+							activeCol = "grouped_summary"
+						} else {
+							activeCol = activeCol + "_by_" + strings.Join(splitGroupKeyExprs(op.field), "_")
+						}
+					}
+				}
 			}
 		}
 	}
+
+	// If prefix parsed a read without extracting inline natural filters ("look for any unpaid invoices that are more than 30 days overdue and at least $10,000"), enrich with value-aware filters.
+	if activeCol != "" && prof != nil {
+		hasKeep := false
+		for _, pl := range prefixLines {
+			if strings.HasPrefix(strings.TrimSpace(pl), "keep ") {
+				hasKeep = true
+				break
+			}
+		}
+		if !hasKeep {
+			if conds := prof.inferFiltersFromText(prefix); len(conds) > 0 {
+				prefixLines = append(prefixLines, fmt.Sprintf("keep %s where %s", activeCol, strings.Join(conds, " and ")))
+			}
+		}
+	}
+
+	// Fallback for natural-English read + value/numeric filter prefix (e.g. "Load invoices.csv and look for any unpaid invoices that are more than 30 days overdue and at least $10,000").
+	if activeCol == "" && dir != "" {
+		if fm := opFileMentionRe.FindStringSubmatch(prefix); len(fm) == 2 {
+			f := strings.TrimSpace(fm[1])
+			srcFmt, stem := inferFileFormatAndStem(f)
+			if srcFmt != "" && isSafeVarName(stem) {
+				prof = peekLocalFileProfile(dir, f)
+				if len(prof.Columns) > 0 {
+					activeCol = stem
+					schema = prof.Columns
+					prefixLines = []string{fmt.Sprintf("read %q as %s called %s", f, srcFmt, stem)}
+					if conds := prof.inferFiltersFromText(prefix); len(conds) > 0 {
+						prefixLines = append(prefixLines, fmt.Sprintf("keep %s where %s", stem, strings.Join(conds, " and ")))
+					}
+				}
+			}
+		}
+	}
+
 	if activeCol == "" {
 		return nil, "", false
 	}
@@ -300,8 +372,8 @@ func tryCompileConditionalBranchEnglish(joined, dir string) ([]string, string, b
 		return nil, "", false
 	}
 
-	thenLines, okThen := compileBranchActionLines(thenText, activeCol)
-	elseLines, okElse := compileBranchActionLines(elseText, activeCol)
+	thenLines, okThen := compileBranchActionLinesWithProfile(thenText, activeCol, prof)
+	elseLines, okElse := compileBranchActionLinesWithProfile(elseText, activeCol, prof)
 	if !okThen || !okElse {
 		return nil, "", false
 	}
@@ -323,8 +395,52 @@ func tryCompileConditionalBranchEnglish(joined, dir string) ([]string, string, b
 // tryCompileRetryFallbackEnglish handles natural-English retry with fallback:
 // - "Retry 3 times reading primary.csv, otherwise fall back to backup.csv and save to result.json."
 // - "Retry up to 3 times fetching https://example.com/data.json, otherwise read fallback.json and save to out.json."
-// - "Retry 3 times reading primary.csv; otherwise write \"missing\" to status.txt."
+// - "Fetch data from https://... If the server fails, retry up to 3 times. When it succeeds, save sorted by x into out.csv. If it still fails, write a note to fallback.txt saying '...'."
 func tryCompileRetryFallbackEnglish(joined, dir string) ([]string, string, bool) {
+	// Form 1: Multi-sentence resilient fetch/read -> retry up to N times -> when it succeeds -> if it still fails
+	if msub := cfRetryMultiRe.FindStringSubmatch(joined); len(msub) == 4 {
+		lead := strings.TrimSpace(msub[1])
+		attempts := strings.TrimSpace(msub[2])
+		rest := strings.TrimSpace(msub[3])
+		if wsub := cfWhenSucceedsRe.FindStringSubmatch(rest); len(wsub) == 3 {
+			succText := strings.TrimSpace(wsub[1])
+			failText := strings.TrimSpace(wsub[2])
+			leadMask := MaskEnglishLiterals(lead)
+			var tryBody []string
+			activeVar := "fetched_data"
+			if urlLit := findURLInMask(leadMask); urlLit != "" {
+				tryBody = append(tryBody, fmt.Sprintf("get JSON from %s called %s", urlLit, activeVar))
+			} else if fsub := cfFallbackFileRe.FindStringSubmatch("read " + lead); len(fsub) == 2 {
+				src := cleanQuotedToken(fsub[1])
+				srcFmt, stem := inferFileFormatAndStem(src)
+				if srcFmt != "" && isSafeVarName(stem) {
+					activeVar = stem
+					tryBody = append(tryBody, fmt.Sprintf("read %q as %s called %s", src, srcFmt, activeVar))
+				}
+			}
+			if len(tryBody) > 0 {
+				succLines, okSucc := compileBranchActionLines(succText, activeVar)
+				failLines, okFail := compileBranchActionLines(failText, activeVar)
+				if okSucc && okFail {
+					var lines []string
+					lines = append(lines, fmt.Sprintf("retry %s times:", attempts))
+					for _, l := range tryBody {
+						lines = append(lines, "  "+l)
+					}
+					for _, l := range succLines {
+						lines = append(lines, "  "+l)
+					}
+					lines = append(lines, "otherwise:")
+					for _, l := range failLines {
+						lines = append(lines, "  "+l)
+					}
+					return lines, "lowered multi-sentence bounded retry with success and fallback", true
+				}
+			}
+		}
+	}
+
+	// Form 2: Single-sentence "Retry N times <try>, otherwise <else>"
 	sub := cfRetryRe.FindStringSubmatch(joined)
 	if len(sub) != 4 {
 		return nil, "", false
@@ -401,3 +517,4 @@ func tryCompileRetryFallbackEnglish(joined, dir string) ([]string, string, bool)
 	}
 	return lines, "lowered bounded retry with fallback", true
 }
+

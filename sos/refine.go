@@ -25,12 +25,12 @@ type RefinementResult struct {
 }
 
 var (
-	refExcludeValRe    = regexp.MustCompile(`(?i)\b(?:exclude|drop|remove|filter\s+out)\s+(?:all\s+|any\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+(?:rows?|records?|items?|tickets?|invoices?|entries?)\b`)
-	refExcludeWhereRe  = regexp.MustCompile(`(?i)\b(?:exclude|drop|remove|filter\s+out)\s+(?:rows?|records?|items?|tickets?|invoices?|entries?)?\s*(?:where|with)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|=|equals?)\s+("[^"]+"|'[^']+'|[A-Za-z0-9_.-]+)`)
+	refExcludeValRe    = regexp.MustCompile(`(?i)\b(?:exclude|drop|remove|scratch|filter\s+out)\s+(?:all\s+|any\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+(?:priority\s+|status\s+)?(?:rows?|records?|items?|tickets?|invoices?|entries?|ones?)\b`)
+	refExcludeWhereRe  = regexp.MustCompile(`(?i)\b(?:exclude|drop|remove|scratch|filter\s+out)\s+(?:rows?|records?|items?|tickets?|invoices?|entries?)?\s*(?:where|with)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:is|=|equals?)\s+("[^"]+"|'[^']+'|[A-Za-z0-9_.-]+)`)
 	refKeepWhereRe     = regexp.MustCompile(`(?i)\b(?:keep\s+only|only\s+keep|filter(?:\s+for)?)\s+(?:rows?|records?|items?|tickets?|invoices?|entries?)?\s*(?:where|with)\s+(.+)$`)
-	refSortRe          = regexp.MustCompile(`(?i)\bsort(?:\s+(?:it|them|rows?|records?|results?))?\s+by\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(ascending|asc|descending|desc|highest\s+first|lowest\s+first))?`)
-	refTopNRe          = regexp.MustCompile(`(?i)\b(?:keep\s+only\s+(?:the\s+)?|take\s+(?:the\s+)?|limit\s+(?:to\s+)?(?:the\s+)?)(?:(top|first|last|bottom)\s+)?(\d+)\b`)
-	refSaveInsteadRe   = regexp.MustCompile(`(?i)\b(?:save|write|export|output|change\s+output)\b[^.;\n]*?\b(?:to|as|in|into)\s+("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|json|xlsx|html|pdf|docx|md|txt))\b`)
+	refSortRe          = regexp.MustCompile(`(?i)\bsort(?:\s+(?:it|them|the\s+list|rows?|records?|results?))?\s+by\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(?:from\s+)?(ascending|asc|descending|desc|highest\s+first|lowest\s+first|highest\s+to\s+lowest|lowest\s+to\s+highest))?`)
+	refTopNRe          = regexp.MustCompile(`(?i)\b(?:(?:just\s+)?keep\s+(?:only\s+)?(?:the\s+)?|take\s+(?:the\s+)?|limit\s+(?:to\s+)?(?:the\s+)?)(?:(top|first|last|bottom)\s+)?(\d+)\b`)
+	refSaveInsteadRe   = regexp.MustCompile(`(?i)\b(?:save|write|export|output|change\s+output)\b[^.;\n]*?\b(?:to|as|in|into|called|named)\s+("[^"]+"|[A-Za-z0-9_./-]+\.(?:csv|json|xlsx|html|pdf|docx|md|txt))\b`)
 	refFormatInsteadRe = regexp.MustCompile(`(?i)\b(?:save|export|output|switch|convert)\b[^.;\n]*?\b(?:as|to)\s+(?:a\s+|an\s+)?(csv|json|xlsx|excel|html|pdf|docx|word|markdown|md|text)\b(?:\s+instead)?`)
 	refDedupeRe        = regexp.MustCompile(`(?i)\b(?:dedupe|deduplicate|remove\s+duplicates?)\s+(?:by|on)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	refAddColRe        = regexp.MustCompile(`(?i)\badd\s+(?:a\s+)?(?:computed\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+column\s+(?:equal\s+to|as|=)\s+(.+?)$`)
@@ -121,6 +121,7 @@ func RefineScript(ctx context.Context, source, instruction string, opts RefineOp
 type scriptState struct {
 	activeCol   string
 	schema      []string
+	profile     *localFileProfile
 	saveIdx     int
 	saveVar     string
 	saveFmt     string
@@ -138,6 +139,9 @@ func inspectScriptState(lines []string, dir string) scriptState {
 			st.lastReadIdx = i
 			if sc := peekLocalFileSchema(dir, `"`+sub[1]+`"`); len(sc) > 0 {
 				st.schema = sc
+			}
+			if prof := peekLocalFileProfile(dir, sub[1]); len(prof.Columns) > 0 {
+				st.profile = prof
 			}
 		} else if sub := refReadFolderRe.FindStringSubmatch(line); len(sub) == 3 {
 			st.activeCol = sub[2]
@@ -164,7 +168,7 @@ func inspectScriptState(lines []string, dir string) scriptState {
 	return st
 }
 
-var refSplitRe = regexp.MustCompile(`(?i)(?:;\s*|,\s*(?:and\s+|then\s+)?|\s+and\s+(?:also\s+)?)(exclude|drop|remove|filter|keep|only\s+keep|sort|take|limit|save|write|export|output|change\s+output|switch|convert|add|create|include|make|dedupe|deduplicate|zip|classify)\b`)
+var refSplitRe = regexp.MustCompile(`(?i)(?:;\s*|—\s*|–\s*|,\s*(?:and\s+|then\s+|just\s+)?|\s+and\s+(?:also\s+|just\s+)?)(exclude|drop|remove|scratch|filter|keep|only\s+keep|just\s+keep|sort|take|limit|save|write|export|output|change\s+output|switch|convert|add|create|include|make|dedupe|deduplicate|zip|classify)\b`)
 
 func splitRefinementClauses(instr string) []string {
 	s := strings.TrimSpace(instr)
@@ -176,13 +180,13 @@ func splitRefinementClauses(instr string) []string {
 	prev := 0
 	for _, m := range idxs {
 		// m[0] is start of separator, m[2] is start of the action verb.
-		part := strings.TrimSpace(strings.TrimRight(s[prev:m[0]], ",; "))
+		part := strings.TrimSpace(strings.TrimRight(s[prev:m[0]], ",;—– "))
 		if part != "" {
 			out = append(out, part)
 		}
 		prev = m[2]
 	}
-	if tail := strings.TrimSpace(strings.TrimRight(s[prev:], ",; ")); tail != "" {
+	if tail := strings.TrimSpace(strings.TrimRight(s[prev:], ",;—– ")); tail != "" {
 		out = append(out, tail)
 	}
 	return out
@@ -292,7 +296,7 @@ func applySingleRefinement(lines *[]string, st *scriptState, clause, dir string)
 		return true, fmt.Sprintf("added deduplication by %s", f)
 	}
 
-	// 6. Exclude rows where field is value ("exclude rows where status is pending", "exclude pending rows")
+	// 6. Exclude rows where field is value ("exclude rows where status is pending", "exclude pending rows", "scratch Low priority ones")
 	if sub := refExcludeWhereRe.FindStringSubmatch(clause); len(sub) == 3 {
 		f := resolveFieldAlias(sub[1], st.schema)
 		v := cleanQuotedToken(sub[2])
@@ -301,13 +305,31 @@ func applySingleRefinement(lines *[]string, st *scriptState, clause, dir string)
 		return true, fmt.Sprintf("excluded rows where %s is %q", f, v)
 	}
 	if sub := refExcludeValRe.FindStringSubmatch(clause); len(sub) == 2 {
-		val := strings.ToLower(strings.TrimSpace(sub[1]))
-		field := "status"
-		if len(st.schema) > 0 && !schemaHasField(st.schema, "status") {
-			for _, cand := range []string{"state", "priority", "stage", "category", "type"} {
-				if schemaHasField(st.schema, cand) {
-					field = cand
+		rawVal := strings.TrimSpace(sub[1])
+		field := ""
+		val := strings.ToLower(rawVal)
+		if st.profile != nil {
+			for _, col := range st.profile.Columns {
+				for _, sample := range st.profile.Values[col] {
+					if strings.EqualFold(sample, rawVal) {
+						field = col
+						val = sample
+						break
+					}
+				}
+				if field != "" {
 					break
+				}
+			}
+		}
+		if field == "" {
+			field = "status"
+			if len(st.schema) > 0 && !schemaHasField(st.schema, "status") {
+				for _, cand := range []string{"state", "priority", "stage", "category", "type"} {
+					if schemaHasField(st.schema, cand) {
+						field = cand
+						break
+					}
 				}
 			}
 		}
@@ -333,9 +355,14 @@ func applySingleRefinement(lines *[]string, st *scriptState, clause, dir string)
 		}
 	}
 
-	// 8. Sort ("sort by amount descending")
+	// 8. Sort ("sort by amount descending", "sort the list so the oldest tickets (highest AgeDays) are at the top")
 	if sub := refSortRe.FindStringSubmatch(clause); len(sub) == 3 {
 		f := resolveFieldAlias(sub[1], st.schema)
+		if st.profile != nil {
+			if resolved := st.profile.resolveColumn(sub[1]); resolved != "" {
+				f = resolved
+			}
+		}
 		dirWord := "ascending"
 		rawDir := strings.ToLower(strings.TrimSpace(sub[2]))
 		if rawDir == "descending" || rawDir == "desc" || strings.Contains(rawDir, "highest") {
@@ -349,6 +376,18 @@ func applySingleRefinement(lines *[]string, st *scriptState, clause, dir string)
 		}
 		*st = inspectScriptState(*lines, dir)
 		return true, fmt.Sprintf("sorted %s by %s %s", st.activeCol, f, dirWord)
+	}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(clause)), "sort ") && st.profile != nil {
+		if sortCol, sortDir := inferSortSpec(clause, st.profile, nil); sortCol != "" {
+			sortLine := fmt.Sprintf("sort %s by %s %s", st.activeCol, sortCol, sortDir)
+			if st.sortIdx >= 0 {
+				(*lines)[st.sortIdx] = sortLine
+			} else {
+				insertLineAt(lines, insertPos, sortLine)
+			}
+			*st = inspectScriptState(*lines, dir)
+			return true, fmt.Sprintf("sorted %s by %s %s", st.activeCol, sortCol, sortDir)
+		}
 	}
 
 	// 9. Top-N / Limit ("keep only the top 5")
@@ -395,6 +434,16 @@ func applySingleRefinement(lines *[]string, st *scriptState, clause, dir string)
 			insertLineAt(lines, insertPos, clsLines...)
 			*st = inspectScriptState(*lines, dir)
 			return true, fmt.Sprintf("added offline Local System One %s classification (%s)", colName, strings.Join(choices, "/"))
+		}
+	}
+
+	// 11. Value-aware / numeric threshold filter refinement fallback
+	if st.profile != nil {
+		if conds := st.profile.inferFiltersFromText(clause); len(conds) > 0 {
+			cond := strings.Join(conds, " and ")
+			insertLineAt(lines, insertPos, fmt.Sprintf("keep %s where %s", st.activeCol, cond))
+			*st = inspectScriptState(*lines, dir)
+			return true, fmt.Sprintf("added filter: %s", cond)
 		}
 	}
 

@@ -14,6 +14,7 @@ var (
 	dateBeforeToday  = regexp.MustCompile(`(?i)^(.+?)\s+is\s+before\s+today$`)
 	dateAfterToday   = regexp.MustCompile(`(?i)^(.+?)\s+is\s+after\s+today$`)
 	dateWithinLastRe = regexp.MustCompile(`(?i)^(.+?)\s+is\s+within\s+(?:the\s+)?last\s+(\d+)\s+days?$`)
+	dateISODateRe    = regexp.MustCompile(`(?i)^iso_date\s+of\s+(.+)$`)
 	dateTodayWordRe  = regexp.MustCompile(`\btoday\b`)
 )
 
@@ -134,6 +135,16 @@ func evalDateSugar(expr string, now time.Time, evalSub func(string) (any, error)
 	u := now.UTC()
 	today := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
 
+	if m := dateISODateRe.FindStringSubmatch(trimmed); len(m) == 2 {
+		v, err := evalSub(m[1])
+		if err != nil {
+			return nil, true, err
+		}
+		if dt, ok := parseFlexibleDate(v); ok {
+			return dt.Format("2006-01-02"), true, nil
+		}
+		return display(v), true, nil
+	}
 	if m := dateDaysSinceRe.FindStringSubmatch(trimmed); len(m) == 2 {
 		v, err := evalSub(m[1])
 		if err != nil {
