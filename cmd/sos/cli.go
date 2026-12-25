@@ -202,6 +202,11 @@ type runOptions struct {
 	dryRun         bool
 	explain        bool
 	snapshot       bool
+	preflight      bool
+	readOnly       bool
+	noNetwork      bool
+	autoSnapshot   bool
+	allowWrite     string
 	model          string
 	neuralModel    string
 	maxCalls       string
@@ -215,12 +220,31 @@ type runOptions struct {
 }
 
 func isRunFlag(arg string) bool {
-	for _, f := range []string{"-i", "--interactive", "--dry-run", "--explain", "--snapshot", "--model", "--neural-model", "--max-calls", "--timeout", "--record", "--replay", "--resolution"} {
+	for _, f := range []string{"-i", "--interactive", "--dry-run", "--explain", "--snapshot", "--preflight", "--read-only", "--no-network", "--auto-snapshot", "--allow-write", "--model", "--neural-model", "--max-calls", "--timeout", "--record", "--replay", "--resolution"} {
 		if arg == f || strings.HasPrefix(arg, f+"=") {
 			return true
 		}
 	}
 	return false
+}
+
+func buildCLISandbox(opts runOptions) *sos.SandboxPolicy {
+	if !opts.readOnly && !opts.noNetwork && !opts.autoSnapshot && strings.TrimSpace(opts.allowWrite) == "" {
+		return nil
+	}
+	sb := &sos.SandboxPolicy{
+		ReadOnly:     opts.readOnly,
+		DenyNetwork:  opts.noNetwork,
+		AutoSnapshot: opts.autoSnapshot,
+	}
+	if strings.TrimSpace(opts.allowWrite) != "" {
+		for _, part := range strings.Split(opts.allowWrite, ",") {
+			if t := strings.TrimSpace(part); t != "" {
+				sb.AllowedWriteDirs = append(sb.AllowedWriteDirs, t)
+			}
+		}
+	}
+	return sb
 }
 
 func cmdRun(args []string, stdout, stderr io.Writer) int {
@@ -266,6 +290,23 @@ parse:
 		case arg == "--snapshot":
 			opts.snapshot = true
 			i++
+		case arg == "--preflight":
+			opts.preflight = true
+			i++
+		case arg == "--read-only":
+			opts.readOnly = true
+			i++
+		case arg == "--no-network":
+			opts.noNetwork = true
+			i++
+		case arg == "--auto-snapshot":
+			opts.autoSnapshot = true
+			i++
+		case arg == "--allow-write" || strings.HasPrefix(arg, "--allow-write="):
+			var ok bool
+			if i, ok = take(&opts.allowWrite, i); !ok {
+				return 2
+			}
 		case arg == "--model" || strings.HasPrefix(arg, "--model="):
 			var ok bool
 			if i, ok = take(&opts.model, i); !ok {
@@ -440,6 +481,25 @@ parse:
 	if localJudge := sosgguf.NewAutoLocalJudge(); localJudge != nil {
 		ctx = sos.WithLocalEvaluator(ctx, localJudge)
 	}
+	if opts.preflight {
+		sb := buildCLISandbox(opts)
+		rep, pErr := sos.RunPreflight(ctx, program.Source, sos.Options{
+			Dir:      dir,
+			Config:   &policy,
+			Sandbox:  sb,
+			Snapshot: opts.snapshot || opts.autoSnapshot,
+			Neural:   neuralTr,
+		})
+		if pErr != nil {
+			fmt.Fprintf(stderr, "sos: preflight: %v\n", pErr)
+			return 1
+		}
+		fmt.Fprint(stdout, sos.FormatPreflightReport(rep))
+		if !rep.Safe {
+			return 1
+		}
+		return 0
+	}
 	result, runErr := sos.Run(ctx, program, sos.Options{
 		Resolution: saved, Locked: saved != nil && !fromCache,
 		Dir:           dir,
@@ -458,6 +518,7 @@ parse:
 		Snapshot:      opts.snapshot,
 		Record:        opts.record,
 		Replay:        opts.replay,
+		Sandbox:       buildCLISandbox(opts),
 		Streams:       streamController,
 		OnStreamEvent: func(event sos.StreamEvent) {
 			if streamControl != nil {
@@ -471,7 +532,7 @@ parse:
 		if opts.explain && len(result.ExplainSteps) > 0 {
 			fmt.Fprint(stderr, sos.FormatExplainTimeline(result.ExplainSteps))
 		}
-		if opts.snapshot && result.SnapshotID != "" {
+		if (opts.snapshot || opts.autoSnapshot) && result.SnapshotID != "" {
 			fmt.Fprintf(stderr, "[snapshot] saved %s (undo with: sos rollback %s)\n", result.SnapshotID, result.SnapshotID)
 		}
 		if opts.dryRun && runErr == nil {

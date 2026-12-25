@@ -363,10 +363,12 @@ func (r *runtime) execAppendRows(s *Statement) error {
 		r.recordDryRun(s.Line, "append_rows", targetPath, format, len(list), fmt.Sprintf("would append %d %s rows to %s", len(list), format, filepath.Base(targetPath)))
 		return nil
 	}
+	if err := r.checkWriteAllowed(targetPath, "write"); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
 		return err
 	}
-	r.snapshotBeforeWrite(targetPath)
 	switch format {
 	case "csv":
 		var existingHeaders []string

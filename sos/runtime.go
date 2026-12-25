@@ -2288,12 +2288,14 @@ func (r *runtime) execute(s *Statement) error {
 			r.recordDryRun(s.Line, "save_sheets", path, "xlsx", len(data), fmt.Sprintf("would save multi-sheet xlsx %s (%d bytes)", filepath.Base(path), len(data)))
 			return nil
 		}
+		if err := r.checkWriteAllowed(path, "write"); err != nil {
+			return err
+		}
 		if dir := filepath.Dir(path); dir != "" && dir != "." {
 			if err := os.MkdirAll(dir, 0755); err != nil {
 				return err
 			}
 		}
-		r.snapshotBeforeWrite(path)
 		flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 		for _, h := range s.Body {
 			if h.Kind == "handler" && h.Text == "on existing replace" {
@@ -2365,12 +2367,14 @@ func (r *runtime) execute(s *Statement) error {
 			r.recordDryRun(s.Line, "save", path, m[2], len(data), fmt.Sprintf("would save %s (%s, %d bytes)", filepath.Base(path), m[2], len(data)))
 			return nil
 		}
+		if err := r.checkWriteAllowed(path, "write"); err != nil {
+			return err
+		}
 		if dir := filepath.Dir(path); dir != "" && dir != "." {
 			if err := os.MkdirAll(dir, 0755); err != nil {
 				return err
 			}
 		}
-		r.snapshotBeforeWrite(path)
 		flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 		for _, h := range s.Body {
 			if h.Kind == "handler" && h.Text == "on existing replace" {
@@ -2750,7 +2754,9 @@ func (r *runtime) executeFileForm(s *Statement, m []string) error {
 			return nil
 		}
 		if p, perr := r.path(m[3]); perr == nil {
-			r.snapshotBeforeWrite(p)
+			if err := r.checkWriteAllowed(p, "write"); err != nil {
+				return err
+			}
 		}
 		action := "write_text"
 		if m[2] != "" {
@@ -2764,7 +2770,9 @@ func (r *runtime) executeFileForm(s *Statement, m []string) error {
 			return nil
 		}
 		if p, perr := r.path(m[2]); perr == nil {
-			r.snapshotBeforeWrite(p)
+			if err := r.checkWriteAllowed(p, "write"); err != nil {
+				return err
+			}
 		}
 		return call("append_text", []string{m[2], m[1]}, "")
 	case "checkExists":
@@ -2798,6 +2806,11 @@ func (r *runtime) executeFileForm(s *Statement, m []string) error {
 			r.recordDryRun(s.Line, "copy", dst, "", 0, fmt.Sprintf("would copy to %s", filepath.Base(dst)))
 			return nil
 		}
+		if dst, perr := r.path(m[3]); perr == nil {
+			if err := r.checkWriteAllowed(dst, "write"); err != nil {
+				return err
+			}
+		}
 		action := "copy_file"
 		args := []string{m[2], m[3], quotedText(policy)}
 		if m[1] == "folder" {
@@ -2811,12 +2824,22 @@ func (r *runtime) executeFileForm(s *Statement, m []string) error {
 			r.recordDryRun(s.Line, "move", dst, "", 0, fmt.Sprintf("would move to %s", filepath.Base(dst)))
 			return nil
 		}
+		if dst, perr := r.path(m[3]); perr == nil {
+			if err := r.checkWriteAllowed(dst, "write"); err != nil {
+				return err
+			}
+		}
 		return call("move", []string{m[2], m[3], quotedText(policy)}, "")
 	case "folder", "createFoldersThrough":
 		if r.opts.DryRun {
 			dst, _ := r.path(m[1])
 			r.recordDryRun(s.Line, "create_folder", dst, "", 0, fmt.Sprintf("would create folder %s", dst))
 			return nil
+		}
+		if dst, perr := r.path(m[1]); perr == nil {
+			if err := r.checkWriteAllowed(dst, "write"); err != nil {
+				return err
+			}
 		}
 		pathExpr := m[1]
 		action := "create_folders"
@@ -2830,6 +2853,11 @@ func (r *runtime) executeFileForm(s *Statement, m []string) error {
 			r.recordDryRun(s.Line, "remove", dst, "", 0, fmt.Sprintf("would remove file %s", filepath.Base(dst)))
 			return nil
 		}
+		if dst, perr := r.path(m[1]); perr == nil {
+			if err := r.checkWriteAllowed(dst, "delete"); err != nil {
+				return err
+			}
+		}
 		return call("remove_file", []string{m[1]}, "")
 	case "removeEmptyFolder":
 		if r.opts.DryRun {
@@ -2837,12 +2865,22 @@ func (r *runtime) executeFileForm(s *Statement, m []string) error {
 			r.recordDryRun(s.Line, "remove", dst, "", 0, fmt.Sprintf("would remove empty folder %s", dst))
 			return nil
 		}
+		if dst, perr := r.path(m[1]); perr == nil {
+			if err := r.checkWriteAllowed(dst, "delete"); err != nil {
+				return err
+			}
+		}
 		return call("remove_folder", []string{m[1]}, "")
 	case "removeFolder":
 		if r.opts.DryRun {
 			dst, _ := r.path(m[1])
 			r.recordDryRun(s.Line, "remove", dst, "", 0, fmt.Sprintf("would remove folder %s", dst))
 			return nil
+		}
+		if dst, perr := r.path(m[1]); perr == nil {
+			if err := r.checkWriteAllowed(dst, "delete"); err != nil {
+				return err
+			}
 		}
 		return call("remove_folder_recursively", []string{m[1]}, "")
 	}
