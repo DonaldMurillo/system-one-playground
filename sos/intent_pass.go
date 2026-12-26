@@ -2,6 +2,8 @@ package sos
 
 import (
 	"fmt"
+	"path"
+	"path/filepath"
 	"strings"
 )
 
@@ -61,6 +63,9 @@ var (
 	intentMathFirstRe        = mustCompileLazy(`^(?:compute|calculate)\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\s+(times|multiplied by|plus|added to|minus|divided by)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
 	intentWaitDurRe          = mustCompileLazy(`^(?:pause|sleep|wait|hold on|delay(?:\s+execution)?)\s+(?:(?:for|by)\s+)?\$DUR0$`)
 	intentWaitUnitRe         = mustCompileLazy(`^(?:pause|sleep|wait|hold on|delay(?:\s+execution)?)\s+(?:(?:for|by)\s+)?\$NUM0\s+(seconds?|minutes?|milliseconds?|ms)$`)
+	intentRelocateFileRe     = mustCompileLazy(`^(move|copy|rename)\s+(?:the\s+)?(?:file\s+)?[“‘]?\$STR0[”’]?\s+(?:file\s+)?(?:over\s+)?(?:to|into|as)\s+((?:\S+\s+){0,40}?)[(“‘]?\$STR1[)”’]?(?:\s+file)?$`)
+	intentRelocateIntoRe     = mustCompileLazy(`(?i)^\s*(move|copy)\s+(?:the\s+)?(?:file\s+)?[“‘]?\$STR0[”’]?\s+(?:file\s+)?(?:into\s+(?:the\s+|a\s+)?((?:[A-Za-z0-9_]|\$NUM\d)(?:[A-Za-z0-9_/-]|\$NUM\d)*)(?:\s+(?:folder|directory))?|to\s+(?:the\s+|a\s+)?((?:[A-Za-z0-9_]|\$NUM\d)(?:[A-Za-z0-9_/-]|\$NUM\d)*)\s+(?:folder|directory))\s*\.?\s*$`)
+	intentNotAFolderRe       = mustCompileLazy(`(?i)^(?:it|them|there|trash|bin|desktop|downloads|home|folder|directory|parent|current|same)$`)
 	intentRemoveFileRe       = mustCompileLazy(`^(?:delete|remove|get rid of|trash|unlink|erase)\s+(?:the\s+)?file\s+\$STR0$`)
 	intentStopRe             = mustCompileLazy(`^(?:abort|bail out|quit|exit|fail|halt)(?:\s+(?:immediately|execution|the script))?\s+with\s+(?:(?:error|message)\s+)?\$STR0$`)
 	intentForEachRe          = mustCompileLazy(`^(?:go through|walk through|loop over|loop through|iterate over|iterate through|for|visit)\s+(?:every|each)\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:in|inside)\s+([A-Za-z_][A-Za-z0-9_]*):?$`)
@@ -649,6 +654,16 @@ func (st *intentPassState) triageEnglishNode(n *semNode, scope *semScope, parent
 		return stepID
 	}
 
+	// A line that only moves, copies or renames a file may name any file.
+	if anyFile := maskEnglishLiterals(n.text, true); anyFile.Masked != mask.Masked {
+		norm := normalizeEnglishClause(anyFile.Masked)
+		if (intentRelocateFileRe.MatchString(norm) || intentRelocateIntoRe.MatchString(anyFile.Masked)) &&
+			st.matchStraightEnglish(stepID, n, anyFile, norm, scope, parentID) {
+			st.lastStepID = stepID
+			return stepID
+		}
+	}
+
 	// 6. Default: mark as unparsed for Pass 2 (NeuralTranslator) with discourse links.
 	st.graph.AddNode(&IntentNode{
 		ID:     stepID,
@@ -1128,6 +1143,48 @@ func (st *intentPassState) matchStraightEnglish(stepID string, n *semNode, mask 
 		env = &EnvelopeTraits{Effects: []string{"time.sleep"}}
 		st.addEffect("time.sleep")
 		reason = "straight natural-unit pause"
+
+	case len(mask.Strings) > 1 && intentRelocateFileRe.MatchString(norm),
+		len(mask.Strings) > 0 && intentRelocateIntoRe.MatchString(mask.Masked):
+		if homeFileRe.MatchString(n.text) {
+			return false
+		}
+		verb, src, dst := "", mask.Strings[0], ""
+		if m := intentRelocateIntoRe.FindStringSubmatch(mask.Masked); m != nil {
+			// One of the two spellings, in the author's case.
+			folder := mask.UnmaskText(m[2] + m[3])
+			if intentNotAFolderRe.MatchString(folder) || strings.Contains(folder, "$") {
+				return false
+			}
+			verb = strings.ToLower(m[1])
+			dst = fmt.Sprintf("%q", folder+"/"+path.Base(strings.Trim(src, `"`)))
+		} else {
+			m := intentRelocateFileRe.FindStringSubmatch(norm)
+			if !namesPlainFile(m[2]) {
+				return false
+			}
+			verb, dst = m[1], mask.Strings[1]
+			// Without an extension the destination may be a folder, and "copy
+			// a.csv to a.xlsx" asks for a conversion rather than a duplicate. Moved
+			// there, the file would not open.
+			if filepath.Ext(strings.Trim(dst, `"`)) == "" || verb == "copy" && !sameFileExt(src, dst) ||
+				verb == "move" && convertsFile(src, dst) {
+				return false
+			}
+		}
+		role = fileOpCopyRole
+		if verb != "copy" {
+			verb, role = "move", fileOpMoveRole
+		}
+		maskedSOS = append(parentFolderLines(dst),
+			fmt.Sprintf("%s file $STR0 to %s", verb, dst),
+			"  only if the destination does not exist",
+		)
+		slots["file"], slots["destination"] = "$STR0", dst
+		env = &EnvelopeTraits{Effects: []string{"filesystem.read", "filesystem.write"}}
+		st.addEffect("filesystem.read")
+		st.addEffect("filesystem.write")
+		reason = "straight single-file " + verb
 
 	case intentRemoveFileRe.MatchString(norm):
 		role = "fs.remove_file"

@@ -102,6 +102,11 @@ func (g *IntentGraph) walkLexiconPlan(nodes []*semNode, ctx *lexiconPlanCtx) {
 			continue
 		}
 
+		// The composers read the first file named: not for "to refresh a.csv, read b.csv".
+		if namesOutputFirst(n.text) {
+			g.walkLexiconPlan(n.children, ctx)
+			continue
+		}
 		if role, lines, matches, reason, ok := ctx.tryComposeNode(n.text); ok {
 			if _, err := validateNeuralLoweringLines(lines); err == nil {
 				nd.Role = role
@@ -288,6 +293,9 @@ func (ctx *lexiconPlanCtx) tryLexiconSave(text string, mask NeuralMask, norm str
 		return "", nil, nil, "", false
 	}
 	dst := mask.Strings[idx]
+	if readsExistingFile(ctx.dir, text, dst) {
+		return "", nil, nil, "", false
+	}
 	fmtName := strings.ToLower(strings.TrimSpace(sub[1]))
 	inferredFmt, _ := inferFileFormatAndStem(dst)
 	if fmtName == "" {

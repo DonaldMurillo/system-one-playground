@@ -1,0 +1,62 @@
+#!/bin/bash
+# Runs inside the box. Starts and stops desktop recordings and opens the apps.
+set -euo pipefail
+export DISPLAY=:1
+[ -f /tmp/dbus.env ] && { set -a; . /tmp/dbus.env; set +a; }
+pidfile=/tmp/record.pid namefile=/tmp/record.name
+recording() { [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; }
+launch() { setsid -f "$@" >>/tmp/apps.log 2>&1 </dev/null; }
+# Wait for a window whose title contains $1, then maximize it.
+maximize() {
+  for _ in $(seq 60); do
+    if wmctrl -l | grep -qF "$1"; then wmctrl -r "$1" -b add,maximized_vert,maximized_horz; wmctrl -a "$1"; return; fi
+    sleep 0.5
+  done
+  echo "no window titled $1 after 30s; see /tmp/apps.log" >&2; return 1
+}
+
+case "${1:-}" in
+  start)
+    recording && { echo "already recording $(cat "$namefile")" >&2; exit 1; }
+    name="${2:-demo-$(date +%Y%m%d-%H%M%S)}"
+    [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "name: letters, digits, . _ - only" >&2; exit 1; }
+    [ -e "/recordings/$name.mp4" ] && { echo "$name.mp4 already exists" >&2; exit 1; }
+    size=$(xdpyinfo | awk '/dimensions:/{print $2}')
+    if [ "${ENCODER:-auto}" != software ] && [ -w /dev/video11 ]; then
+      enc=(-pix_fmt yuv420p -c:v h264_v4l2m2m -b:v "${BITRATE:-6M}" -num_capture_buffers 16)
+    else
+      enc=(-pix_fmt yuv420p -c:v libx264 -preset ultrafast -crf 20)
+    fi
+    # MKV survives a crash; `stop` remuxes it to MP4.
+    setsid ffmpeg -hide_banner -y -f x11grab -draw_mouse 1 -framerate "${FPS:-24}" \
+      -thread_queue_size 64 -video_size "$size" -i :1 "${enc[@]}" -g 48 \
+      "/recordings/$name.mkv" >/tmp/record.log 2>&1 </dev/null &
+    echo $! >"$pidfile"; echo "$name" >"$namefile"
+    sleep 2
+    recording || { tail -5 /tmp/record.log >&2; rm -f "$pidfile"; exit 1; }
+    echo "recording $name ($size, ${enc[3]})" ;;
+  stop)
+    recording || { echo "not recording" >&2; exit 1; }
+    pid=$(cat "$pidfile") name=$(cat "$namefile")
+    kill -INT "$pid"
+    for _ in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+    rm -f "$pidfile"
+    ffmpeg -v error -y -i "/recordings/$name.mkv" -c copy -movflags +faststart "/recordings/$name.mp4"
+    rm "/recordings/$name.mkv"
+    echo "/recordings/$name.mp4" ;;
+  status) recording && echo "recording $(cat "$namefile")" || echo "idle" ;;
+  shot) ffmpeg -v error -y -f x11grab -draw_mouse 1 -video_size "$(xdpyinfo | awk '/dimensions:/{print $2}')" -i :1 -frames:v 1 "/recordings/${2:-shot}.png" ;;
+  terminal) launch xfce4-terminal --maximize --font "JetBrains Mono 14" --working-directory "${2:-$HOME/examples}" ;;
+  studio) launch sos-studio-desktop "${2:-$HOME/examples/repo-assistant}"; maximize "SysOneScript Studio" ;;
+  studio-web) cd "${2:-$HOME/examples/repo-assistant}"; launch sos-studio --dir .; maximize "SysOneScript Studio" ;;
+  vscode) launch code --no-sandbox --disable-gpu --password-store=basic "${2:-$HOME/examples/triage}"; maximize "Visual Studio Code" ;;
+  close)
+    # Close windows politely. Signalling all of VS Code at once makes its main
+    # process outlive its renderer and show a crash dialog.
+    wmctrl -l | awk '$2 >= 0 {print $1}' | while read -r id; do wmctrl -ic "$id"; done
+    apps='/usr/share/code/|sos-studio|/usr/lib/chromium/|xfce4-terminal'
+    for _ in $(seq 20); do pgrep -f "$apps" >/dev/null || break; sleep 0.25; done
+    pkill -KILL -f "$apps" || true
+    sleep 0.5 ;;
+  *) echo "usage: box start [name] | stop | status | shot [name] | close | terminal|studio|studio-web|vscode [dir]" >&2; exit 2 ;;
+esac

@@ -349,7 +349,10 @@ func planMultiFileMerge(text string, mask NeuralMask, norm, dir string) ([]strin
 			continue
 		}
 		sc := peekLocalFileSchema(dir, lit)
-		if len(sc) > 0 && f != "text" {
+		if namesTextSource(text, lit, dir) {
+			return nil, nil, "", false
+		}
+		if len(sc) > 0 && f != "text" && !namesOutput(text, lit) {
 			dup := false
 			for _, ex := range sources {
 				if ex.lit == lit {
@@ -364,7 +367,7 @@ func planMultiFileMerge(text string, mask NeuralMask, norm, dir string) ([]strin
 			dstFile, dstFmt = lit, f
 		}
 	}
-	if len(sources) < 2 {
+	if len(sources) != 2 { // it merges two, and would leave out the rest
 		return nil, nil, "", false
 	}
 	left, right := sources[0], sources[1]
@@ -520,7 +523,7 @@ func planTaxOrPercentBatch(text string, mask NeuralMask, norm, dir string) ([]st
 	var schema []string
 	for _, lit := range mask.Strings {
 		f, st := inferFileFormatAndStem(lit)
-		if f != "" && f != "text" && isSafeVarName(st) {
+		if f != "" && f != "text" && isSafeVarName(st) && !namesOutput(text, lit) {
 			if sc := peekLocalFileSchema(dir, lit); len(sc) > 0 {
 				srcLit, srcFmt, srcStem, schema = lit, f, st, sc
 				break
@@ -570,7 +573,7 @@ func planGroupAndCountPerBucket(text string, mask NeuralMask, norm, dir string) 
 	var schema []string
 	for _, lit := range mask.Strings {
 		f, st := inferFileFormatAndStem(lit)
-		if f != "" && f != "text" && isSafeVarName(st) {
+		if f != "" && f != "text" && isSafeVarName(st) && !namesOutput(text, lit) {
 			if sc := peekLocalFileSchema(dir, lit); len(sc) > 0 {
 				srcLit, srcFmt, srcStem, schema = lit, f, st, sc
 				break
@@ -929,7 +932,7 @@ func planCLIOptionWorkflow(text string, mask NeuralMask, norm, dir string) ([]st
 		if f == "" || !isSafeVarName(st) {
 			continue
 		}
-		if srcLit == "" && f != "text" {
+		if srcLit == "" && f != "text" && !namesOutput(text, lit) {
 			if sc := peekLocalFileSchema(dir, lit); len(sc) > 0 {
 				srcLit, srcFmt, srcStem, schema = lit, f, st, sc
 				continue
@@ -995,7 +998,7 @@ func planLocalJSONLHistoryWorkflow(text string, mask NeuralMask, norm, dir strin
 			histLit = lit
 			continue
 		}
-		if srcLit == "" && f != "text" {
+		if srcLit == "" && f != "text" && !namesOutput(text, lit) {
 			if sc := peekLocalFileSchema(dir, lit); len(sc) > 0 {
 				srcLit, srcFmt, srcStem, schema = lit, f, st, sc
 			}
@@ -1084,7 +1087,7 @@ func planDeduplicateWorkflow(text string, mask NeuralMask, norm, dir string) ([]
 		if f == "" || !isSafeVarName(st) {
 			continue
 		}
-		if srcLit == "" && f != "text" {
+		if srcLit == "" && f != "text" && !namesOutput(text, lit) {
 			if sc := peekLocalFileSchema(dir, lit); len(sc) > 0 {
 				srcLit, srcFmt, srcStem, schema = lit, f, st, sc
 				continue
@@ -1140,7 +1143,10 @@ func planCrossFileAmountReconcile(text string, mask NeuralMask, norm, dir string
 			continue
 		}
 		sc := peekLocalFileSchema(dir, lit)
-		if len(sc) > 0 && f != "text" {
+		if namesTextSource(text, lit, dir) {
+			return nil, nil, "", false
+		}
+		if len(sc) > 0 && f != "text" && !namesOutput(text, lit) {
 			dup := false
 			for _, ex := range sources {
 				if ex.lit == lit {
