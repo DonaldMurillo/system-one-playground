@@ -417,6 +417,29 @@ func TestPDFLinesNearATableDrawnCellByCell(t *testing.T) {
 
 func TestPDFPageNumbersBesideATable(t *testing.T) {
 	names := func(y int) []placedText { return []placedText{{0, y, "vendor"}, {250, y, "amount"}} }
+	account := []placedText{{0, 50, "Account: 12345"}, {250, 50, "Date: 2026-12-01"}}
+	for name, pages := range map[string][2][]placedText{
+		"title and account details on both": {
+			append([]placedText{{0, 20, "Statement"}}, account...), append([]placedText{{0, 20, "Statement"}}, account...)},
+		"account details on both": {account, account},
+	} {
+		for wrapped, first := range map[string][]placedText{
+			"one line":  {{0, 133, "Figment"}, {250, 133, "$9.00"}},
+			"two lines": {{0, 125, "Figment"}, {0, 141, "Tools"}, {250, 133, "$9.00"}},
+		} {
+			page := func(top, rows []placedText, number string) string {
+				cells := append(append([]placedText(nil), top...), names(100)...)
+				return pdfStream("", skiaPage(append(append(cells, rows...), placedText{0, 700, "Confidential"}, placedText{250, 700, number})...))
+			}
+			rows, err := decodePDFTables(pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 4 0 R] >>", "<< /Type /Page /Contents 5 0 R >>", "<< /Type /Page /Contents 6 0 R >>",
+				page(pages[0], append(append([]placedText(nil), first...), placedText{0, 175, "Harbor"}, placedText{250, 175, "$8.00"}), "Page 1 of 2"),
+				page(pages[1], []placedText{{0, 133, "Zeta"}, {250, 133, "$7.00"}}, "Page 2 of 2")))
+			got := strings.ReplaceAll(fmt.Sprint(rows), "Figment Tools", "Figment")
+			if err != nil || got != "[map[amount:9 vendor:Figment] map[amount:8 vendor:Harbor] map[amount:7 vendor:Zeta]]" {
+				t.Errorf("%s, %s: got %s, %v", name, wrapped, got, err)
+			}
+		}
+	}
 	for name, notes := range map[string][3][]placedText{
 		"beside other text":            {nil, {{0, 700, "Confidential"}, {250, 700, "Page 1 of 2"}}, {{0, 700, "Confidential"}, {250, 700, "Page 2 of 2"}}},
 		"as Chrome writes them":        {nil, {{0, 210, "1/2"}}, {{0, 165, "2/2"}}},

@@ -132,7 +132,10 @@ var (
 	severalFilesRe = mustCompileLazy(`(?i)\b(?:files|both|(?:every|each)\s+(?:[\w-]+\s+){0,3}?file)\b`)
 	anyFileRe      = mustCompileLazy(`(?i)\bfiles?\b`)
 	namedFileRe    = mustCompileLazy(`(?i)[\w/-][\w./-]*\.[a-z0-9]{1,8}\b`)
+	sentenceEndRe  = mustCompileLazy(`[.!?;](?:\s|$)|\n`)
 	fileAndMoreRe  = mustCompileLazy(`(?i)[\w/-][\w./-]*\.[a-z0-9]{1,8}["']?(?:\s+file)?\s*(?:,\s*and\b|,|\band\b|\bor\b|\bplus\b|&)\s*(?:then\s+)?["']?([\w./-]+)`)
+	anotherThingRe = mustCompileLazy(`(?i)^(?:all\s+|both\s+)?(?:the|my|our|an?|another|this|that|these|those)\s`)
+	partOfTableRe  = mustCompileLazy(`(?i)^[^,]*\b(?:rows?|records?|entries|lines|columns?|data|values?|top|first|last|\w+(?:est|s)\s+(?:by|per|for\s+each))\b`)
 	tableWorkRe    = mustCompileLazy(`(?i)^(?:sort|order|rank|keep|filter|save|export|write|store|remove|drop|exclude|delete|discard|add|group|summari[sz]e|total|calculate|compute|count|sum|limit|take|select|choose|convert|join|merge|combine|change|turn|put|place|clean|dedupe|deduplicate|skip|show|only|with|without|where|when|but|in|by|on)(?:ed|ped|ing|d|s)?$`)
 )
 
@@ -148,8 +151,16 @@ func movesFileSet(text string) bool {
 		if severalFilesRe.MatchString(object) || anyFileRe.MatchString(object) && !namedFileRe.MatchString(text[:at[3]]) {
 			return true
 		}
-		for _, m := range fileAndMoreRe.FindAllStringSubmatch(object, -1) {
-			if !tableWorkRe.MatchString(m[1]) {
+		// With a file to save to, what follows the name is work on its rows, unless it
+		// is a file as well. A folder takes files.
+		rest := text[at[3]:]
+		if end := sentenceEndRe.FindStringIndex(rest); end != nil {
+			rest = rest[:end[0]]
+		}
+		toFile := namedFileRe.MatchString(rest)
+		for _, m := range fileAndMoreRe.FindAllStringSubmatchIndex(object, -1) {
+			next := object[m[2]:m[3]]
+			if namedFileRe.MatchString(next) || anotherThingRe.MatchString(object[m[2]:]) && !partOfTableRe.MatchString(object[m[2]:]) || !toFile && !tableWorkRe.MatchString(next) {
 				return true
 			}
 		}
@@ -167,12 +178,18 @@ func (g *IntentGraph) isFileMoveNode(n *semNode) bool {
 	return isPlannableEnglishNode(n, nd) && mentionsFileMove(n.text)
 }
 
-// copyThenWorkRe matches "copy a.csv to b.csv and sort it" and "copy a.csv to b.csv
-// and c.json", which ask for a table saved under the new names.
-var copyThenWorkRe = mustCompileLazy(`(?i)^\s*(?:please\s+)?copy\s+(?:over\s+)?(?:the\s+)?(?:file\s+)?["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["']?\s+(?:file\s+)?(?:over\s+)?(?:to|into|as)\s+["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["']?,?\s+(?:and\s+)?(?:(?:then\s+)?(?:sort|order|rank|filter|sorted|ordered|filtered|keep)\b|["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\b)`)
+// copyThenWorkRe matches the start of "copy a.csv to b.csv and sort it" and "copy
+// a.csv to b.csv and c.json", which ask for a table saved under the new names. When
+// the rest is about the first file, as in "and delete the original", it is a copy.
+var (
+	copyThenWorkRe   = mustCompileLazy(`(?i)^\s*(?:please\s+)?copy\s+(?:over\s+)?(?:the\s+)?(?:file\s+)?["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["']?\s+(?:file\s+)?(?:over\s+)?(?:to|into|as)\s+(?:(?:the|a)\s+)?(?:new\s+)?(?:(?:csv\s+|json\s+|text\s+|pdf\s+)?file\s+(?:(?:called|named)\s+)?)?["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["']?(?:\s+file)?(?:\s*,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+|\s+)`)
+	copyThenSourceRe = mustCompileLazy(`(?i)\b(?:delete|remove|erase|discard|trash|drop|archive|zip|compress|back\s+up|open|replace|overwrite)(?:ing)?\s+(?:(?:the|that|this|its|my)\s+)?(?:original|source|old|first|copy|it\b|files?\b|both\b|[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\b)`)
+)
 
 func mentionsFileMove(text string) bool {
-	text = copyThenWorkRe.ReplaceAllString(text, "")
+	if m := copyThenWorkRe.FindStringIndex(text); m != nil && !copyThenSourceRe.MatchString(text[m[1]:]) {
+		text = text[m[1]:]
+	}
 	for _, m := range fileMoveMentionRe.FindAllStringSubmatch(text, -1) {
 		dst := strings.TrimRight(m[3], ".")
 		if !strings.EqualFold(m[1], "copy") || filepath.Ext(dst) == "" || m[2] != "" && sameFileExt(m[2], dst) {

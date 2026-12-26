@@ -165,9 +165,20 @@ func pdfDrawnTable(rows [][]pdfDrawnCell, width int) [][]string {
 	if end-start < 2 || (end-start)*width > pdfMaxTableCells {
 		return nil
 	}
-	rows = trimPDFPageNotes(rows[start:end], width)
+	table := rows[start:end]
+	rows = trimPDFPageNotes(table, width)
+	wide := func(rows [][]pdfDrawnCell) (n int) {
+		for _, row := range rows {
+			if len(row) > 1 {
+				n++
+			}
+		}
+		return n
+	}
 	var out [][]string
-	whole := false // a cell was drawn whole before going back up to the next
+	// Positions say as much, unless a cell was drawn whole before going back up to the
+	// next, or notes on the pages would pass for rows.
+	whole := wide(rows) < wide(table)
 	for at := range rows {
 		row := fits(rows[at])
 		if row == nil {
@@ -241,15 +252,15 @@ func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) [][]pdfDrawnCell {
 		if len(page) > 1 && isPDFPageNumber(page[0]) {
 			page = page[1:]
 		}
-		if from > 0 && len(page) > 1 && same(page[0], rows[0]) && same(page[1], rows[1]) {
-			page = page[1:] // what stands above the names is written again too
-		}
 		// Nothing of the table comes before its names on a page.
 		for i := 0; i < minInt(4, len(page)) && len(page[i]) < width; i++ {
 			if i+1 < len(page) && names(page[i+1]) {
 				page = page[i+1:]
 				break
 			}
+		}
+		if from > 0 && len(page) > 1 && same(page[0], rows[0]) && same(page[1], rows[1]) {
+			page = page[1:] // what stands above the names is written again too
 		}
 		for len(page) > 1 && far(page[0], page[1]) {
 			page = page[1:]

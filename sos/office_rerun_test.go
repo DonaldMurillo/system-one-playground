@@ -395,18 +395,35 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 		"Copy every row in the file sales.csv to out.csv.":                                              `in "out.csv"`,
 		"Read sales.csv, keep only rows where status is paid, and save a copy of the file to paid.csv.": `keep sales where status == "paid"`,
 		"Copy sales.csv to out.csv and sort it by amount.":                                              "sort sales by amount",
+		"Copy sales.csv, format dates as YYYY-MM-DD, and save to out.csv.":                              "iso_date",
+		"Copy sales.csv, find rows where status is paid, and save to out.csv.":                          "keep sales where status",
+		"Copy sales.csv, extract rows where status is paid, and save to out.csv.":                       "keep sales where status",
+		"Copy sales.csv, also keep only rows where status is paid, and save to out.csv.":                "keep sales where status",
+		"Copy sales.csv, the paid rows only, to out.csv.":                                               `in "out.csv"`,
+		"Copy sales.csv to out.csv and to out.json.":                                                    `in "out.json"`,
+		"Copy sales.csv to a file called out.csv and sort it by amount.":                                "sort sales by amount",
+		"Copy sales.csv to a file named out.csv and out.json.":                                          `in "out.json"`,
+		"Copy sales.csv to out.csv and remove duplicates.":                                              "assign sales unique",
+		"Copy sales.csv to out.csv, then deduplicate.":                                                  "assign sales unique",
+		"Copy sales.csv to out.csv and save a summary to summary.docx.":                                 `in "summary.docx"`,
+		"Copy sales.csv to out.csv and keep the original.":                                              `in "out.csv"`,
 		"Move the sales.csv file to archive/sales.csv.":                                                 `move file "sales.csv" to "archive/sales.csv"`,
 		"Copy the rows from the sales.csv file where status is paid to paid.csv.":                       `keep sales where status == "paid"`,
 	} {
 		dir := t.TempDir()
-		_ = os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("name,status,amount\nA,paid,3\nB,open,4\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("name,status,amount,date\nA,paid,3,12/01/2026\nB,open,4,12/02/2026\n"), 0o644)
 		if a, err := analyzeAssisted(src+"\n", dir); err != nil || !strings.Contains(a.Canonical, `read "sales.csv"`) && !strings.Contains(want, " file ") || !strings.Contains(a.Canonical, want) {
 			t.Errorf("%s: %v\n%s", src, err, a.Canonical)
 		}
 	}
-	for _, src := range []string{"Copy the a.csv file and the b.csv file to docs.", "Copy the a.csv and b.csv files to docs.", "Copy every PDF file into docs.", "Move all the files to docs.", "Copy sales.csv and my notes to docs.", "Copy the newest file to docs.", "Copy the rows from both files to all.csv.", "Copy a.csv and b.csv to docs."} {
+	for _, src := range []string{"Copy the a.csv file and the b.csv file to docs.", "Copy the a.csv and b.csv files to docs.", "Copy every PDF file into docs.", "Move all the files to docs.", "Copy sales.csv and my notes to docs.", "Copy the newest file to docs.", "Copy the rows from both files to all.csv.", "Copy a.csv and b.csv to docs.", "Copy sales.csv and my notes to out.csv.", "Copy sales.csv and the notes file to out.csv.", "Copy sales.csv, notes.txt to out.csv."} {
 		if !movesFileSet(src) {
 			t.Errorf("%s: not taken for a move of files", src)
+		}
+	}
+	for _, src := range []string{"Copy sales.csv to out.csv and delete the original.", "Copy sales.csv to out.csv and remove it.", "Copy sales.csv to out.csv, then rename it to old.csv.", "Copy sales.csv to out.csv and copy notes.txt to backup."} {
+		if !mentionsFileMove(src) {
+			t.Errorf("%s: the rest is about files", src)
 		}
 	}
 }

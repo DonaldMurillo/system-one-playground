@@ -142,7 +142,7 @@ func (r *pdfTagReader) element(body string, at pdfTagPlace) {
 // cell reads how many columns and rows a cell takes up, and its heading.
 func (r *pdfTagReader) cell(body string, isHeader bool) *pdfTagCell {
 	d := r.doc
-	c := &pdfTagCell{isHeader: isHeader, cols: 1, rows: 1, id: pdfTagID(d.resolve(d.value(body, "ID")))}
+	c := &pdfTagCell{isHeader: isHeader, cols: 1, rows: 1, id: r.id(d.resolve(d.value(body, "ID")))}
 	read := func(attributes string) {
 		if !d.budget.spend(pdfCellCost) {
 			return
@@ -154,7 +154,7 @@ func (r *pdfTagReader) cell(body string, isHeader bool) *pdfTagCell {
 		if ids := d.resolve(d.value(attributes, "Headers")); len(c.under) == 0 && strings.HasPrefix(ids, "[") && d.budget.spend(len(ids)) {
 			pdfArrayEach(ids, func(id string) {
 				if d.budget.spend(pdfCellCost) {
-					c.under = append(c.under, pdfTagID(id))
+					c.under = append(c.under, r.id(id))
 				}
 			})
 		}
@@ -167,11 +167,12 @@ func (r *pdfTagReader) cell(body string, isHeader bool) *pdfTagCell {
 	return c
 }
 
-// pdfTagID decodes the string an element is known by, which may be in hex.
-func pdfTagID(v string) string {
+// id decodes the string an element is known by, which may be in hex. Many cells can
+// share one, and it is decoded for each.
+func (r *pdfTagReader) id(v string) string {
 	switch {
-	case len(v) > pdfMaxTagID:
-		return "" // nothing writes ids this long, and decoding them again and again adds up
+	case len(v) > pdfMaxTagID || !r.doc.budget.spend(4*len(v)):
+		return "" // nothing writes ids this long
 	case strings.HasPrefix(v, "<") && !strings.HasPrefix(v, "<<"):
 		raw, _ := readPDFHexString([]byte(v), 0)
 		return string(raw)
@@ -479,6 +480,9 @@ func (n *pdfTagNames) add(column int, c *pdfTagCell, text string, budget *pdfBud
 	for len(n.parts) <= column && budget.spend(pdfCellCost) {
 		n.parts = append(n.parts, "")
 	}
+	if len(n.parts) <= column {
+		return
+	}
 	if n.parts[column] != text && budget.spend(len(text)) && budget.spend(len(n.parts[column])) {
 		n.parts[column] = joinWrappedPDFText(n.parts[column], text)
 	}
@@ -487,15 +491,18 @@ func (n *pdfTagNames) add(column int, c *pdfTagCell, text string, budget *pdfBud
 // list returns the names, given the last row of headings.
 func (n *pdfTagNames) list(last []string) []string {
 	out := append([]string(nil), last...)
+	for len(out) < len(n.parts) { // empty cells at the end may be missing
+		out = append(out, "")
+	}
 	stacked := n.grouped // every text goes on with one above it: "First" over "Name"
-	for i := 0; !stacked && i < len(out); i++ {
+	for i := 0; !stacked && i < len(last); i++ {
 		if out[i] != "" && (i >= len(n.parts) || n.parts[i] == "" || n.parts[i] == out[i]) {
 			break
 		}
-		stacked = i == len(out)-1
+		stacked = i == len(last)-1
 	}
 	for i, text := range n.parts {
-		if text != "" && i < len(out) && (stacked || out[i] == "" || out[i][0] == '(') {
+		if text != "" && (stacked || out[i] == "" || out[i][0] == '(') {
 			out[i] = text
 		}
 	}
