@@ -249,6 +249,24 @@ func TestEnglishFolderOrganizeRefusesExtraWorkBesideTheFolders(t *testing.T) {
 	}
 }
 
+// The step may also come before the manifest's file name, or without one.
+func TestEnglishFolderOrganizeRefusesExtraWorkInsideTheManifest(t *testing.T) {
+	const tidy = "Create a documents folder and a spreadsheets folder.\nMove every PDF file into documents.\nCopy every CSV file into spreadsheets.\n"
+	for _, manifest := range []string{
+		"Write a manifest, deleting all originals.",
+		"Create a manifest, emailing it to ops, and save to documents/manifest.txt.",
+		"Create a manifest, deleting all originals, in documents/manifest.txt.",
+		"Create a manifest of both folders, zipping them, in documents/manifest.txt.",
+		"Write a manifest, pinging me, to documents/manifest.txt.",
+	} {
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "a.pdf"), []byte("x"), 0o644)
+		if a, err := analyzeAssisted(tidy+manifest+"\n", dir); err == nil {
+			t.Errorf("%q compiled to:\n%s", manifest, a.Canonical)
+		}
+	}
+}
+
 func TestEnglishFolderOrganizeAcceptsManifestWordings(t *testing.T) {
 	const tidy = "Create a documents folder and a spreadsheets folder.\nMove every PDF file into documents.\nCopy every CSV file into spreadsheets.\n"
 	for _, manifest := range []string{
@@ -276,6 +294,8 @@ func TestEnglishFolderOrganizeAcceptsManifestWordings(t *testing.T) {
 		"Write a manifest to documents/manifest.txt and list all the files in both folders.",
 		"Save a manifest to documents/manifest.txt and show where each file went.",
 		"Save a manifest to documents/manifest.txt, without deleting the originals.",
+		"Write a manifest, listing all the files, after moving them, to documents/manifest.txt.",
+		"Write a manifest, noting the folders and covering both types, to documents/manifest.txt.",
 	} {
 		dir, err := organizeFolder(t, tidy+manifest+"\n", "a.pdf", "b.csv")
 		if err != nil {

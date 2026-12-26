@@ -275,6 +275,9 @@ func TestEnglishPipelineNeverJoinsWithAnOutput(t *testing.T) {
 		"combine them, exporting to software.csv, also software.json.",
 		"combine and leave a copy in software.json, and save a report to report.docx.",
 		"combine them and save the rows in software.json, then write a report called report.docx.",
+		"combine them and keep software.json as a copy, saving to software.csv.",
+		"combine them and leave software.json as a copy, and save to software.csv.",
+		"combine them with software.json as the backup and save to software.csv.",
 	} {
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "expenses.csv"), []byte(rerunExpenses), 0o644)
@@ -304,6 +307,13 @@ func TestEnglishFilterNeverSwapsSourceAndOutput(t *testing.T) {
 	for _, src := range []string{
 		"To refresh paid.csv, read sales.csv, keep only rows where status is paid, and save to paid.csv.",
 		"To update paid.csv, read sales.csv, keep only the rows where status is paid, and save it to paid.csv.",
+		"To create paid.csv, read sales.csv, keep only rows where status is paid, and save to paid.csv.",
+		"To build paid.csv, read sales.csv, keep only rows where status is paid, and save to paid.csv.",
+		"To generate the paid list in paid.csv, read sales.csv, keep only rows where status is paid, and save to paid.csv.",
+		"To refresh the file paid.csv, read sales.csv, keep only rows where status is paid, and save to paid.csv.",
+		"To refresh paid.csv, read sales.csv and keep only rows where status is paid.\nSave the result to paid.csv.",
+		"Refresh paid.csv. Read sales.csv and keep only rows where status is paid.\nSave the result to paid.csv.",
+		"Update the rows in paid.csv: read sales.csv, keep only rows where status is paid, and save to paid.csv.",
 	} {
 		dir := t.TempDir()
 		for _, f := range []string{"", "sales.csv", "paid.csv"} { // before and after the first run
@@ -341,6 +351,40 @@ func TestEnglishScriptNeverSavesOverAFileItNames(t *testing.T) {
 	}
 }
 
+// "Sorted and saved to" is the save itself, not where the rows already are.
+func TestEnglishScriptRerunsWhenTheSaveIsDescribed(t *testing.T) {
+	for _, line := range []string{"Save the rows sorted and written to summary.csv.", "Export them filtered and saved to summary.csv."} {
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("name,status,amount\nA,paid,3\nB,open,4\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "summary.csv"), []byte("name,status,amount\nA,paid,3\n"), 0o644)
+		a, err := analyzeAssisted("Read sales.csv and keep only the rows where status is paid.\n"+line+"\n", dir)
+		if err != nil || !strings.Contains(a.Canonical, `in "summary.csv"`) {
+			t.Errorf("%s: %v\n%s", line, err, a.Canonical)
+		}
+	}
+}
+
+// "The file sales.csv" is one file whose rows are wanted, not files to relocate.
+func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
+	for src, want := range map[string]string{
+		"Copy all rows from the file sales.csv to out.csv.":                             `in "out.csv"`,
+		"Copy the rows from the file sales.csv where status is paid to paid.csv.":       `keep sales where status == "paid"`,
+		"Move rows from the file sales.csv where status is paid to paid.csv.":           `keep sales where status == "paid"`,
+		"Copy everything in the CSV file sales.csv where status is paid into paid.csv.": `keep sales where status == "paid"`,
+	} {
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("name,status,amount\nA,paid,3\nB,open,4\n"), 0o644)
+		if a, err := analyzeAssisted(src+"\n", dir); err != nil || !strings.Contains(a.Canonical, `read "sales.csv"`) || !strings.Contains(a.Canonical, want) {
+			t.Errorf("%s: %v\n%s", src, err, a.Canonical)
+		}
+	}
+	for _, src := range []string{"Copy every PDF file into docs.", "Move all the files to docs.", "Copy a.csv and b.csv to docs."} {
+		if !movesFileSet(src) {
+			t.Errorf("%s: not taken for a move of files", src)
+		}
+	}
+}
+
 func TestEnglishPipelineStillJoinsTwoSources(t *testing.T) {
 	for _, src := range []string{
 		"Join invoices.csv with accounts.csv using AccountID and save to joined.csv.",
@@ -363,6 +407,7 @@ func TestEnglishPipelineStillJoinsTwoSources(t *testing.T) {
 		"Read invoices.csv and accounts.csv, combine them by AccountID, and save to joined.csv.",
 		"Save the rows in invoices.csv, joined with accounts.csv using AccountID, to joined.csv. Join on AccountID.",
 		"Create joined.csv, and combine invoices.csv and accounts.csv using AccountID.",
+		"Combine and save invoices.csv along with accounts.csv, join on AccountID, and save to joined.csv.",
 		"To create joined.csv, combine invoices.csv with accounts.csv using AccountID.",
 	} {
 		dir := t.TempDir()

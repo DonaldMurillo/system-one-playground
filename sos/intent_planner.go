@@ -103,7 +103,7 @@ func (g *IntentGraph) planSegment(nodes *[]*semNode, dir string) {
 	g.planOptionalReadFallbacks(nodes, dir)
 	g.planMultilineWorkflows(nodes, dir)
 	for _, n := range *nodes {
-		if isPlannableEnglishNode(n, g.NodeAtLine(n.line.num)) && fileSetMoveRe.MatchString(n.text) {
+		if isPlannableEnglishNode(n, g.NodeAtLine(n.line.num)) && movesFileSet(n.text) {
 			return // only the folder organizer above understands these
 		}
 	}
@@ -126,6 +126,14 @@ var fileMoveMentionRe = mustCompileLazy(`(?i)\b(move|rename|copy)\s+(?:(?:the\s+
 // fileSetMoveRe matches a request to relocate several files, such as "move every
 // PDF file into documents" or "copy a.csv and b.csv to backup".
 var fileSetMoveRe = mustCompileLazy(`(?i)\b(?:copy|move)\s+(?:[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\s*(?:,|and\b)|(?:[^.!?;\n]|\.\w)*?\bfiles?\b)(?:[^.!?;\n]|\.\w)*?\s(?:to|into)\s`)
+
+// fileDataMoveRe matches a request to copy or move what one file holds: "copy the
+// rows from the file a.csv" or "copy everything in my sales file".
+var fileDataMoveRe = mustCompileLazy(`(?i)\b(?:copy|move)\s+(?:(?:[^.!?;,\n]|\.\w)*?\s(?:from|in|of)\s+(?:[\w-]+\s+){0,3}?file\s+(?:(?:called|named)\s+)?["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\b|(?:[\w-]+\s+){0,4}?(?:rows?|records?|entries|lines|columns?|data|contents?|everything)\s+(?:from|in|of)\s+(?:[\w-]+\s+){0,3}?file\b)`)
+
+func movesFileSet(text string) bool {
+	return fileSetMoveRe.MatchString(fileDataMoveRe.ReplaceAllString(text, ""))
+}
 
 // isFileMoveNode reports whether a line is a file move, or prose that asks for
 // one along with other work.
