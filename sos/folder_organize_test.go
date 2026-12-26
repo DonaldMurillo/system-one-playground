@@ -321,7 +321,7 @@ func TestEnglishFolderOrganizeMovesOnlyWhatIsNamed(t *testing.T) {
 		"stray log or text summary files": "notes.txt run.log todo.txt",
 		// Refused: the words do not say which files, or say something this cannot tell.
 		"the PDF and CSV files": "Scan.Pdf a.pdf b.csv summary.pdf", "the PDF files and b.csv": "Scan.Pdf a.pdf b.csv summary.pdf", "every log and text file": "notes.txt run.log todo.txt",
-		"a PDF and a CSV": "", "the PDF and b.csv": "", "the PDF and the CSV files": "", "the PDF and any log files": "", "a file with a .pdf extension": "", "the CSV files and a PDF": "",
+		"a PDF and a CSV": "", "a PDF and images": "", "the PDF and images": "", "a PDF and CSV files": "", "the PDF and b.csv": "", "the PDF and the CSV files": "", "the PDF and any log files": "", "a file with a .pdf extension": "", "the CSV files and a PDF": "",
 		"all summary PDFs": "", "summary CSV files": "", "all documents and images": "", "the PDF file": "", "a PDF file": "", "PDF files with images": "", "the CSV file notes.txt": "",
 	} {
 		dir, err := organizeFolder(t, "Create a papers folder and a backups folder.\nMove "+what+" into papers.\nCopy all JSON files into backups.\nSave a manifest to manifest.txt.\n", files...)
@@ -353,6 +353,8 @@ func TestEnglishFolderOrganizeManifestPlace(t *testing.T) {
 		"Save a manifest with names and sizes in papers.": "papers/manifest.txt", "Save a manifest listing the files in papers and backups to the papers folder.": "papers/manifest.txt", "Save a manifest as inventory.txt to papers.": "papers/inventory.txt",
 		"Save a manifest file in papers named list.md.": "papers/list.md", "Save a manifest of the names in both folders.": "backups/manifest.txt", "Save a manifest with names in alphabetical order.": "backups/manifest.txt",
 		"Save a manifest of both folders in reports.": "", "Save a manifest called list.txt in the reports folder.": "", "Save a manifest in both folders.": "",
+		"Save a manifest called \"list.txt\" in papers.": "papers/list.txt", "Save a manifest in ./papers as list.txt.": "papers/list.txt", "Save a manifest as list.txt in the current working directory.": "list.txt", "Save a manifest in the current working directory.": "manifest.txt",
+		"Save a manifest in reports describing both folders.": "", "Save a manifest in reports containing the names of all files.": "",
 		"Save a manifest to reports listing both folders.": "", "Save a manifest to reports as list.txt.": "", "Save a manifest in the reports folder as list.txt.": "", "Save a manifest called inventory in papers.": "", "Write a manifest in papers and backups.": "",
 		"Save a manifest to reports.": "", "Save a manifest called inventory.": "", "Save a manifest to list.lst.": "", "Save a manifest to ~/list.txt.": "",
 	} {
@@ -424,18 +426,21 @@ func TestEnglishFolderOrganizeWaysToSayIt(t *testing.T) {
 	for _, s := range []string{"Copy my CSV and JSON files into archive.", "Copy all *.csv and *.json files into archive.", "Copy all files ending in .csv or .json into archive.", "Copy all CSV/JSON files into archive.",
 		"Copy all CSV files as well as all JSON files to the new archive folder.", "Copy all CSV files & JSON files into archive/.", "Copy all CSV and JSON files in the current working directory into the folder called archive.",
 		"Copy all CSV and JSON files that are in the current folder into \"archive\".", "Copy all CSV and JSON files into archive as a backup.", "Copy all CSV and JSON files into archive, replacing any existing files.",
-		"Now copy all CSV and JSON files here into ./archive, making sure to keep the originals.", "Back up all CSV and JSON files in archive.", "Make copies of all CSV and JSON files in the archive folder.", "Copy all CSV and JSON files in the archive folder."} {
+		"Now copy all CSV and JSON files here into ./archive, making sure to keep the originals.", "Back up all CSV and JSON files in archive.", "Make copies of all CSV and JSON files in the archive folder.", "Copy any CSV or JSON files you find into archive for storage.", "Can you copy all CSV and JSON files to archive, creating it if needed?",
+		"Copy all CSV and JSON files to archive if they exist.", "Back up all CSV and JSON files in archive to keep them safe.", "Once that's done, copy all CSV and JSON files into archive so I can find them later.", "Copy all CSV and JSON files in the archive folder."} {
 		check(create, s, moveStep, manifest)
 	}
 	for _, s := range []string{"Move any remaining log or text files into output.", "Move the rest of the log and text files into output.", "Move all plain-text and log files into output.", "Put all log and text files in output.", "Transfer all log and text files to output."} {
 		check(create, copyStep, s, manifest)
 	}
-	for _, s := range []string{"Put a manifest in output.", "Leave a manifest in output/manifest.txt.", "Export a manifest to output/manifest.txt.", "Document the results in output/manifest.txt.", "Lastly, add a manifest to output/manifest.txt."} {
+	for _, s := range []string{"Put a manifest in output.", "Leave a manifest in output/manifest.txt.", "Export a manifest to output/manifest.txt.", "Document the results in output/manifest.txt.", "Lastly, add a manifest to output/manifest.txt.", "I'd like a manifest in output.",
+		"Save a manifest to output/manifest.txt to keep track of the files.", "Save a manifest called \"manifest.txt\" in ./output.", "Save a manifest in output describing both folders."} {
 		check(create, copyStep, moveStep, s)
 	}
 	for _, step := range []string{
 		"Copy a.csv into archive.\nMove all other CSV files into output.", // a.csv is still here
 		"Move all PDF files in archive to backups.", "Move old log files into output.", "Put all log files in inbox.",
+		"Move all log files into output so I can delete d.txt.", "Move all log files into output so only the PDF stays.",
 	} {
 		dir := t.TempDir()
 		for _, f := range files {

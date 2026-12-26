@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Programs that lay out tables draw one cell after another, with all lines of a
@@ -905,14 +906,19 @@ func pdfHasNumberIn(row []pdfDrawnCell, columns []pdfCell) bool {
 	return false
 }
 
-// inPDFColumns reports whether each cell of a row starts or ends where most cells of a
-// column do, and has digits in it if they have, as in "Total | 220,00 €". The notes of
-// a page may start where the table does, but seldom end like one of its rows.
+// inPDFColumns reports whether a row holds an amount in a unit of the column it is in,
+// as "Total | 220,00 €" does, or whether each of its cells starts or ends where most
+// cells of a column do, and has digits in it if they have. The notes of a page may
+// start where the table does, but seldom end like one of its rows.
 func inPDFColumns(row []pdfDrawnCell, table [][]pdfDrawnCell) bool {
-	if len(row) < 2 || pdfCountsPages(row) || pdfHasAddress(row) || pdfHasDate(row, pdfTitleDateRe) {
+	if len(row) < 2 || pdfCountsPages(row) || pdfHasAddress(row) {
 		return false
 	}
-	aligned, digits := make([]int, len(row)), make([]int, len(row))
+	aligned, digits, units := make([]int, len(row)), make([]int, len(row)), make([]int, len(row))
+	unit := make([]string, len(row))
+	for i, c := range row {
+		unit[i] = pdfUnit(c.text)
+	}
 	rows := 0
 	for _, other := range table[:minInt(len(table), 200)] {
 		if len(other) < 2 {
@@ -920,23 +926,42 @@ func inPDFColumns(row []pdfDrawnCell, table [][]pdfDrawnCell) bool {
 		}
 		rows++
 		for i, c := range row {
-			for _, at := range other {
-				if math.Abs(c.x0-at.x0) <= 1 || math.Abs(c.x1-at.x1) <= 1 {
+			// Cells stand from left to right, and only those that reach this one count.
+			for at := sort.Search(len(other), func(k int) bool { return other[k].x1 >= c.x0-1 }); at < len(other) && other[at].x0 <= c.x1+1; at++ {
+				if math.Abs(c.x0-other[at].x0) <= 1 || math.Abs(c.x1-other[at].x1) <= 1 {
 					aligned[i]++
-					if pdfDigitsRe.MatchString(at.text) {
+					if pdfDigitsRe.MatchString(other[at].text) {
 						digits[i]++
+					}
+					if unit[i] != "" && unit[i] == pdfUnit(other[at].text) {
+						units[i]++
 					}
 					break
 				}
 			}
 		}
 	}
+	all := !pdfHasDate(row[1:], pdfTitleDateRe) // "Total 2026" may stand first
 	for i, c := range row {
-		if aligned[i] < 2 || 2*aligned[i] <= rows || 2*digits[i] > aligned[i] && !pdfDigitsRe.MatchString(c.text) {
-			return false
+		if units[i] > 1 && 2*units[i] > rows {
+			return true
 		}
+		all = all && aligned[i] > 1 && 2*aligned[i] > rows && (2*digits[i] <= aligned[i] || pdfDigitsRe.MatchString(c.text))
 	}
-	return true
+	return all
+}
+
+// pdfUnit returns what a short amount has beside its digits: "€" for "10,00 €".
+func pdfUnit(text string) string {
+	if len(text) > 32 || !pdfDigitsRe.MatchString(text) {
+		return ""
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsDigit(r) || unicode.IsSpace(r) || strings.ContainsRune(".,-+/:'", r) {
+			return -1
+		}
+		return r
+	}, text)
 }
 
 var (

@@ -21,6 +21,20 @@ const (
 		`|` + mlOriginals + `\s+(?:should\s+|must\s+|will\s+)?(?:stay|remain|(?:are|be)\s+(?:kept|left|preserved)))\b` + mlInPlace
 )
 
+// mlJustSays are the words that may follow the folder of a copy or a move without
+// changing it.
+var mlJustSays = []string{
+	`(?:as|for)\s+(?:(?:an?|my|our|the|easy|later|future|long-term|some)\s+)*(?:backups?|safekeeping|safe\s+keeping|storage|archiving|reference|review|later|me|us|records|processing|analysis|use)(?:\s+(?:copies|purposes))?`,
+	`to\s+(?:keep|make|get)\s+(?:things|everything|it|them|(?:the|this|my)\s+(?:folder|directory|files|desktop|workspace|project))\s+(?:(?:nice|neat|nicely|neatly|all)\s+(?:and\s+)?)?(?:tidy|tidier|clean|cleaner|organi[sz]ed|safe|together|neat|separate|in\s+one\s+place|in\s+order)`,
+	`to\s+(?:tidy|clean|declutter|organi[sz]e|free)\s+(?:up\s+)?(?:things|everything|them|space|(?:the|this|my)\s+(?:folder|directory|files|desktop|workspace|project))(?:\s+up)?`,
+	`(?:if|when)\s+(?:they\s+(?:exist|are\s+there|are\s+present)|(?:there\s+are\s+|you\s+find\s+|you\s+see\s+|i\s+have\s+)?any(?:\s+(?:exist|are\s+there))?|possible|present|needed|necessary)`,
+	`(?:creating|create|making|make)\s+(?:it|them|(?:the|that)\s+(?:folder|directory))\s+(?:first\s+)?if\s+(?:needed|necessary|required|missing|it(?:'s|\s+is)\s+(?:missing|not\s+there)|it\s+(?:doesn't|does\s+not)\s+(?:already\s+)?exist(?:\s+yet)?)`,
+	`(?:replacing|overwriting|replace|overwrite)\s+(?:(?:any|the|all|any\s+of\s+the)\s+)?(?:(?:existing|older|old|duplicate)\s+)?(?:files|ones|copies|versions|duplicates|anything|any(?:thing)?|those)(?:\s+(?:with\s+the\s+same\s+names?|(?:that\s+(?:are|is)\s+)?already\s+there|that\s+(?:already\s+)?exists?))?`,
+	`(?:keeping|keep|preserving|with|using|under)\s+(?:the\s+same|their(?:\s+(?:original|current|own|existing))?|the\s+original)\s+(?:file\s*)?names?`,
+	`without\s+(?:renaming\s+(?:them|anything|any)|changing\s+(?:their|the|any)\s+(?:file\s*)?names?)`,
+	`too|as\s+well|also|please|now|right\s+away|(?:all\s+)?at\s+once|in\s+one\s+go|directly|where\s+they\s+belong`,
+}
+
 var (
 	mlTopNRe          = mustCompileLazy(`(?i)\b(?:top|first)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\b`)
 	mlMoreThanNRe     = mustCompileLazy(`(?i)\b(?:more\s+than|over|above|exceeds?)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+(?:\.\d+)?)\b`)
@@ -28,11 +42,16 @@ var (
 	mlRelocateRe      = mustCompileLazy(`(?i)\b(copy|move)\b(.*?)\s(?:into|over\s+to|to)\s+(?:(?:the|an?|my|our|new)\s+)*(?:(?:folder|directory)\s+(?:(?:called|named)\s+)?)?["'\x60]?(?:\./)?([A-Za-z_][A-Za-z0-9_/-]*)["'\x60]?(?:\s+(?:folder|directory)\b)?`)
 	mlKeepOriginalsRe = mustCompileLazy(`(?i)^(?:\s*[,;(]\s*|\s+|^)(?:please\s+)?` + mlKeepOriginals + `\)?`)
 	// What else may be said of a copy or a move without changing it.
-	mlJustSaysRe      = mustCompileLazy(`(?i)^(?:\s*[,;(]\s*|\s+)(?:(?:and|while)\s+)?(?:(?:as|for)\s+(?:an?\s+)?(?:backups?|safekeeping|safe\s+keeping)(?:\s+copies)?|so\s+(?:that\s+)?(?:i|we)\s+have\s+(?:an?\s+)?backups?|(?:replacing|overwriting|replace|overwrite)\s+(?:(?:any|the|all)\s+)?existing\s+(?:files|ones|copies))\b\)?`)
+	mlJustSaysRe      = mustCompileLazy(`(?i)^(?:\s*[,;(]\s*|\s+)(?:(?:and|while)\s+)?(?:` + strings.Join(mlJustSays, "|") + `)\b\)?`)
+	mlOnlyRe          = mustCompileLazy(`(?i)\bonly\b`)
+	mlReasonRe        = mustCompileLazy(`(?i)^(?:\s*[,;(]\s*|\s+)so\s+(?:that\s+)?(?:they|everything|things|it|i|we|you|(?:the|this|my)\s+(?:folder|directory|files))\b[^.;,()]*\)?`)
+	mlPoliteRe        = mustCompileLazy(`(?i)^[\s,]*(?:(?:please|now|then|next|also|and|so|ok|okay|finally|first)\b,?\s+)*(?:(?:(?:can|could|would|will)\s+you|i(?:'d|\s+would)\s+like\s+(?:you\s+)?to|i\s+(?:want|need)\s+(?:you\s+)?to|go\s+ahead\s+and|let's|let\s+us|(?:make|be)\s+sure\s+(?:to|(?:that\s+)?you)|(?:once|when)\s+(?:that|this|it)(?:'s|\s+is)\s+(?:all\s+)?(?:done|finished|complete),?|when\s+(?:you're|you\s+are)\s+(?:done|finished),?|with\s+that\s+done,?)\s+(?:please\s+)?)+`)
+	mlWantRe          = mustCompileLazy(`(?i)^[\s,]*(?:(?:finally|then|also|and|lastly)\b,?\s+)?i(?:'d|\s+would)?\s+(?:also\s+)?(?:like|want|need)\s+(an?\s+(?:[\w-]+\s+)?manifest\b)`)
+	mlFoundRe         = mustCompileLazy(`(?i)\s+(?:that\s+|which\s+)?(?:(?:you|we|i)\s+(?:can\s+|may\s+|might\s+)?(?:find|see|have|come\s+across)|there\s+are|exist|are\s+there|are\s+(?:present|available|lying\s+around)|(?:lying|sitting|laying)\s+around|present|available)\b`)
 	mlRelocateVerbRe  = mustCompileLazy(`(?i)\b(?:copy|copies|copied|copying|move|moves|moved|moving)\b`)
 	mlRelocateLinkRe  = mustCompileLazy(`(?i)^(?:[\s,;:]|\b(?:and|then|also|now|next|please|first|second(?:ly)?|third(?:ly)?|last(?:ly)?|finally|after\s+that|afterwards)\b)*$`)
 	mlFolderClauseRe  = mustCompileLazy(`(?i)^[\s,]*(?:please\s+|first,?\s+)?(?:create|make)\b.*?\b(?:folders?|director(?:y|ies))\b(?:\s+if\s+(?:they|it)\s+(?:don't|do\s+not|doesn't|does\s+not)\s+(?:already\s+)?exist(?:\s+yet)?\b)?`)
-	mlFolderRestRe    = mustCompileLazy(`(?i)^(?:\s+(?:for|to\s+(?:hold|store|keep)|with)\s[\w' -]+?)?(?:\s*,?\s+and\s+(?:(?:also|an?|the|my|new|another)\s+)*[\w/-]+\s+(?:folder|directory)(?:\s+(?:for|to\s+(?:hold|store|keep)|with)\s[\w' -]+)?)?(?:\s+if\s+(?:they|it)\s+(?:don't|do\s+not|doesn't|does\s+not)\s+(?:already\s+)?exist(?:\s+yet)?)?\s*$`)
+	mlFolderRestRe    = mustCompileLazy(`(?i)^(?:\s+(?:for|to\s+(?:hold|store|keep|organi[sz]e|sort|separate|tidy|collect|group|contain)|with)\s[\w' -]+?)?(?:\s*,?\s+and\s+(?:(?:also|an?|the|my|new|another)\s+)*[\w/-]+\s+(?:folder|directory)(?:\s+(?:for|to\s+(?:hold|store|keep|organi[sz]e|sort|separate|tidy|collect|group|contain)|with)\s[\w' -]+)?)?(?:\s+if\s+(?:they|it)\s+(?:don't|do\s+not|doesn't|does\s+not)\s+(?:already\s+)?exist(?:\s+yet)?)?\s*$`)
 	mlFolderPairRe    = mustCompileLazy(`(?i)^[\s,]*(?:please\s+|first,?\s+)?(?:create|make)\s+(?:(?:an?|the|my|new|two)\s+)*[\w/-]+\s*,?\s+and\s+(?:(?:also|an?|the|my|new)\s+)*[\w/-]+\s+(?:folders|directories)\b`)
 	mlFolderManyRe    = mustCompileLazy(`(?i)\b(?:folders|directories)\b`)
 	mlFolderWordRe    = mustCompileLazy(`(?i)\b(?:folders?|director(?:y|ies))\b`)
@@ -45,7 +64,7 @@ var (
 	// "and clear the inbox" or ", sort my files": a step, though one word of it
 	// alone could be part of a list.
 	mlListedStepRe    = mustCompileLazy(`(?i)(?:\b(?:and|then|plus|also)|[,;])\s+(?:please\s+)?(?:clear|clean|empty|purge|tidy|archive|add|set|sort|put|store|log|count|tell|let|back|start|stop|close|check|keep|replace|output|read|load|convert|merge|combine|extract|group|filter)\s+(?:the|an?|my|our|your|all|any|every\w*|each|it|them|this|that|these|those|both|old|new|up|out|down|me|us)\b`)
-	mlAboutManifestRe = mustCompileLazy(`(?i)^["']?[\s,;:(-]*(?:(?:and|also)\s+)?(?:with|without|of|for|from|about|on|in|so|that|which|where|what|who|when|if|as|by|include|mention|note|too|instead|please|like|(?:list|show|includ|cover|not|nam|record|describ|detail|contain|giv|us|mention|start|begin|count|sort|group|summari[sz]|stat|indicat|document|track|explain|hav|say|report|leav|keep|skip|ignor|exclud|omitt|order|specify|provid|identify|captur|display|reflect|separat|organi[sz]|arrang|mark|tell)ing)\b`)
+	mlAboutManifestRe = mustCompileLazy(`(?i)^["']?[\s,;:(-]*(?:(?:and|also)\s+)?(?:with|without|of|for|from|about|on|in|so|that|which|where|what|who|when|once|after|if|as|by|to\s+(?:keep\s+track|show|track|record|list|document|remember|help|see|check)|include|mention|note|too|instead|please|like|(?:list|show|includ|cover|not|nam|record|describ|detail|contain|giv|us|mention|start|begin|count|sort|group|summari[sz]|stat|indicat|document|track|explain|hav|say|report|leav|keep|skip|ignor|exclud|omitt|order|specify|provid|identify|captur|display|reflect|separat|organi[sz]|arrang|mark|tell)ing)\b`)
 	// "one section per folder" or "names and sizes": only words about a manifest.
 	mlManifestNoteRe = mustCompileLazy(`(?i)^["']?(?:[\s,;:()-]|\b(?:an?|the|all|any|each|every|one|two|both|per|by|for|of|in|on|and|or|with|to|as|at|from|its|their|own|it|is|was|were|are|went|came|goes|where|what|which|then|just|only|also|nothing|else|once|when|done|finished|end|keep|new|newest|oldest|largest|smallest|full|complete|short|simple|plain|plain-text|text|utf-8|format|formatted|markdown|names?|sizes?|dates?|times?|timestamps?|paths?|types?|extensions?|owners?|checksums?|counts?|totals?|headers?|footers?|headings?|titles?|sections?|lines?|rows?|entry|entries|columns?|lists?|tables?|files?|folders?|filenames?|items?|grouped|sorted|ordered|organi[sz]ed|arranged|separated|split|listed|copied|moved|modified|created|original|last|first|alphabetically|record|show|describe)\b)+$`)
 	// ", deleting the originals": a step that would be lost.
@@ -57,19 +76,21 @@ var (
 	mlOtherActionRe   = mustCompileLazy(`(?i)\b(?:copy|move|rename|delete|remove|erase|trash|unlink|wipe|discard|zip|unzip|compress|email|send|upload)\b`)
 	mlExceptionRe     = mustCompileLazy(`(?i)\b(?:not|never|except|excluding|but|skip|leave|ignore|keep|unless)\b|n't\b`)
 	mlListRe          = mustCompileLazy(`(?i)\s*,\s*(?:(?:and|or|plus|as\s+well\s+as)\s+)?|\s+(?:and|or|plus|as\s+well\s+as|&)\s+`)
-	mlManifestPlaceRe = mustCompileLazy(`(?i)([\w'-]+)[,;)]?\s+(to|into|in|inside|under|within)\s+((?:(?:the|an?|my|our)\s+)*)["']?([\w/-]+)["']?(\s+(?:folders?|director(?:y|ies))\b)?`)
+	mlManifestPlaceRe = mustCompileLazy(`(?i)([\w'-]+)[,;)]?\s+(to|into|in|inside|under|within)\s+((?:(?:the|an?|my|our)\s+)*)(current\s+working|[\w/-]+)(\s+(?:folders?|director(?:y|ies))\b)?`)
 	mlPlaceThenRe     = mustCompileLazy(`(?i)^\s*(?:$|[,;(]|(?:as|called|named|with|listing|showing|of|that|and)\b)`)
 	mlToDoRe          = mustCompileLazy(`(?i)^\s+(?:the|an?|me|us|you|my|our|it|them|what|which|where|who|all|each|every|both|how|if)\b`)
-	mlAfterFileRe     = mustCompileLazy(`(?i)^["']?\s+(?:to|into|in|inside|under|within)\s+(?:(?:the|my|our)\s+)*["']?[\w/-]+["']?(?:\s+(?:folder|directory)\b)?`)
+	mlAfterFileRe     = mustCompileLazy(`(?i)^[\x22\x60']?\s+(?:to|into|in|inside|under|within)\s+(?:(?:the|my|our)\s+)*[\x22\x60']?(?:\./)?(?:current\s+working|[\w/-]+)[\x22\x60']?(?:\s+(?:folder|directory)\b)?`)
 	mlManifestHere    = mustCompileLazy(`(?i)\b(?:manifest|file|it|folders)\s+here\b`)
 	mlManifestNameRe  = mustCompileLazy(`(?i)\b(?:(?:called|named|titled)|(?:manifest|file|it)\s+as)\s+(?:(?:an?|the)\s+)?["']?([\w-]+)`)
-	mlHereRe          = mustCompileLazy(`(?i)(?:\b(?:that\s+are\s+|which\s+are\s+)?(?:(?:found|located|sitting|stored)\s+)?(?:in|from)\s+(?:(?:(?:the|my|our)\s+)?current(?:\s+working)?\s+(?:folder|directory)|this\s+(?:folder|directory)|(?:the|my)\s+(?:(?:working|root|main|top|project)\s+)?(?:folder|directory)|here)|\bat\s+the\s+top\s+level|\bhere)\b`)
-	mlManifestHereRe  = mustCompileLazy(`(?i)^(?:(?:the\s+)?(?:current|working|current\s+working)\s+(?:folder|directory)|this\s+(?:folder|directory)|here)$`)
+	mlHereRe          = mustCompileLazy(`(?i)(?:\b(?:that\s+are\s+|which\s+are\s+)?(?:(?:found|located|sitting|stored)\s+)?(?:in|from)\s+(?:(?:(?:the|my|our)\s+)?current(?:\s+working)?\s+(?:folder|directory)|this\s+(?:folder|directory|project|workspace|location|place)|(?:the|my)\s+(?:(?:working|root|main|top|project)\s+)?(?:folder|directory)|here)|\bat\s+the\s+top\s+level|\bhere)\b`)
+	mlManifestHereRe  = mustCompileLazy(`(?i)^(?:(?:(?:the|my|our)\s+)?(?:current|working|current\s+working)\s+(?:folder|directory)|this\s+(?:folder|directory)|here)$`)
+	mlQuotesRe        = mustCompileLazy(`[\x22\x60]|\B'|'\B`)
 	mlEndingInRe      = mustCompileLazy(`(?i)\b(?:(?:that|which)\s+)?(?:ending|ends?)\s+(?:in|with)\b|\b(?:that|which)\s+are\b`)
 	mlSlashedRe       = mustCompileLazy(`[\w.*]+(?:/[\w.*]+)+`)
 	mlIntoRe          = mustCompileLazy(`(?i)\b(?:into|to)\b`)
-	mlThenIntoRe      = mustCompileLazy(`(?i)^["'\x60/]*(?:\s+(?:folder|directory))?\s+(?:over\s+)?(?:into|to)\b`)
-	mlIfMissingRe     = mustCompileLazy(`(?i)\s+(?:if|unless)\s+(?:they|it)\s+(?:(?:don't|do\s+not|doesn't|does\s+not)\s+)?(?:already\s+)?exists?(?:\s+(?:yet|already))?\s*$`)
+	mlFolderEndRe     = mustCompileLazy(`(?i)^["'\x60/]*(?:\s+(?:folder|directory)\b)?`)
+	mlThenIntoRe      = mustCompileLazy(`(?i)^\s+(?:over\s+)?(?:into|to)\b`)
+	mlIfMissingRe     = mustCompileLazy(`(?i)[\s,]+(?:if|unless|when|where)\s+(?:needed|necessary|required|missing|(?:they|it)(?:'re|'s|\s+are|\s+is)\s+(?:missing|not\s+(?:already\s+)?there|already\s+there)|(?:they|it|one)\s+(?:(?:don't|do\s+not|doesn't|does\s+not)\s+)?(?:already\s+)?exists?(?:\s+(?:yet|already))?)\s*$`)
 	mlRestOfRe        = mustCompileLazy(`(?i)\b(?:other|remaining|leftover|rest)\b`)
 	mlFileExtRe       = mustCompileLazy(`^\*?\.([A-Za-z0-9]{1,8})$`)
 	mlFileNameRe      = mustCompileLazy(`^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.[A-Za-z0-9]{1,8}$`)
@@ -450,10 +471,11 @@ func parseFolderRelocations(text, dir1, dir2 string) (steps []folderRelocation, 
 		if strings.TrimSpace(sentence) == "" {
 			continue
 		}
-		if len(steps) > 0 && steps[len(steps)-1].verb == "copy" && strings.TrimSpace(mlKeepOriginalsRe.ReplaceAllString(sentence, "")) == "" {
+		plain := mlPoliteRe.ReplaceAllString(sentence, "")
+		if len(steps) > 0 && steps[len(steps)-1].verb == "copy" && strings.TrimSpace(mlKeepOriginalsRe.ReplaceAllString(plain, "")) == "" {
 			continue
 		}
-		rest := plainRelocation(sentence, dir1, dir2)
+		rest := plainRelocation(mlWantRe.ReplaceAllString(plain, "save $1"), dir1, dir2)
 		if clause := mlFolderClauseRe.FindString(rest); clause != "" && !mlManifestStartRe.MatchString(clause) {
 			rest = rest[len(clause):]
 			// Only the two folders are created, so a third must not go missing.
@@ -494,6 +516,9 @@ func parseFolderRelocations(text, dir1, dir2 string) (steps []folderRelocation, 
 			rest = rest[m[1]:]
 			for more := true; more; {
 				tail := mlJustSaysRe.FindString(rest)
+				if why := mlReasonRe.FindString(rest); tail == "" && !mlOtherActionRe.MatchString(why) && !mlExceptionRe.MatchString(why) && !mlAnyFileRe.MatchString(why) && !mlOnlyRe.MatchString(why) {
+					tail = why
+				}
 				if keep := mlKeepOriginalsRe.FindString(rest); tail == "" && keep != "" {
 					if st.verb == "move" {
 						return nil, "", false // a move cannot also keep the originals
@@ -527,10 +552,14 @@ func plainRelocation(sentence, dir1, dir2 string) string {
 			return sentence
 		}
 		m := re.FindStringSubmatchIndex(sentence)
-		if m != nil && (mlIntoRe.MatchString(sentence[m[2]:m[3]]) || mlThenIntoRe.MatchString(sentence[m[5]:])) {
+		if m == nil {
+			continue
+		}
+		rest := mlFolderEndRe.ReplaceAllString(sentence[m[5]:], "")
+		if mlIntoRe.MatchString(sentence[m[2]:m[3]]) || mlThenIntoRe.MatchString(rest) && !mlJustSaysRe.MatchString(rest) {
 			continue // "move the logs in documents to backups"
 		}
-		if m != nil && !strings.Contains(strings.ToLower(sentence[m[2]:m[3]]), "manifest") {
+		if !strings.Contains(strings.ToLower(sentence[m[2]:m[3]]), "manifest") {
 			sentence = sentence[:m[0]] + as[0] + sentence[m[2]:m[3]] + " into " + sentence[m[4]:]
 		}
 	}
@@ -568,7 +597,9 @@ func isManifestClause(text string) bool {
 	after := ""
 	if at := mlAnyFileRe.FindStringIndex(text); at != nil {
 		after = text[at[1]:]
-		after = after[len(mlAfterFileRe.FindString(after)):] // see manifestPath
+		if !mlAboutManifestRe.MatchString(after) {
+			after = after[len(mlAfterFileRe.FindString(after)):] // see manifestPath
+		}
 	}
 	if mlDoingRe.MatchString(mlMovedFirstRe.ReplaceAllString(words, " ")) {
 		return false
@@ -593,8 +624,8 @@ func relocationPatterns(what string) ([]string, bool) {
 			out = append(out, fmt.Sprintf("%q", pattern))
 		}
 	}
-	what = mlEndingInRe.ReplaceAllString(mlHereRe.ReplaceAllString(what, " "), " with ") // any other place is an unknown word
-	what = mlSlashedRe.ReplaceAllStringFunc(what, func(types string) string {            // "CSV/JSON files"
+	what = mlEndingInRe.ReplaceAllString(mlFoundRe.ReplaceAllString(mlHereRe.ReplaceAllString(what, " "), " "), " with ") // any other place is an unknown word
+	what = mlSlashedRe.ReplaceAllStringFunc(what, func(types string) string {                                             // "CSV/JSON files"
 		for _, word := range strings.Split(strings.ToLower(types), "/") {
 			if fileTypeWords[word] == nil && !mlFileExtRe.MatchString(word) {
 				return types
@@ -626,11 +657,12 @@ func relocationPatterns(what string) ([]string, bool) {
 				if exts = types; len(exts) == 0 {
 					return nil, false
 				}
-				has["things"] = has["things"] || strings.HasSuffix(low, "s") && !slices.Contains(types, strings.TrimPrefix(low, "."))
+				has["types"] = has["types"] || strings.HasSuffix(low, "s") && !slices.Contains(types, strings.TrimPrefix(low, "."))
 			case mlFileNameRe.MatchString(word):
 				names = append(names, word)
 			case relocateWords[low] != "":
 				has[relocateWords[low]] = true
+				has["an"] = has["an"] || low == "a" || low == "an"
 			case low == "summary" && last == "text": // "text summary files" are any text files
 			default:
 				return nil, false
@@ -649,13 +681,13 @@ func relocationPatterns(what string) ([]string, bool) {
 				add(name)
 			}
 		case exts != nil:
-			if has["one"] && !has["many"] && !has["things"] && !(has["extension"] && !has["thing"]) {
-				if has["thing"] {
+			if has["one"] && !has["many"] && !has["things"] && !has["types"] && !(has["extension"] && !has["thing"]) {
+				if has["thing"] || has["an"] {
 					return nil, false // "the PDF file" does not say which one
 				}
 				single = true
 			}
-			single = single && !has["things"]
+			single = single && !(has["things"] && !has["types"]) // "the PDF and photos" is about one PDF
 			for _, ext := range exts {
 				add("*." + ext)
 				add("*." + strings.ToUpper(ext))
@@ -713,7 +745,7 @@ func manifestPath(clause, dir1, dir2 string) (file string, ok bool) {
 		return "", false
 	}
 	// "named list.txt in documents" says as much as "a manifest in documents".
-	clause = mlAnyFileRe.ReplaceAllString(clause, "manifest")
+	clause = strings.ReplaceAll(mlAnyFileRe.ReplaceAllString(mlQuotesRe.ReplaceAllString(clause, ""), "manifest"), " ./", " ")
 	if m := mlManifestNameRe.FindStringSubmatch(clause); m != nil && file == "" && !manifestFormWords[strings.ToLower(m[1])] {
 		return "", false // "called inventory"
 	}
@@ -758,7 +790,7 @@ func manifestPath(clause, dir1, dir2 string) (file string, ok bool) {
 				return in(dir[:len(place)] + "/"), true
 			}
 		}
-		if to || folder != "" || mlPlaceThenRe.MatchString(rest) {
+		if to || folder != "" || before == "manifest" || before == "file" || before == "it" || before == "folders" || mlPlaceThenRe.MatchString(rest) {
 			return "", false
 		}
 	}
