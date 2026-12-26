@@ -306,6 +306,13 @@ func TestPDFRulesAreNotSplitIntoCells(t *testing.T) {
 	}
 }
 
+func TestPDFTableWithTooManyLinesIsRefused(t *testing.T) {
+	lines := make([]pdfLine, pdfMaxExpanded/pdfRowCost+1)
+	if _, err := pdfTableRows(lines, newPDFBudget()); err == nil {
+		t.Error("read a table past the limit")
+	}
+}
+
 func TestPDFHostileTablesStayBounded(t *testing.T) {
 	page := func(content string) []byte {
 		return pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",

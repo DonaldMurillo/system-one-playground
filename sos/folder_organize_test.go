@@ -272,6 +272,8 @@ func TestEnglishFolderOrganizeAcceptsManifestWordings(t *testing.T) {
 		"Write a manifest to documents/manifest.txt and record all moved files.",
 		"Save a manifest to documents/manifest.txt, grouped by folder.",
 		"Save a manifest to documents/manifest.txt, one line per file.",
+		"Create a manifest of both folders and save to documents/manifest.txt.",
+		"Write a manifest to documents/manifest.txt and list all the files in both folders.",
 		"Save a manifest to documents/manifest.txt and show where each file went.",
 		"Save a manifest to documents/manifest.txt, without deleting the originals.",
 	} {

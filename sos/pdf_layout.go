@@ -419,6 +419,9 @@ type pdfTableLine struct {
 // pdfTableRows turns lines into rows of cells. Placed cells are assigned to
 // columns by position, so an empty cell never shifts the ones after it.
 func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
+	if !budget.spend(pdfRowCost * len(lines)) {
+		return nil, fmt.Errorf("pdf table is too large to read: %d lines", len(lines))
+	}
 	var rows []pdfTableLine
 	split := 0       // most cells delimited text can have made
 	placedWidth := 0 // most cells on a line that owes nothing to pipes
@@ -531,9 +534,8 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 			return lines
 		}
 	}
-	heading := -1  // the band that holds the first full line
-	apart := false // that band also held a row, now split off
-	from := 0      // where the band starts in lines
+	heading := -1 // the band that holds the first full line
+	from := 0     // where the band starts in lines
 	for at, band := range bands {
 		header := 0
 		for header < len(band) && len(band[header].cells) < width {
@@ -553,12 +555,12 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 				}
 				// Rows two line heights apart are never taken for one, so only
 				// closer ones can be as tight as this.
-				if body, _ := pdfRowPitch(lines[from+i:], width); body < 1.25*math.Abs(band[i].y-band[header].y) && body < 2*band[i].size {
+				rest := lines[from+i:]
+				if body, _ := pdfRowPitch(rest, width); body < 1.25*math.Abs(band[i].y-band[header].y) && body < 2*band[i].size && fullPDFLines(rest, width) > 1 {
 					return lines // every row is this close
 				}
 				i = topOfPDFRow(band, header, i)
 				bands = append(bands[:at:at], append([][]pdfLine{band[:i:i], band[i:]}, bands[at+1:]...)...)
-				apart = true
 				break
 			}
 		}
@@ -594,7 +596,7 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 		merged.cells = append([]pdfCell(nil), merged.cells...)
 		var columns []pdfCell // stacked lines share a column when they overlap
 		alike, distinct := comparePDFRows(band)
-		distinct = distinct || at == heading && (apart || rowUnderPDFHeading(band, width))
+		distinct = distinct || at == heading && rowUnderPDFHeading(band, width)
 		for _, l := range band {
 			for _, c := range l.cells {
 				k := -1
@@ -625,6 +627,17 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 		out = append(out, merged)
 	}
 	return out
+}
+
+// fullPDFLines counts the lines that fill every column.
+func fullPDFLines(lines []pdfLine, width int) int {
+	n := 0
+	for _, l := range lines {
+		if len(l.cells) == width {
+			n++
+		}
+	}
+	return n
 }
 
 // topOfPDFRow finds where the first row starts in a band that opens with the

@@ -271,6 +271,8 @@ func TestEnglishPipelineNeverJoinsWithAnOutput(t *testing.T) {
 		"combine and put the rows in software.json, and save a summary to report.docx.",
 		"combine and save software.csv along with software.json and save to report.docx.",
 		"combine and place it in software.json, then save to software.csv.",
+		"combine them, saving to software.csv along with software.json.",
+		"combine them, exporting to software.csv, also software.json.",
 		"combine and leave a copy in software.json, and save a report to report.docx.",
 		"combine them and save the rows in software.json, then write a report called report.docx.",
 	} {
@@ -293,6 +295,25 @@ func TestEnglishPipelineNeverReadsWhatItUpdates(t *testing.T) {
 	}
 	if a, err := analyzeAssisted(src, dir); err == nil && strings.Contains(a.Canonical, `read "software`) {
 		t.Errorf("an output is read:\n%s", a.Canonical)
+	}
+}
+
+// Once the output exists, it could be taken for the source it is named before.
+func TestEnglishFilterNeverSwapsSourceAndOutput(t *testing.T) {
+	const sales = "name,status,amount\nA,paid,3\nB,open,4\n"
+	for _, src := range []string{
+		"To refresh paid.csv, read sales.csv, keep only rows where status is paid, and save to paid.csv.",
+		"To update paid.csv, read sales.csv, keep only the rows where status is paid, and save it to paid.csv.",
+	} {
+		dir := t.TempDir()
+		for _, f := range []string{"", "sales.csv", "paid.csv"} { // before and after the first run
+			if f != "" {
+				_ = os.WriteFile(filepath.Join(dir, f), []byte(sales), 0o644)
+			}
+			if a, err := analyzeAssisted(src+"\n", dir); f != "" && (err != nil || !strings.Contains(a.Canonical, `read "sales.csv"`) || !strings.Contains(a.Canonical, `in "paid.csv"`)) {
+				t.Errorf("%s (after writing %s): %v\n%s", src, f, err, a.Canonical)
+			}
+		}
 	}
 }
 
@@ -335,6 +356,9 @@ func TestEnglishPipelineStillJoinsTwoSources(t *testing.T) {
 		"Export invoices.csv and also accounts.csv, join on AccountID, to joined.csv.",
 		"Merge and export the rows in invoices.csv along with the rows in accounts.csv on AccountID to joined.csv.",
 		"Read invoices.csv, join it to accounts.csv on AccountID, and save to joined.csv.",
+		"Combine and save invoices.csv with a second file accounts.csv on AccountID to joined.csv.",
+		"Save the rows in invoices.csv and a lookup in accounts.csv, join on AccountID, to joined.csv.",
+		"Combine and export invoices.csv with the 2026 accounts.csv on AccountID to joined.csv.",
 		"Combine and write the invoices in invoices.csv with the accounts in accounts.csv by AccountID as joined.csv.",
 		"Read invoices.csv and accounts.csv, combine them by AccountID, and save to joined.csv.",
 		"Save the rows in invoices.csv, joined with accounts.csv using AccountID, to joined.csv. Join on AccountID.",

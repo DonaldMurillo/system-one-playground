@@ -34,7 +34,7 @@ var (
 	opAndCreateRe    = mustCompileLazy(`(?i)^["']?\s*,?\s+and\s+(?:also\s+)?(?:create|save|export|write|build|generate|produce|to|as|into)\b`)
 	opRefreshRe      = mustCompileLazy(`(?i)(?:^|[.,!?\n]\s*)to\s+(?:refresh|update|rebuild|regenerate|recreate|replace|redo)\s+(?:the\s+)?["']?$`)
 	opListedNextRe   = mustCompileLazy(`(?i)^["']?\s*(?:,\s*and|,|and)\s+(?:(?:also\s+)?to\s+)?` + opNewFileWords + `["']?$`)
-	opSaveVerbRe     = mustCompileLazy(`(?i)\b(?:save|export|write|output|store|dump|put|send|create|make|build|generate|produce|keep\s+(?:it|them|(?:an?|the|another)\s+(?:[a-z]+\s+)?(?:copy|results?|output)))\b`)
+	opSaveVerbRe     = mustCompileLazy(`(?i)\b(?:save|export|write|output|store|dump|put|send|create|make|build|generate|produce|(?:sav|export|writ|outputt|stor|dump|putt|send|creat|mak|build|generat|produc)ing|keep\s+(?:it|them|(?:an?|the|another)\s+(?:[a-z]+\s+)?(?:copy|results?|output)))\b`)
 	opReadingWordRe  = mustCompileLazy(`(?i)\b(?:from|in|of|by|using|with|against|and\s+(?:the|its)|read\w*|open\w*|compar\w*|join\w*|match\w*|merg\w*|combin\w*)\b`)
 	opSentenceRe     = mustCompileLazy(`^(?:[^.!?\n]|\.\w)*`)
 	opFileNounRe     = mustCompileLazy(`(?i)\b(?:files?|sources?|datasets?|inputs?|spreadsheets?|workbooks?|sheets?|documents?|reports?|decks?|presentations?|lists?|tables?|exports?|data|csv|json|excel)\b`)
@@ -50,7 +50,7 @@ var (
 	opNotListedRe  = mustCompileLazy(`(?i)\b(?:it|them|also|an?|cop(?:y|ies)|along|as|into|save\w*|export\w*|writ\w+|output|put|store|dump|send|convert|turn|create|make|build|generate|produce|keep|sort|filter|take|then|update|refresh)\b`)
 	// "save a.csv along with b.csv ... to c.csv" reads both.
 	opSaveFileRe  = mustCompileLazy(`(?i)\b(?:save|export|write|output|store|dump|put|send)\s+(?:the\s+)?(?:files?\s+)?["']?$`)
-	opLooseListRe = mustCompileLazy(`(?i)^["']?\s*,?\s*(?:(?:and|plus|with|&|also|along\s+with|together\s+with|as\s+well\s+as|alongside|then)\s+){1,2}(?:(?:an?|the|another)\s+)?(?:[a-z]+\s+){0,3}["']?$`)
+	opLooseListRe = mustCompileLazy(`(?i)^["']?\s*,?\s*(?:(?:and|plus|with|&|also|along\s+with|together\s+with|as\s+well\s+as|alongside|then)\s+){1,2}(?:(?:an?|the|another)\s+)?(?:[\w-]+\s+){0,3}["']?$`)
 	opLooseStopRe = mustCompileLazy(`(?i)\b(?:cop(?:y|ies)|to|into|save\w*|export\w*|writ\w+|output|put|store|dump|send|convert|turn|create|make|build|generate|produce|keep|report|summary)\b`)
 	opOneTargetRe = mustCompileLazy(`(?i)^["']?(?:[^.!?\n;]|\.\w)*?\s(?:to|as|into)\s+` + opNewFileWords + `["']?[\w./-]+\.\w+`)
 	// "place it in a.csv" and "leave a copy in a.csv", but not "join it to a.csv".

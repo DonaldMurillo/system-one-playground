@@ -25,7 +25,7 @@ var (
 	mlManifestStartRe = mustCompileLazy(`(?i)^(?:[\s,;:]|\b(?:and|then|also|next|please|finally|after\s+that|afterwards)\b)*(?:save|write|generate|create|make|produce|build|output|list|record)\b.*\bmanifest\b`)
 	mlSecondStepRe    = mustCompileLazy(`(?i)\S\s+(?:save|write|generate|create|make|produce)\b|(?:,|\b(?:and|then))\s*(?:(?:and|then|also|please)\s+)*(?:print|open|run|show|build)\b`)
 	// "write a manifest and save it to a.txt" is one step, not two.
-	mlSaveItRe = mustCompileLazy(`(?i)\bmanifest\b(.*?),?\s+(?:and|then)\s+(?:then\s+)?(?:save|write|store|put|export|output)\s+(?:it|that|this|the\s+(?:manifest|file|list|result))\b`)
+	mlSaveItRe = mustCompileLazy(`(?i)\bmanifest\b(.*?),?\s+(?:and|then)\s+(?:then\s+)?(?:save|write|store|put|export|output)(?:\s+(?:it|that|this|the\s+(?:manifest|file|list|result))\b|(\s+(?:to|in|into|as)\b))`)
 	// "and show where each file went" is about the manifest; "show the files" is not.
 	mlShowWhereRe = mustCompileLazy(`(?i)\bshow\s+(where|what|which|how)\b`)
 	// "and clear the inbox" or ", sort my files": a step, though one word of it
@@ -468,7 +468,7 @@ func isManifestClause(text string) bool {
 	if !mlManifestStartRe.MatchString(text) || len(mlAnyFileRe.FindAllString(text, 2)) > 1 {
 		return false
 	}
-	text = mlSaveItRe.ReplaceAllString(text, "manifest$1")
+	text = mlSaveItRe.ReplaceAllString(text, "manifest$1$2")
 	text = mlShowWhereRe.ReplaceAllString(text, "noting $1")
 	words := mlAnyFileRe.ReplaceAllString(text, "") // a folder may be called "output"
 	lead := mlManifestLeadRe.FindString(words)

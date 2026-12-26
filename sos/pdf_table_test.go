@@ -243,15 +243,44 @@ func TestPDFWrappedFirstRowBelowACloseHeading(t *testing.T) {
 			var got []string
 			for _, row := range rows {
 				cells := row.(map[string]any)
-				got = append(got, fmt.Sprint(cells["vendor"]))
-				if cells["category"] != "Office" {
-					t.Errorf("heading %v, first row %v: category is %q", heading, first, cells["category"])
+				vendor := cells["vendor"]
+				if vendor == nil {
+					vendor = cells["vendor or payee"]
+				}
+				got = append(got, fmt.Sprint(vendor))
+				if len(cells) != 4 || cells["category"] != "Office" && cells["category of expense"] != "Office" {
+					t.Errorf("heading %v, first row %v: got %v", heading, first, cells)
 				}
 			}
 			if err != nil || !reflect.DeepEqual(got, want) {
 				t.Errorf("heading %v, first row %v: got %q, %v", heading, first, got, err)
 			}
 		}
+	}
+}
+
+func TestPDFWrappedFirstRowOfAShortTable(t *testing.T) {
+	cells := []placedText{{0, 100, "date"}, {100, 100, "vendor"}, {300, 100, "category"}, {420, 100, "amount"},
+		{100, 127, "Figment Design Tools"}, {100, 143, "Greater Boston Ltd"}, {0, 135, "2026-12-02"}, {300, 135, "Office"}, {420, 135, "$9.00"}}
+	second := []placedText{{0, 175, "2026-12-03"}, {100, 175, "Harbor"}, {300, 175, "Office"}, {420, 175, "$9.00"}}
+	for n, all := range [][]placedText{cells, append(cells, second...)} {
+		rows, err := decodePDFTables(skiaTablePDF(all...))
+		if err != nil || len(rows) != n+1 || rows[0].(map[string]any)["vendor"] != "Figment Design Tools Greater Boston Ltd" {
+			t.Errorf("%d rows: got %#v, %v", n+1, rows, err)
+		}
+	}
+}
+
+func TestPDFWrappedHeadingAboveACloseFirstRow(t *testing.T) {
+	cells := []placedText{{0, 100, "invoice"}, {100, 100, "vendor"}, {300, 100, "expense"}, {420, 100, "total"}, {0, 113, "date"}, {300, 113, "category"}}
+	for i, vendor := range []string{"Harbor", "Northwind", "Zeta"} {
+		y := 127 + 33*i
+		cells = append(cells, placedText{0, y, fmt.Sprintf("2026-12-%02d", i+2)}, placedText{100, y, vendor}, placedText{300, y, "Office"}, placedText{420, y, "$9.00"})
+	}
+	rows, err := decodePDFTables(skiaTablePDF(cells...))
+	want := map[string]any{"invoice date": "2026-12-02", "vendor": "Harbor", "expense category": "Office", "total": 9.0}
+	if err != nil || len(rows) != 3 || !reflect.DeepEqual(rows[0], want) {
+		t.Errorf("got %#v, %v", rows, err)
 	}
 }
 

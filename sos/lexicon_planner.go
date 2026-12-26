@@ -605,6 +605,10 @@ func (ctx *lexiconPlanCtx) tryLexiconReadAndFilter(text string, mask NeuralMask,
 		fmt.Sprintf("keep %s where %s", colName, strings.Join(conds, " and ")),
 	}
 	if mSave, hasSave := matchLexiconConcept(norm, "io.save"); hasSave {
+		name := strings.Trim(fileLit, `"`)
+		if at := strings.Index(text, name); at >= 0 && namesOfficeOutput(text, name, at, at+len(name)) {
+			return "", nil, nil, "", false // "to refresh a.csv, read b.csv ... save to a.csv"
+		}
 		dstFile, dstFmt := "", ""
 		for _, lit := range mask.Strings {
 			if lit == fileLit {
