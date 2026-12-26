@@ -27,8 +27,9 @@ type pdfTagCell struct {
 	cols     int // columns and rows the cell spans
 	rows     int
 	isHeader bool
-	id       string // of a heading
-	under    string // the id of the heading the cell says it belongs to
+	ofRow    bool     // a heading of its row, not of a column
+	id       string   // of a heading
+	under    []string // ids of the headings the cell says it belongs to
 }
 
 type pdfTagTable struct {
@@ -144,8 +145,13 @@ func (r *pdfTagReader) cell(body string, isHeader bool) *pdfTagCell {
 		attributes = d.resolve(attributes)
 		c.cols = maxInt(c.cols, minInt(pdfInt(d.value(attributes, "ColSpan")), pdfMaxSpan))
 		c.rows = maxInt(c.rows, minInt(pdfInt(d.value(attributes, "RowSpan")), pdfMaxSpan))
-		if ids := d.resolve(d.value(attributes, "Headers")); c.under == "" && strings.HasPrefix(ids, "[") && d.budget.spend(len(ids)) {
-			pdfArrayEach(ids, func(id string) { c.under = pdfTagID(id) }) // the last is the closest
+		c.ofRow = c.ofRow || pdfName(d.value(attributes, "Scope")) == "Row"
+		if ids := d.resolve(d.value(attributes, "Headers")); len(c.under) == 0 && strings.HasPrefix(ids, "[") && d.budget.spend(len(ids)) {
+			pdfArrayEach(ids, func(id string) {
+				if d.budget.spend(pdfCellCost) {
+					c.under = append(c.under, pdfTagID(id))
+				}
+			})
 		}
 	}
 	if a := d.resolve(d.value(body, "A")); !strings.HasPrefix(a, "[") {
@@ -282,9 +288,8 @@ func (t *pdfTags) read(table *pdfTagTable, budget *pdfBudget) (pdfTagRows, error
 	var out pdfTagRows
 	layout := t.columns(table, budget)
 	spans := map[int]pdfTagSpan{}
-	reach := 0 // one past the last column with a span
-	type heading struct{ at, cols int }
-	headings := map[string]heading{} // by id
+	reach := 0                             // one past the last column with a span
+	headings := map[string]pdfTagHeading{} // by id
 	var names pdfTagNames
 	titles, atTop := 0, true
 	for n, tagged := range table.rows {
@@ -304,13 +309,13 @@ func (t *pdfTags) read(table *pdfTagTable, budget *pdfBudget) (pdfTagRows, error
 			for s, ok := spans[len(row)]; ok && s.last >= n && add(s.text, true); s, ok = spans[len(row)] {
 			}
 		}
-		places := layout.places(n, spans, budget)
+		places := layout.places(n, tagged, spans, budget)
 		for i, c := range tagged {
 			fromAbove()
 			// Empty cells may be missing, which the heading of the next one shows.
 			// Without one, or with one over several columns, its place does.
 			column := 0
-			if h, ok := headings[c.under]; ok && c.under != "" {
+			if h, ok := pdfColumnHeading(headings, c.under, n); ok {
 				column = h.at
 				if h.cols > 1 && places != nil {
 					column = maxInt(column, places[i])
@@ -322,8 +327,8 @@ func (t *pdfTags) read(table *pdfTagTable, budget *pdfBudget) (pdfTagRows, error
 				fromAbove()
 			}
 			at := len(row)
-			if c.isHeader && c.id != "" {
-				headings[c.id] = heading{at, c.cols}
+			if c.isHeader && !c.ofRow && c.id != "" {
+				headings[c.id] = pdfTagHeading{n, at, c.cols}
 			}
 			cell := layout.cells[n][i]
 			allNamed = allNamed && c.isHeader
@@ -398,7 +403,24 @@ func (t *pdfTags) read(table *pdfTagTable, budget *pdfBudget) (pdfTagRows, error
 	if len(out.rows)*out.width > pdfMaxTableCells {
 		return out, fmt.Errorf("pdf table is too large to read: %d rows of %d columns", len(out.rows), out.width)
 	}
+	if out.top > 0 {
+		out.names = names.widen(out.names, out.rows[out.top:], budget)
+	}
 	return out, budget.err()
+}
+
+// pdfTagHeading is where a heading stands in its table.
+type pdfTagHeading struct{ row, at, cols int }
+
+// pdfColumnHeading finds the heading of the column that a cell in a row is in. A
+// cell lists the headings of its row too, and the closest of each kind last.
+func pdfColumnHeading(headings map[string]pdfTagHeading, ids []string, row int) (pdfTagHeading, bool) {
+	for i := len(ids) - 1; i >= 0; i-- {
+		if h, ok := headings[ids[i]]; ok && ids[i] != "" && h.row != row {
+			return h, true
+		}
+	}
+	return pdfTagHeading{}, false
 }
 
 // repeatsPDFRow reports whether one of rows holds the same text.
@@ -419,16 +441,28 @@ func repeatsPDFRow(rows [][]string, texts []string) bool {
 }
 
 // pdfTagNames puts column names together from several rows of headings: "amount"
-// over "(USD)". A heading over several columns names none of them, unless nothing
-// stands below it.
+// over "(USD)". A heading over several columns names only those that have no name
+// of their own.
 type pdfTagNames struct {
 	parts   []string
+	wide    []pdfWideName
 	grouped bool // a heading reaches over several rows or columns
+}
+
+type pdfWideName struct {
+	at, cols int
+	text     string
 }
 
 func (n *pdfTagNames) add(column int, c *pdfTagCell, text string, budget *pdfBudget) {
 	n.grouped = n.grouped || c.rows > 1 || c.cols > 1
-	if c.cols > 1 || text == "" {
+	if text == "" {
+		return
+	}
+	if c.cols > 1 {
+		if budget.spend(pdfTagCost) {
+			n.wide = append(n.wide, pdfWideName{column, c.cols, text})
+		}
 		return
 	}
 	for len(n.parts) <= column && budget.spend(pdfCellCost) {
@@ -448,6 +482,30 @@ func (n *pdfTagNames) list(last []string) []string {
 	for i, text := range n.parts {
 		if text != "" && i < len(out) {
 			out[i] = text
+		}
+	}
+	return out
+}
+
+// widen names the columns that have text but no name after the closest heading that
+// reaches over them.
+func (n *pdfTagNames) widen(names []string, rows [][]string, budget *pdfBudget) []string {
+	if len(n.wide) == 0 {
+		return names
+	}
+	out := append([]string(nil), names...)
+	used := make([]bool, len(out))
+	for _, row := range rows {
+		for at := 0; at < minInt(len(row), len(out)); at++ {
+			used[at] = used[at] || row[at] != ""
+		}
+	}
+	for i := len(n.wide) - 1; i >= 0; i-- {
+		w := n.wide[i]
+		for at := w.at; at < minInt(w.at+w.cols, len(out)); at++ {
+			if out[at] == "" && used[at] && budget.spend(len(w.text)) {
+				out[at] = w.text
+			}
 		}
 	}
 	return out
@@ -491,11 +549,15 @@ func (t *pdfTags) columns(table *pdfTagTable, budget *pdfBudget) pdfTagLayout {
 	return l
 }
 
-// places returns the columns that the cells of a row stand in when some are
+// places returns the columns that the cells of a row start in when some are
 // missing, which are the empty ones, or nothing when none are.
-func (l pdfTagLayout) places(n int, spans map[int]pdfTagSpan, budget *pdfBudget) []int {
+func (l pdfTagLayout) places(n int, tagged []*pdfTagCell, spans map[int]pdfTagSpan, budget *pdfBudget) []int {
 	cells, width := l.cells[n], len(l.columns)
-	if !l.simple[n] || len(cells) == 0 || len(cells) >= width || !budget.spend((len(cells)+1)*width) {
+	wide := 0
+	for _, c := range tagged {
+		wide += c.cols
+	}
+	if len(cells) == 0 || wide >= width || !budget.spend((len(cells)+1)*width) {
 		return nil
 	}
 	var free []int // columns no cell from above fills
@@ -505,29 +567,46 @@ func (l pdfTagLayout) places(n int, spans map[int]pdfTagSpan, budget *pdfBudget)
 			free, columns = append(free, i), append(columns, column)
 		}
 	}
-	if len(cells) >= len(free) {
+	if wide >= len(free) {
 		return nil
 	}
 	out := make([]int, len(cells))
-	next := 0
+	next, left := 0, wide
 	for i, c := range cells {
-		last := len(free) - (len(cells) - i) // leaves a column for each cell after this one
+		cols := tagged[i].cols
+		last := len(free) - left // leaves room for this cell and those after it
 		if c.text != "" {
-			next += nearestPDFColumn(columns[next:last+1], c)
+			from := columns[next : last+1]
+			if cols > 1 { // compare it with as many columns as it reaches over
+				from = nil
+				for at := next; at <= last; at++ {
+					from = append(from, pdfCell{x0: columns[at].x0, x1: columns[at+cols-1].x1})
+				}
+			}
+			next += nearestPDFColumn(from, c)
 		}
 		out[i] = free[next]
-		next++
+		next += cols
+		left -= cols
 	}
 	return out
 }
 
 // tableRows returns the rows of the document's main table, starting at its column
 // names, or nothing when the tags describe no table with text. Other tables join in
-// only when they go on with it: with the same column names, or with none. When no
-// table has any, those as wide as the main one are read together.
+// only when they go on with it: with the same column names, or with none and as many
+// columns.
 func (t *pdfTags) tableRows(budget *pdfBudget) ([][]string, error) {
-	var tables []pdfTagRows
-	main := -1
+	// A table and what goes on with it.
+	type group struct {
+		names  []string
+		words  bool // the tags say which row has the names, and the next has no values either
+		whole  bool // one of the tables has several rows, or there are names for them
+		tables [][][]string
+		filled int // cells with text; in one table, when there are no names
+	}
+	var groups []*group
+	byNames, byWidth := map[string]*group{}, map[int]*group{} // the latest of each
 	for _, table := range t.tables {
 		if len(table.rows) == 0 {
 			continue
@@ -539,48 +618,63 @@ func (t *pdfTags) tableRows(budget *pdfBudget) ([][]string, error) {
 		if len(read.rows) == 0 || read.width < 2 {
 			continue
 		}
-		tables = append(tables, read)
-		if at := len(tables) - 1; len(read.rows) >= 2 && (main < 0 || read.filled > tables[main].filled) {
-			main = at
-		}
-	}
-	if main < 0 {
-		return nil, nil
-	}
-	// Without tags that say so, the names are the first row that could be some.
-	named := func(table pdfTagRows) (names []string, from int) {
-		if table.top > 0 {
-			return table.names, table.top
-		}
-		if at, _ := detectTabularHeaderRow(table.rows); at == 0 || pdfRowOfNames(table.rows[at]) {
-			return table.rows[at], at + 1
-		}
-		return table.rows[0], 1
-	}
-	unnamed := func(table pdfTagRows) bool {
-		names, _ := named(table)
-		return table.width == tables[main].width && table.top == 0 && !pdfRowOfNames(names)
-	}
-	if unnamed(tables[main]) {
-		var out [][]string
-		for _, table := range tables {
-			if unnamed(table) {
-				out = append(out, table.rows...)
+		// Without tags that say so, the names are the first row that could be some.
+		names, from := read.names, read.top
+		if from == 0 {
+			at, _ := detectTabularHeaderRow(read.rows)
+			if at > 0 && !pdfRowOfNames(read.rows[at]) {
+				at = 0
+			}
+			if pdfRowOfNames(read.rows[at]) {
+				names, from = read.rows[at], at+1
 			}
 		}
-		return out, nil
-	}
-	names, _ := named(tables[main])
-	out := [][]string{names}
-	for i, table := range tables {
-		own, from := named(table)
-		same := strings.EqualFold(strings.Join(own, "|"), strings.Join(names, "|"))
-		switch {
-		case i == main || same:
-			out = append(out, table.rows[from:]...)
-		case i > main && unnamed(table):
-			out = append(out, table.rows...)
+		for _, name := range names {
+			if !budget.spend(2 * (len(name) + 1)) {
+				return nil, budget.err()
+			}
 		}
+		key := strings.ToLower(strings.Join(names, "|"))
+		in := byWidth[read.width]
+		if same := byNames[key]; from > 0 && same != nil {
+			in = same
+		} else if from > 0 && read.top == 0 && in != nil && in.words {
+			from = 0 // words alone could be names, but the table above has such rows
+		} else if from > 0 {
+			in = nil
+		}
+		if in == nil {
+			in = &group{names: names}
+			groups = append(groups, in)
+			in.words = read.top > 0 && pdfRowOfNames(read.rows[from])
+			if names != nil {
+				byNames[key] = in
+			}
+		}
+		byWidth[read.width] = in
+		in.tables = append(in.tables, read.rows[from:])
+		in.whole = in.whole || len(read.rows) >= 2 || in.names != nil && len(in.tables) > 1
+		if in.names != nil {
+			in.filled += read.filled
+		} else {
+			in.filled = maxInt(in.filled, read.filled)
+		}
+	}
+	var main *group
+	for _, g := range groups {
+		if g.whole && (main == nil || g.filled > main.filled) {
+			main = g
+		}
+	}
+	if main == nil {
+		return nil, nil
+	}
+	var out [][]string
+	if main.names != nil {
+		out = append(out, main.names)
+	}
+	for _, rows := range main.tables {
+		out = append(out, rows...)
 	}
 	return out, nil
 }

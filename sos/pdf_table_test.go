@@ -404,6 +404,15 @@ func TestPDFLinesNearATableDrawnCellByCell(t *testing.T) {
 	if got := fmt.Sprint(rows); err != nil || got != "[map[amount:9 date:2026-12-01 vendor:Figment Design Tools Ltd] map[amount:8 date:2026-12-02 vendor:Harbor] map[amount:7 date:2026-12-03 vendor:Zeta]]" {
 		t.Errorf("got %s, %v", got, err)
 	}
+	// Page numbers about as close to the table as its rows, above names written again.
+	first[len(first)-1] = placedText{0, 210, "Page 1 of 2"}
+	second = append([]placedText{{0, 40, "Statement"}, {0, 65, "Page 2 of 2"}, {0, 100, "date"}, {150, 100, "vendor"}, {350, 100, "amount"}},
+		placedText{0, 133, "2026-12-03"}, placedText{150, 133, "Zeta"}, placedText{350, 133, "$7.00"})
+	rows, err = decodePDFTables(pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 4 0 R] >>",
+		"<< /Type /Page /Contents 5 0 R >>", "<< /Type /Page /Contents 6 0 R >>", pdfStream("", skiaPage(first...)), pdfStream("", skiaPage(second...))))
+	if got := fmt.Sprint(rows); err != nil || got != "[map[amount:9 date:2026-12-01 vendor:Figment Design Tools Ltd] map[amount:8 date:2026-12-02 vendor:Harbor] map[amount:7 date:2026-12-03 vendor:Zeta]]" {
+		t.Errorf("got %s, %v", got, err)
+	}
 }
 
 func TestPDFNameThatStartsWithADigitWraps(t *testing.T) {

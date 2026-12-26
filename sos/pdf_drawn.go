@@ -2,6 +2,7 @@ package sos
 
 import (
 	"math"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -212,6 +213,14 @@ func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) [][]pdfDrawnCell {
 		}
 		return len(note) < width && pdfDrawnGap(note, row) > most
 	}
+	names := func(row []pdfDrawnCell) bool {
+		for i, c := range row {
+			if len(row) != width || c.text != rows[0][i].text {
+				return false
+			}
+		}
+		return true
+	}
 	var out [][]pdfDrawnCell
 	for from := 0; from < len(rows); {
 		to := from + 1
@@ -219,8 +228,18 @@ func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) [][]pdfDrawnCell {
 			to++
 		}
 		page := rows[from:to]
-		for len(page) > 1 && far(page[len(page)-1], page[len(page)-2]) {
+		for len(page) > 1 && (isPDFPageNumber(page[len(page)-1]) || far(page[len(page)-1], page[len(page)-2])) {
 			page = page[:len(page)-1]
+		}
+		if len(page) > 1 && isPDFPageNumber(page[0]) {
+			page = page[1:]
+		}
+		// Nothing of the table comes before its names on a page.
+		for i := 0; i < minInt(4, len(page)) && len(page[i]) < width; i++ {
+			if i+1 < len(page) && names(page[i+1]) {
+				page = page[i+1:]
+				break
+			}
 		}
 		for len(page) > 1 && far(page[0], page[1]) {
 			page = page[1:]
@@ -228,6 +247,12 @@ func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) [][]pdfDrawnCell {
 		out, from = append(out, page...), to
 	}
 	return out
+}
+
+var pdfPageNumberRe = regexp.MustCompile(`(?i)^(?:page \d{1,5}(?: (?:of|/) \d{1,5})?|\d{1,5} (?:of|/) \d{1,5})$`)
+
+func isPDFPageNumber(row []pdfDrawnCell) bool {
+	return len(row) == 1 && len(row[0].text) < 32 && pdfPageNumberRe.MatchString(row[0].text)
 }
 
 // pdfDrawnBelow reports whether a row stands clear of the one before it.

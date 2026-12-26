@@ -220,6 +220,65 @@ func TestPDFTagsWithEmptyCellsAmongLongOnes(t *testing.T) {
 	}
 }
 
+// Some programs write a table that goes on over several pages as a table on each.
+func TestPDFTagsWithATableForEachPage(t *testing.T) {
+	row := func(day int, vendor, amount string) []taggedCell {
+		return taggedRow("TD", day, fmt.Sprintf("2026-12-0%d", day), vendor, amount)
+	}
+	names := taggedRow("TH", 0, "date", "vendor", "amount")
+	people := func(line int, name, role string) []taggedCell { return taggedRow("TD", line, name, role) }
+	for name, tc := range map[string]struct {
+		tables [][][]taggedCell
+		want   string
+	}{
+		"more rows on the second": {[][][]taggedCell{{names, row(1, "Acme", "$1"), row(2, "Zeta", "$2")}, {row(3, "Harbor", "$3"), row(4, "Acme", "$4"), row(5, "Zeta", "$5"), row(6, "Harbor", "$6")}},
+			"[map[amount:1 date:2026-12-01 vendor:Acme] map[amount:2 date:2026-12-02 vendor:Zeta] map[amount:3 date:2026-12-03 vendor:Harbor] map[amount:4 date:2026-12-04 vendor:Acme] map[amount:5 date:2026-12-05 vendor:Zeta] map[amount:6 date:2026-12-06 vendor:Harbor]]"},
+		"names on the first and third": {[][][]taggedCell{{names, row(1, "Acme", "$1")}, {row(2, "Zeta", "$2")}, {names, row(3, "Harbor", "$3"), row(4, "Acme", "$4"), row(5, "Zeta", "$5")}},
+			"[map[amount:1 date:2026-12-01 vendor:Acme] map[amount:2 date:2026-12-02 vendor:Zeta] map[amount:3 date:2026-12-03 vendor:Harbor] map[amount:4 date:2026-12-04 vendor:Acme] map[amount:5 date:2026-12-05 vendor:Zeta]]"},
+		"words alone": {[][][]taggedCell{{taggedRow("TH", 0, "name", "role"), people(1, "Ann", "Lead")}, {people(2, "Bo", "Cook"), people(3, "Cy", "Clerk")}},
+			"[map[name:Ann role:Lead] map[name:Bo role:Cook] map[name:Cy role:Clerk]]"},
+		"another table with plain names": {[][][]taggedCell{{names, row(1, "Acme", "$1")}, {taggedRow("TD", 5, "team", "lead", "budget"), taggedRow("TD", 6, "Sales", "Ann", "$7"), taggedRow("TD", 7, "Support", "Bo", "$8")}},
+			"[map[budget:7 lead:Ann team:Sales] map[budget:8 lead:Bo team:Support]]"},
+	} {
+		if got := fmt.Sprint(taggedVendors(t, taggedPDF(tc.tables...))); got != tc.want {
+			t.Errorf("%s: got %s", name, got)
+		}
+	}
+}
+
+func TestPDFTagsWithHeadingsOfRows(t *testing.T) {
+	th := func(line int, texts ...string) []taggedCell { return taggedRow("TH", line, texts...) }
+	td := func(line int, texts ...string) []taggedCell { return taggedRow("TD", line, texts...) }
+	side := func(line int, text, id string) taggedCell { return th(line, text+"|/Scope /Row /ID ("+id+")")[0] }
+	years := th(0, "-", "2025|/Scope /Column /ID (a)", "2026|/Scope /Column /ID (b)")
+	for name, tc := range map[string]struct {
+		table [][]taggedCell
+		want  string
+	}{
+		"beside an empty cell": {[][]taggedCell{th(0, "item|/Scope /Column /ID (i)", "2025|/Scope /Column /ID (a)", "2026|/Scope /Column /ID (b)"),
+			append([]taggedCell{side(1, "Rent", "r")}, td(1, "-", "-", "$9|/Headers [(b) (r)]")...), append([]taggedCell{side(2, "Power", "s")}, td(2, "-", "$7|/Headers [(a) (s)]", "$8|/Headers [(b) (s)]")...)},
+			"[map[2025: 2026:9 item:Rent] map[2025:7 2026:8 item:Power]]"},
+		"no name above them": {[][]taggedCell{years, td(1, "Rent", "$1|/Headers [(a)]", "$2|/Headers [(b)]"), td(2, "Power", "-", "$4|/Headers [(b)]")}, "[map[2025:1 2026:2] map[2025: 2026:4]]"},
+		"groups, no name above them": {[][]taggedCell{th(0, "-", "2025|/ColSpan 2", "-", "2026|/ColSpan 2"), th(1, "-", "plan", "real", "plan", "real"), td(2, "Rent", "$1", "$2", "$3", "$4"), td(3, "Power", "$5", "$6", "-", "$8")},
+			"[map[plan:1 plan_2:3 real:2 real_2:4] map[plan:5 plan_2: real:6 real_2:8]]"},
+		"one name over two columns":     {[][]taggedCell{th(0, "item", "amount|/ColSpan 2"), td(1, "Rent", "$1", "$2"), td(2, "Power", "$3", "$4")}, "[map[amount:1 amount_2:2 item:Rent] map[amount:3 amount_2:4 item:Power]]"},
+		"one name over an empty column": {[][]taggedCell{th(0, "item", "amount|/ColSpan 2"), td(1, "Rent", "$1", ""), td(2, "Power", "$3", "")}, "[map[amount:1 item:Rent] map[amount:3 item:Power]]"},
+	} {
+		if got := fmt.Sprint(taggedVendors(t, taggedPDF(tc.table))); got != tc.want {
+			t.Errorf("%s: got %s", name, got)
+		}
+	}
+}
+
+// Word says more about marked text than its number.
+func TestPDFMarkedTextWithOtherProperties(t *testing.T) {
+	raw := string(taggedPDF([][]taggedCell{taggedRow("TH", 0, "date", "vendor"), taggedRow("TD", 1, "2026-12-01", "Harbor")}))
+	raw = strings.Replace(raw, "/P <</MCID 3 >>BDC", "/P <</MCID 3 /ReversedChars true /Lang null >>BDC", 1)
+	if got := fmt.Sprint(taggedVendors(t, []byte(raw))); got != "[map[date:2026-12-01 vendor:Harbor]]" {
+		t.Errorf("got %s", got)
+	}
+}
+
 func TestPDFTagsNamedInHex(t *testing.T) {
 	names := []taggedCell{{"/S /TH /ID <61>", 50, 700, []string{"date"}}, {"/S /TH /ID <6 2>", 150, 700, []string{"vendor"}}, {"/ID <63>/S /TH", 250, 700, []string{"amount"}}}
 	for _, heading := range []string{"[<63>]", "[<61> <63>]", "[(c)]"} {
@@ -276,6 +335,16 @@ func TestPDFMacRomanText(t *testing.T) {
 	}
 }
 
+// "É’" in Windows Latin-1 is the UTF-8 of another letter.
+func TestPDFWindowsQuotesAfterCapitals(t *testing.T) {
+	font := "/Font << /F1 << /Type /Font /Subtype /TrueType /Encoding /WinAnsiEncoding >> >>"
+	for text, want := range map[string]string{"NESTL\\311\\222s CAF\\311\\227Open": "NESTLÉ’s CAFÉ—Open", "Café – 5 €": "Café – 5 €"} {
+		if got, err := decodePDF(onePagePDF("BT /F1 12 Tf 50 700 Td ("+text+") Tj ET", font)); err != nil || got != want {
+			t.Errorf("got %q, %v", got, err)
+		}
+	}
+}
+
 func TestPDFHostileTagsStayBounded(t *testing.T) {
 	many := strings.Repeat
 	tree := func(root string, more ...string) []byte {
@@ -297,6 +366,9 @@ func TestPDFHostileTagsStayBounded(t *testing.T) {
 		"a long cell over many rows": pdfWith("<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 5 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>", "<< /Type /Page /Contents 4 0 R >>",
 			pdfDeflated("", "/P << /MCID 0 >> BDC BT /F1 12 Tf 10 700 Td ("+many("A", 5<<20)+") Tj ET EMC\n/P << /MCID 1 >> BDC BT /F1 12 Tf 10 600 Td (b) Tj ET EMC\n"),
 			"<< /K << /S /Table /K [<< /S /TR /K [<< /S /TD /Pg 3 0 R /K 1 >> << /S /TD /A << /RowSpan 1000 >> /Pg 3 0 R /K 0 >>] >> "+many("<< /S /TR /K [<< /S /TD /Pg 3 0 R /K 1 >>] >> ", 999)+"] >> >>"),
+		"many small tables":        tree("<< /K [" + many("<< /S /Table /K [<< /S /TR /K [<< /S /TD /Pg 3 0 R /K 0 >> << /S /TD >>] >>] >> ", 60000) + "] >>"),
+		"cells with many headings": tree("<< /K << /S /Table /K ["+many("<< /S /TR /K ["+many("<< /S /TD /A << /Headers 6 0 R >> >> ", 10)+"] >> ", 20000)+"] >> >>", "["+many("()", 20000)+"]"),
+		"many wide names":          tree("<< /K << /S /Table /K [" + many("<< /S /TR /K [<< /S /TH /A << /ColSpan 1000 >> /Pg 3 0 R /K 0 >> << /S /TH >>] >> ", 2000) + many("<< /S /TR /K [<< /S /TD /Pg 3 0 R /K 0 >>] >> ", 2000) + "] >> >>"),
 		"hex strings never closed": tree("<< /K << /S /Table /K [<< /S /TR /K [" + many("<< /S /TD /A << /Headers ["+many("< ", 50000)+"] >> >> ", 20) + "] >>] >> >>"),
 		"marked text never closed": onePagePDF(many("/P << /MCID 1 >> BDC ", 200000)+"BT /F1 12 Tf (x) Tj ET", ""),
 	} {

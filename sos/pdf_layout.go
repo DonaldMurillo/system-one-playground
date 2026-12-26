@@ -345,7 +345,7 @@ func scanPDFOperators(stream []byte, budget *pdfBudget, fn func(op string, args 
 				i++
 			}
 			tok := string(stream[start:i])
-			if c == '/' || c == '+' || c == '-' || c == '.' || (c >= '0' && c <= '9') {
+			if c == '/' || c == '+' || c == '-' || c == '.' || (c >= '0' && c <= '9') || tok == "true" || tok == "false" || tok == "null" {
 				args = append(args, pdfOperand{tok: tok})
 				continue
 			}
