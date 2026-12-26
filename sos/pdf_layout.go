@@ -543,8 +543,12 @@ func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 		if !budget.spend(len(r.cells) * len(cols)) {
 			return nil, fmt.Errorf("pdf table is too large to read: %d rows of %d columns", len(rows), len(cols))
 		}
+		cells := r.cells
+		if len(cells) > len(cols) && cells[0].x1 < cols[0].x0 && cells[1].x0 < cols[0].x1 && cells[1].x1 > cols[0].x0 {
+			cells = cells[1:] // the name of a row, below an empty corner
+		}
 		placed := make([]string, len(cols))
-		for _, c := range r.cells {
+		for _, c := range cells {
 			k := nearestPDFColumn(cols, c)
 			if !budget.spend(len(placed[k])) { // copied when text is added to it
 				return nil, budget.err()

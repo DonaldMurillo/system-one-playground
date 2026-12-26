@@ -133,7 +133,7 @@ var (
 	anyFileRe      = mustCompileLazy(`(?i)\bfiles?\b`)
 	namedFileRe    = mustCompileLazy(`(?i)[\w/-][\w./-]*\.[a-z0-9]{1,8}\b`)
 	sentenceEndRe  = mustCompileLazy(`[.!?;](?:\s|$)|\n`)
-	fileAndMoreRe  = mustCompileLazy(`(?i)[\w/-][\w./-]*\.[a-z0-9]{1,8}["']?(?:\s+file)?\s*(?:,\s*and\b|,|\band\b|\bor\b|\bplus\b|&)\s*(?:then\s+)?["']?([\w./-]+)`)
+	fileAndMoreRe  = mustCompileLazy(`(?i)[\w/-][\w./-]*\.[a-z0-9]{1,8}["']?(?:\s+file)?\s*(?:,\s*and\b|,|\band\b|\bor\b|\bplus\b|&)\s*(?:(?:then|just|first|please|next|now|finally|simply|kindly)\b,?\s*)*["']?([\w./-]+)`)
 	anotherThingRe = mustCompileLazy(`(?i)^(?:all\s+|both\s+)?(?:the|my|our|an?|another|this|that|these|those)\s`)
 	partOfTableRe  = mustCompileLazy(`(?i)^[^,]*\b(?:rows?|records?|entries|lines|columns?|data|values?|top|first|last|\w+(?:est|s)\s+(?:by|per|for\s+each))\b`)
 	tableWorkRe    = mustCompileLazy(`(?i)^(?:(?:sort|order|rank|keep|filter|sav|export|writ|stor|remov|drop|exclud|delet|discard|add|group|summari[sz]|total|calculat|comput|count|sum|limit|tak|select|choos|convert|join|merg|combin|chang|turn|put|plac|clean|format|reformat|standardi[sz]|normali[sz]|find|extract|get|pull|pick|renam|replac|round|trim|strip|upper-?cas|lower-?cas|capitali[sz]|split|fill|pars|mark|revers|updat|reorder|dedup|deduplicat|skip|show|fix|set|mak|us|appl|correct|adjust|cast|mov|translat|multipl|divid|subtract|compar|label|tag|flag|highlight|leav|shorten|tidy|narrow|reduc|restrict)[bdglmnprt]?(?:e|es|ed|ing|s|y|ies|ied)?|also|only|with|without|where|when|but|in|by|on|\w{3,}ing)$`)

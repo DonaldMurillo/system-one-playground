@@ -523,7 +523,7 @@ func planTaxOrPercentBatch(text string, mask NeuralMask, norm, dir string) ([]st
 	var schema []string
 	for _, lit := range mask.Strings {
 		f, st := inferFileFormatAndStem(lit)
-		if f != "" && f != "text" && isSafeVarName(st) {
+		if f != "" && f != "text" && isSafeVarName(st) && !namesOutput(text, lit) {
 			if sc := peekLocalFileSchema(dir, lit); len(sc) > 0 {
 				srcLit, srcFmt, srcStem, schema = lit, f, st, sc
 				break
@@ -573,7 +573,7 @@ func planGroupAndCountPerBucket(text string, mask NeuralMask, norm, dir string) 
 	var schema []string
 	for _, lit := range mask.Strings {
 		f, st := inferFileFormatAndStem(lit)
-		if f != "" && f != "text" && isSafeVarName(st) {
+		if f != "" && f != "text" && isSafeVarName(st) && !namesOutput(text, lit) {
 			if sc := peekLocalFileSchema(dir, lit); len(sc) > 0 {
 				srcLit, srcFmt, srcStem, schema = lit, f, st, sc
 				break
@@ -932,7 +932,7 @@ func planCLIOptionWorkflow(text string, mask NeuralMask, norm, dir string) ([]st
 		if f == "" || !isSafeVarName(st) {
 			continue
 		}
-		if srcLit == "" && f != "text" {
+		if srcLit == "" && f != "text" && !namesOutput(text, lit) {
 			if sc := peekLocalFileSchema(dir, lit); len(sc) > 0 {
 				srcLit, srcFmt, srcStem, schema = lit, f, st, sc
 				continue
@@ -998,7 +998,7 @@ func planLocalJSONLHistoryWorkflow(text string, mask NeuralMask, norm, dir strin
 			histLit = lit
 			continue
 		}
-		if srcLit == "" && f != "text" {
+		if srcLit == "" && f != "text" && !namesOutput(text, lit) {
 			if sc := peekLocalFileSchema(dir, lit); len(sc) > 0 {
 				srcLit, srcFmt, srcStem, schema = lit, f, st, sc
 			}
@@ -1087,7 +1087,7 @@ func planDeduplicateWorkflow(text string, mask NeuralMask, norm, dir string) ([]
 		if f == "" || !isSafeVarName(st) {
 			continue
 		}
-		if srcLit == "" && f != "text" {
+		if srcLit == "" && f != "text" && !namesOutput(text, lit) {
 			if sc := peekLocalFileSchema(dir, lit); len(sc) > 0 {
 				srcLit, srcFmt, srcStem, schema = lit, f, st, sc
 				continue

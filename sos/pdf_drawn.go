@@ -4,6 +4,7 @@ import (
 	"math"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -122,7 +123,14 @@ func (d *pdfDrawn) rows() [][]string {
 }
 
 func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
-	rows = d.withoutFooters(rows)
+	rows = d.withoutPageNotes(rows)
+	width = 0
+	for _, row := range rows {
+		width = maxInt(width, len(row))
+	}
+	if width < 2 {
+		return nil
+	}
 	start, end := -1, 0
 	columns := make([]pdfCell, width)
 	for at, row := range rows {
@@ -199,30 +207,79 @@ func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 	return out
 }
 
-// withoutFooters leaves out a page number beside other text at the end of each page,
-// and what is below it, wherever they stand. In a table where other rows name pages
-// too, such as a table of contents, it is a row.
-func (d *pdfDrawn) withoutFooters(rows [][]pdfDrawnCell) [][]pdfDrawnCell {
+// withoutPageNotes leaves out the headers and footers of the pages, such as "Acme Corp |
+// December 2026" above the names of the columns or "Confidential | Page 1 of 2" below
+// the last row, wherever their cells stand.
+func (d *pdfDrawn) withoutPageNotes(rows [][]pdfDrawnCell) [][]pdfDrawnCell {
+	var gaps []float64
+	for i := 1; i < len(rows); i++ {
+		if a, b := rows[i-1], rows[i]; len(a) > 1 && len(a) == len(b) && a[0].page == b[0].page {
+			gaps = append(gaps, pdfDrawnGap(a, b))
+		}
+	}
+	if len(gaps) == 0 {
+		return rows
+	}
+	sort.Float64s(gaps)
+	usual := gaps[(len(gaps)-1)/2]
+	numbers := pdfNumberColumns(rows)
+	repeated := repeatedPDFRows(rows)
 	var out, notes [][]pdfDrawnCell
+	before, titles := map[string]bool{}, map[string]bool{} // rows left out on earlier pages
+	note := func(some [][]pdfDrawnCell) {
+		for _, row := range some {
+			if len(row) > 1 {
+				notes = append(notes, row)
+				if key := pdfRowPlace(row, 1); key != "" {
+					before[key] = true
+				}
+			}
+		}
+	}
 	for from := 0; from < len(rows); {
 		to := from + 1
 		for to < len(rows) && rows[to][0].page == rows[from][0].page {
 			to++
 		}
-		end := to
-		for at := to - 1; at > from && at >= to-3; at-- {
-			if len(rows[at]) > 1 {
-				if isPDFPageNumber(rows[at]) {
-					notes, end = append(notes, rows[at]), at
+		page := rows[from:to]
+		if n := pdfTitleRows(page, titles, repeated, usual); n > 0 {
+			for _, row := range page[:n] {
+				if key := pdfRowText(row); key != "" {
+					titles[key] = true
 				}
-				break
+			}
+			note(page[:n])
+			page = page[n:]
+		}
+		for at, left := len(page)-1, 3; at > 0 && at >= len(page)-3 && left > 0; at-- { // some draw the header last
+			row, gap := page[at], pdfDrawnGap(page[at-1], page[at])
+			if len(row) == 1 {
+				continue
+			}
+			numbered := pdfCountsPages(row) && !pdfCountsPages(page[at-1])
+			place := pdfRowPlace(row, 1)
+			above := (row[0].top-page[0][0].top)*(page[at-1][0].top-page[0][0].top) < 0 // drawn last, at the top
+			apart := false                                                              // the only row below a wide gap, with no number of the table
+			if len(numbers) > 0 {
+				apart = gap > 2.5*usual && !pdfHasNumberIn(row, numbers)
+			} else {
+				apart = gap > 4*usual
+			}
+			for _, below := range page[at+1:] {
+				apart = apart && len(below) == 1
+			}
+			if isPDFPageNumber(row) && !isPDFPageNumber(page[at-1]) || numbered && gap >= usual || apart || (repeated[place] || before[place] || above) && !pdfHasNumberIn(row, numbers) {
+				note(page[at:])
+				page = page[:at]
+				at = len(page)
+				left--
 			}
 		}
-		out, from = append(out, rows[from:end]...), to
+		out, from = append(out, page...), to
 	}
 	for _, row := range out {
 		if len(row) > 1 && isPDFPageNumber(row) {
-			return rows
+			return rows // a table of contents, where such a row is one of many
 		}
 	}
 	if len(out) < 2 {
@@ -230,6 +287,198 @@ func (d *pdfDrawn) withoutFooters(rows [][]pdfDrawnCell) [][]pdfDrawnCell {
 	}
 	d.notes = notes
 	return out
+}
+
+// pdfTitleRows returns how many rows at the top of a page stand above the names of
+// the columns, hold a page number, or were left out on an earlier page.
+func pdfTitleRows(page [][]pdfDrawnCell, titles, repeated map[string]bool, usual float64) int {
+	n := 0
+	for i := 0; i < minInt(4, len(page)-1); i++ {
+		if len(page[i]) == 1 {
+			continue
+		}
+		known := titles[pdfRowText(page[i])] || isPDFPageNumber(page[i]) && !isPDFPageNumber(page[i+1])
+		if repeated[pdfRowPlace(page[i], 0)] { // the names of the columns may be as well
+			known = known || pdfDrawnGap(page[i], page[i+1]) > 2.5*usual && !namesPDFColumns(page[i], page[i+1:])
+			for _, c := range page[i] {
+				known = known || isPDFValue(c.text)
+			}
+		}
+		if !known {
+			break
+		}
+		n = i + 1
+	}
+	for at := n; at < minInt(6, len(page)-1); at++ {
+		if !namesPDFColumns(page[at], page[at+1:]) {
+			continue
+		}
+		for i := at - 1; i >= n; i-- {
+			gap := pdfDrawnGap(page[i], page[at])
+			if len(page[i]) > 1 && (gap > 1.4*usual || len(page[i]) < len(page[at]) && gap > 1.15*usual) {
+				return i + 1
+			}
+		}
+		break
+	}
+	return n
+}
+
+// repeatedPDFRows returns the first and last rows of several cells that say the same
+// in the same place on more than one page.
+func repeatedPDFRows(rows [][]pdfDrawnCell) map[string]bool {
+	seen, repeated := map[string]int{}, map[string]bool{}
+	for from := 0; from < len(rows); {
+		to := from + 1
+		for to < len(rows) && rows[to][0].page == rows[from][0].page {
+			to++
+		}
+		first, last := from, to-1
+		for first < last && len(rows[first]) == 1 {
+			first++
+		}
+		for first < last && len(rows[last]) == 1 {
+			last--
+		}
+		for end, at := range []int{first, last} {
+			if len(rows[at]) == 1 || len(rows[at]) > 8 {
+				continue
+			}
+			key, page := pdfRowPlace(rows[at], end), rows[at][0].page+1
+			if other := seen[key]; other > 0 && other != page {
+				repeated[key] = true
+			}
+			seen[key] = page
+		}
+		from = to
+	}
+	return repeated
+}
+
+// pdfRowPlace tells rows apart by what they say and where they stand, at the start
+// (0) or the end (1) of a page. Rows of many cells have no such name.
+func pdfRowPlace(row []pdfDrawnCell, end int) string {
+	text := pdfRowText(row)
+	if text == "" {
+		return ""
+	}
+	return strconv.Itoa(end) + " " + strconv.Itoa(int(math.Round(row[0].top))) + text
+}
+
+func pdfRowText(row []pdfDrawnCell) string {
+	if len(row) > 8 {
+		return ""
+	}
+	var b strings.Builder
+	for _, c := range row {
+		b.WriteByte(0)
+		b.WriteString(c.text[:minInt(len(c.text), 200)])
+	}
+	return b.String()
+}
+
+// namesPDFColumns reports whether a row holds words alone where the rows below it
+// hold numbers or dates.
+func namesPDFColumns(row []pdfDrawnCell, below [][]pdfDrawnCell) bool {
+	if len(row) < 2 {
+		return false
+	}
+	for _, c := range row {
+		if isPDFValue(c.text) && !pdfYearRe.MatchString(c.text) || pdfPageNumberRe.MatchString(c.text) {
+			return false
+		}
+	}
+	for _, next := range below[:minInt(3, len(below))] {
+		if len(next) != len(row) {
+			continue
+		}
+		for _, c := range next {
+			if isPDFValue(c.text) && !pdfYearRe.MatchString(c.text) {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// pdfNumberColumns returns where the columns that hold numbers stand: the places
+// that at least a third of the rows, and two of them, have a number in.
+func pdfNumberColumns(rows [][]pdfDrawnCell) []pdfCell {
+	var columns []pdfCell
+	var counts []int
+	several := 0
+	for _, row := range rows[:minInt(len(rows), 200)] {
+		if len(row) < 2 {
+			continue
+		}
+		several++
+	next:
+		for _, c := range row {
+			if _, ok := parseOfficeNumber(c.text); !ok {
+				continue
+			}
+			for i, col := range columns {
+				if c.x0 < col.x1 && c.x1 > col.x0 {
+					columns[i].x0, columns[i].x1 = math.Min(col.x0, c.x0), math.Max(col.x1, c.x1)
+					counts[i]++
+					continue next
+				}
+			}
+			if len(columns) < 64 {
+				columns, counts = append(columns, c.pdfCell), append(counts, 1)
+			}
+		}
+	}
+	var out []pdfCell
+	for i, col := range columns {
+		if counts[i] >= 2 && 3*counts[i] >= several {
+			out = append(out, col)
+		}
+	}
+	return out
+}
+
+func pdfHasNumberIn(row []pdfDrawnCell, columns []pdfCell) bool {
+	for _, c := range row {
+		if _, ok := parseOfficeNumber(c.text); ok {
+			for _, col := range columns {
+				if c.x0 < col.x1 && c.x1 > col.x0 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+var pdfYearRe = regexp.MustCompile(`^(?:19|20)\d\d$`)
+
+// isPDFValue reports whether a cell holds a number or a date.
+func isPDFValue(text string) bool {
+	_, ok := parseOfficeNumber(text)
+	return ok || text != "" && text[0] >= '0' && text[0] <= '9' && strings.ContainsAny(text, "-/.:")
+}
+
+// pdfCountsPages reports whether a row has the number of its page in it, such as the
+// "1/2" that Chrome writes beside the address.
+func pdfCountsPages(row []pdfDrawnCell) bool {
+	for _, c := range row {
+		if len(c.text) < 16 && pdfPageNumberRe.MatchString(c.text) && strings.HasPrefix(c.text, strconv.Itoa(c.page+1)) && !isDigit(c.text[len(strconv.Itoa(c.page+1)):]) {
+			return true
+		}
+	}
+	return false
+}
+
+func isDigit(text string) bool { return text != "" && text[0] >= '0' && text[0] <= '9' }
+
+func samePDFCells(a, b []pdfDrawnCell) bool {
+	equal := len(a) == len(b)
+	for i := 0; equal && i < len(a); i++ {
+		equal = a[i].text == b[i].text
+	}
+	return equal
 }
 
 // trimPDFPageNotes leaves out short rows at the top or bottom of a page that stand
@@ -254,17 +503,10 @@ func trimPDFPageNotes(rows, above [][]pdfDrawnCell, width int) (out, notes [][]p
 	far := func(note, row []pdfDrawnCell) bool {
 		return len(note) < width && apart(note, row, 1.5)
 	}
-	alike := func(a, b []pdfDrawnCell) bool {
-		equal := len(a) == len(b)
-		for i := 0; equal && i < len(a); i++ {
-			equal = a[i].text == b[i].text
-		}
-		return equal
-	}
-	same := func(a, b []pdfDrawnCell) bool { return len(a) == width && alike(a, b) }
+	same := func(a, b []pdfDrawnCell) bool { return len(a) == width && samePDFCells(a, b) }
 	again := func(row []pdfDrawnCell) bool {
 		for _, a := range above {
-			if alike(a, row) {
+			if samePDFCells(a, row) {
 				return true
 			}
 		}

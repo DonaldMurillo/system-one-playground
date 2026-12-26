@@ -12,7 +12,7 @@ import (
 const opNewFileWords = `(?:(?:an?|the|another)\s+)?(?:new\s+)?(?:(?:[a-z]+\s+){0,3}(?:called|named|titled)\s+|(?:[a-z]+\s+){0,2}(?:file|spreadsheet|workbook|sheet|document|report|deck|presentation|copy|csv|json|excel|pdf|word|html|markdown)\s+)?`
 
 var (
-	opFileMentionRe = mustCompileLazy(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|tsv|xlsx|json|jsonl|html|htm|docx|pptx|pdf|eml|mbox|ics|txt|md))\b`)
+	opFileMentionRe = mustCompileLazy(`(?i)((?:\.{0,2}/|\b)[A-Za-z0-9_.-][A-Za-z0-9_./-]*\.(?:csv|tsv|xlsx|json|jsonl|html|htm|docx|pptx|pdf|eml|mbox|ics|txt|md))\b`)
 	// Text leading up to a save destination: "save it to ", "export as a.csv and ".
 	// The groups are the verb, its object, and the preposition.
 	opSaveTargetRe  = mustCompileLazy(`(?i)\b(sav(?:e|es|ed|ing)|export(?:s|ed|ing)?|writ(?:e|es|ing|ten)|output|convert|turn|put|stored?|dump(?:ed)?|send)\b((?:[^.!?\n]|\.\w)*?)\b(to|as|into|in)\s+(?:` + opNewFileWords + `["']?[\w./-]+\.\w+["']?\s*(?:,\s*(?:and\s+)?|and\s+(?:to\s+)?))*` + opNewFileWords + `["']?$`)
@@ -33,8 +33,12 @@ var (
 	opDirectAfterRe  = mustCompileLazy(`(?i)^["']?\s*(?:$|[.;!?](?:\s|$)|,\s|and\s|from\s|with\s|containing\s)`)
 	opAndCreateRe    = mustCompileLazy(`(?i)^["']?\s*,?\s+and\s+(?:also\s+)?(?:create|save|export|write|build|generate|produce|to|as|into)\b`)
 	// "to refresh a.csv" and "update the totals in a.csv", when more must follow.
-	opRefreshRe     = mustCompileLazy(`(?i)(?:^|[.,!?\n]\s*)(?:please\s+)?(?:to\s+)?(?:refresh|update|rebuild|regenerate|recreate|replace|redo|renew|create|build|generate|make|produce|prepare|get|fill|populate|overwrite|write)\s+((?:[\w-]+\s+){0,7}?)["']?$`)
-	opReadsNextRe   = mustCompileLazy(`(?i)^["']?[^\n]*?\b(?:read|reading|open|opening|load|loading|take|taking|filter|filtering|use|using|from)\s+(?:[\w-]+\s+){0,5}?["']?[\w./-]+\.\w+`)
+	opRefreshRe   = mustCompileLazy(`(?i)(?:^|[.,!?\n]\s*)(?:please\s+)?(?:to\s+)?(?:refresh|update|rebuild|regenerate|recreate|replace|redo|renew|create|build|generate|make|produce|prepare|get|fill|populate|overwrite|write)\s+((?:[\w-]+\s+){0,7}?)["']?$`)
+	opReadsNextRe = mustCompileLazy(`(?i)^["']?[^\n]*?\b(?:read|reading|open|opening|load|loading|take|taking|filter|filtering|use|using|from)\s+(?:[\w-]+\s+){0,5}?["']?[\w./-]+\.\w+`)
+	// "to refresh a.csv, merge b.csv and c.csv" and "to rebuild a.csv, sort b.csv".
+	opPurposeRe     = mustCompileLazy(`(?i)(?:^|[.!?\n]\s*)(?:please\s+)?to\s+[a-z]+\s+(?:[\w-]+\s+){0,7}?["']?$`)
+	opWorksNextRe   = mustCompileLazy(`(?i)^["']?\s*,\s*(?:please\s+)?(?:sort|filter|clean|deduplicate|remove|summari[sz]e|group|total|keep)\s`)
+	opJoinsNextRe   = mustCompileLazy(`(?i)^["']?\s*,\s*(?:please\s+)?(?:join|merge|combine|match|compare|reconcile)\s`)
 	opListedNextRe  = mustCompileLazy(`(?i)^["']?\s*(?:,\s*and|,|and)\s+(?:(?:also\s+)?to\s+)?` + opNewFileWords + `["']?$`)
 	opSaveVerbRe    = mustCompileLazy(`(?i)\b(?:save|export|write|output|store|dump|put|send|create|make|build|generate|produce|(?:sav|export|writ|outputt|stor|dump|putt|send|creat|mak|build|generat|produc)ing|keep\s+(?:it|them|(?:an?|the|another)\s+(?:[a-z]+\s+)?(?:copy|results?|output)))\b`)
 	opReadingWordRe = mustCompileLazy(`(?i)\b(?:from|in|of|by|using|with|against|and\s+(?:the|its)|read\w*|open\w*|compar\w*|join\w*|match\w*|merg\w*|combin\w*)\b`)
@@ -176,11 +180,13 @@ func namesOutputFirst(text string) bool {
 	}
 	start, end := mentions[0][0], mentions[0][1]
 	name := text[start:end]
-	others := false
+	others := map[string]bool{}
 	for _, loc := range mentions[1:] {
-		others = others || text[loc[0]:loc[1]] != name
+		if other := text[loc[0]:loc[1]]; other != name {
+			others[other] = true
+		}
 	}
-	if !others {
+	if len(others) == 0 {
 		return false
 	}
 	if namesOfficeOutput(text, name, start, end) {
@@ -192,7 +198,12 @@ func namesOutputFirst(text string) bool {
 		}
 	}
 	m := opRefreshRe.FindStringSubmatch(text[:start])
-	return m != nil && !opJoiningWordRe.MatchString(m[1]) && opReadsNextRe.MatchString(text[end:])
+	if m == nil || opJoiningWordRe.MatchString(m[1]) {
+		return false
+	}
+	after := text[end:]
+	return opReadsNextRe.MatchString(after) || opPurposeRe.MatchString(text[:start]) &&
+		(opWorksNextRe.MatchString(after) || len(others) > 1 && opJoinsNextRe.MatchString(after))
 }
 
 // namesOutput reports whether a request says somewhere that it saves to a file,
@@ -214,6 +225,10 @@ func namesTextSource(text, name, dir string) bool {
 	name = strings.Trim(name, `"'`)
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".txt", ".md", ".html", ".htm", ".pptx":
+	case ".pdf", ".docx": // these may hold a table
+		if len(peekLocalFileSchema(dir, `"`+name+`"`)) > 0 {
+			return false
+		}
 	default:
 		return false
 	}

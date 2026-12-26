@@ -520,6 +520,73 @@ func TestPDFPageNotesBesideThreeColumns(t *testing.T) {
 	}
 }
 
+// Headers without a colon, and footers that stand between or beside the columns.
+func TestPDFPlainHeadersAndFooters(t *testing.T) {
+	three := [][]placedText{{{0, 100, "date"}, {120, 100, "vendor"}, {350, 100, "amount"}}, {{0, 133, "2026-12-01"}, {120, 133, "Figment"}, {350, 133, "$9.00"}},
+		{{0, 166, "2026-12-02"}, {120, 166, "Harbor"}, {350, 166, "$8.00"}}, {{0, 100, "2026-12-03"}, {120, 100, "Zeta"}, {350, 100, "$7.00"}}}
+	two := [][]placedText{{{0, 100, "vendor"}, {350, 100, "amount"}}, {{0, 133, "Figment Design Tools Ltd"}, {350, 133, "$9.00"}},
+		{{0, 166, "Harbor"}, {350, 166, "$8.00"}}, {{0, 100, "Zeta"}, {350, 100, "$7.00"}}}
+	wants := []string{"map[amount:9 date:2026-12-01 vendor:Figment] map[amount:8 date:2026-12-02 vendor:Harbor]", " map[amount:7 date:2026-12-03 vendor:Zeta]",
+		"map[amount:9 vendor:Figment Design Tools Ltd] map[amount:8 vendor:Harbor]", " map[amount:7 vendor:Zeta]"}
+	pair := func(y, x int, a, b string) []placedText { return []placedText{{0, y, a}, {x, y, b}} }
+	for name, notes := range map[string][2]func(page string) []placedText{
+		"company and month": {func(string) []placedText { return pair(50, 350, "Acme Corp", "December 2026") }, nil},
+		"title and page":    {func(p string) []placedText { return pair(50, 350, "Statement", "Page "+p) }, nil},
+		"three titles": {func(string) []placedText {
+			return append(pair(50, 120, "Acme", "Expenses"), placedText{350, 50, "December 2026"})
+		}, nil},
+		"Chrome's": {func(string) []placedText { return pair(40, 250, "12/26/26, 1:00 PM", "Expenses") }, func(p string) []placedText {
+			return pair(700, 500, "https://example.com/report", strings.ReplaceAll(p, " of ", "/"))
+		}},
+		"Chrome's, header last": {nil, func(p string) []placedText {
+			return append(pair(40, 250, "12/26/26, 1:00 PM", "Expenses"), pair(700, 500, "https://example.com/report", strings.ReplaceAll(p, " of ", "/"))...)
+		}},
+		"Chrome's, on a full page": {nil, func(p string) []placedText {
+			return pair(200, 500, "https://example.com/report", strings.ReplaceAll(p, " of ", "/"))
+		}},
+		"beside the columns":  {nil, func(string) []placedText { return pair(700, 250, "Confidential", "Acme Corp") }},
+		"in the first column": {nil, func(string) []placedText { return pair(700, 140, "Confidential", "Acme Corp") }},
+		"header and footer":   {func(p string) []placedText { return pair(50, 350, "Statement", "Page "+p) }, func(p string) []placedText { return pair(700, 250, "Confidential", "Page "+p) }},
+	} {
+		for i, table := range [][][]placedText{three, two} {
+			for _, pages := range []int{1, 2} {
+				page := func(n int, rows ...[]placedText) string {
+					cells, count := []placedText(nil), fmt.Sprintf("%d of %d", n, pages)
+					if notes[0] != nil {
+						cells = append(cells, notes[0](count)...)
+					}
+					for _, row := range rows {
+						cells = append(cells, row...)
+					}
+					if notes[1] != nil {
+						cells = append(cells, notes[1](count)...)
+					}
+					return skiaPage(cells...)
+				}
+				raw, want := onePagePDF(page(1, table[:3]...), ""), "["+wants[2*i]+"]"
+				if pages == 2 {
+					want = "[" + wants[2*i] + wants[2*i+1] + "]"
+					raw = pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 4 0 R] >>", "<< /Type /Page /Contents 5 0 R >>", "<< /Type /Page /Contents 6 0 R >>",
+						pdfStream("", page(1, table[:3]...)), pdfStream("", page(2, table[3])))
+				}
+				if rows, err := decodePDFTables(raw); err != nil || fmt.Sprint(rows) != want {
+					t.Errorf("%s, %d columns, %d pages: got %v, %v", name, 3-i, pages, rows, err)
+				}
+			}
+		}
+	}
+	// Rows of the table that stand apart, and names with an empty corner.
+	for want, cells := range map[string][]placedText{
+		"[map[amount:9 vendor:Figment] map[amount:8 vendor:Harbor] map[amount:17 vendor:Total]]": {{0, 100, "vendor"}, {350, 100, "amount"}, {0, 120, "Figment"}, {350, 120, "$9.00"},
+			{0, 140, "Harbor"}, {350, 140, "$8.00"}, {0, 200, "Total"}, {350, 200, "$17.00"}},
+		"[map[Feb:3 Jan:2] map[Feb:5 Jan:4]]": {{120, 100, "Jan"}, {350, 100, "Feb"}, {0, 133, "North"}, {120, 133, "2"}, {350, 133, "3"}, {0, 166, "South"}, {120, 166, "4"}, {350, 166, "5"}},
+	} {
+		if rows, err := decodePDFTables(skiaTablePDF(cells...)); err != nil || fmt.Sprint(rows) != want {
+			t.Errorf("got %v, %v, want %s", rows, err, want)
+		}
+	}
+}
+
 // A footer beside the table changes nothing about a cell drawn line by line.
 func TestPDFFooterBelowACellDrawnLineByLine(t *testing.T) {
 	names := []placedText{{0, 100, "vendor"}, {250, 100, "amount"}}

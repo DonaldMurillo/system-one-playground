@@ -394,6 +394,9 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 		"Copy all rows inside the file sales.csv to out.csv.":                                           `in "out.csv"`,
 		"Copy every row in the file sales.csv to out.csv.":                                              `in "out.csv"`,
 		"Read sales.csv, keep only rows where status is paid, and save a copy of the file to paid.csv.": `keep sales where status == "paid"`,
+		"Copy sales.csv, just filter to rows where status is paid. Save to out.csv.":                    "keep sales where status",
+		"Copy sales.csv, first narrow to rows where status is paid. Save to out.csv.":                   "keep sales where status",
+		"Copy sales.csv, please filter to rows where status is paid. Save to out.csv.":                  "keep sales where status",
 		"Copy sales.csv to out.csv and sort it by amount.":                                              "sort sales by amount",
 		"Copy sales.csv, format dates as YYYY-MM-DD, and save to out.csv.":                              "iso_date",
 		"Copy sales.csv, format dates as YYYY-MM-DD. Save the result to out.csv.":                       "iso_date",
@@ -471,9 +474,15 @@ func TestEnglishMergeOnALowercaseKey(t *testing.T) {
 	for _, src := range []string{
 		"Merge invoices.csv and accounts.csv on sku and save to joined.csv.",
 		"To refresh joined.csv, merge invoices.csv and accounts.csv on sku, and save to joined.csv.",
+		"To refresh joined.csv, merge invoices.csv and accounts.csv on sku.",
+		"To refresh joined.csv, join invoices.csv and accounts.csv on sku.",
+		"Merge invoices.csv and accounts.csv on sku and save to ./joined.csv.",
+		"To refresh joined.csv, read sales.csv, keep only rows where status is paid, and save to joined.csv.",
+		"To refresh ./joined.csv, read sales.csv, keep only rows where status is paid, and save to ./joined.csv.",
+		"To refresh joined.csv, deduplicate sales.csv by name and save to joined.csv.",
 	} {
 		first, err := compile(src)
-		if err != nil || !strings.Contains(first, `in "joined.csv"`) {
+		if err != nil || !strings.Contains(first, `joined.csv"`) {
 			t.Fatalf("%s: %v\n%s", src, err, first)
 		}
 		if again, err := compile(src, "joined.csv"); err != nil || again != first {
@@ -486,8 +495,11 @@ func TestEnglishMergeOnALowercaseKey(t *testing.T) {
 		"Read the paid sales in sales.csv and notes.txt, and save to backup.",
 		"Combine the paid sales in sales.csv with notes.txt and save to backup.",
 	} {
-		if got, err := compile(src, "notes.txt"); err == nil && strings.Contains(got, `in "notes.txt"`) {
-			t.Errorf("%s:\n%s", src, got)
+		for _, name := range []string{"notes.txt", "notes.pdf"} {
+			src := strings.ReplaceAll(src, "notes.txt", name)
+			if got, err := compile(src, name); err == nil && strings.Contains(got, `in "`+name+`"`) {
+				t.Errorf("%s:\n%s", src, got)
+			}
 		}
 	}
 }
