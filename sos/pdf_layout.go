@@ -106,6 +106,7 @@ func (p *pdfInterpreter) interpret(stream []byte, resources string, ctm pdfMatri
 	var xobjects map[string]string
 	if p.doc != nil {
 		fonts = p.doc.fonts(resources)
+		xobjects = p.doc.entries(p.doc.resolve(p.doc.value(resources, "XObject")))
 	}
 	st := pdfTextState{ctm: ctm, font: p.fallback, size: 12, horizontal: 1}
 	var stack []pdfTextState
@@ -226,20 +227,19 @@ func (p *pdfInterpreter) interpret(stream []byte, resources string, ctm pdfMatri
 				return
 			}
 			name := strings.TrimPrefix(args[len(args)-1].tok, "/")
-			if xobjects == nil {
-				xobjects = map[string]string{}
-				pdfDictEach(p.doc.resolve(pdfDictValue(resources, "XObject")), func(name, val string) { xobjects[name] = val })
+			if p.budget.over {
+				return
 			}
 			form, ok := p.doc.object(xobjects[name])
-			if !ok || form.stream == nil || pdfName(pdfDictValue(form.body, "Subtype")) != "Form" {
+			if !ok || form.stream == nil || pdfName(p.doc.value(form.body, "Subtype")) != "Form" {
 				return
 			}
 			inner := st.ctm
-			if m := pdfNumbers(p.doc.resolve(pdfDictValue(form.body, "Matrix"))); len(m) == 6 {
-				inner = pdfMatrix{m[0], m[1], m[2], m[3], m[4], m[5]}.mul(inner)
+			if m, ok := p.doc.matrix(p.doc.value(form.body, "Matrix")); ok {
+				inner = m.mul(inner)
 			}
 			res := resources
-			if r := pdfDictValue(form.body, "Resources"); r != "" {
+			if r := p.doc.value(form.body, "Resources"); r != "" {
 				res = p.doc.resolve(r)
 			}
 			if p.budget.spend(pdfFormCost + len(res)) {
@@ -408,7 +408,7 @@ type pdfTableLine struct {
 
 // pdfTableRows turns lines into rows of cells. Placed cells are assigned to
 // columns by position, so an empty cell never shifts the ones after it.
-func pdfTableRows(lines []pdfLine) ([][]string, error) {
+func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 	var rows []pdfTableLine
 	placedWidth := 0 // most cells on a line that owes nothing to pipes
 	for _, l := range lines {
@@ -460,6 +460,9 @@ func pdfTableRows(lines []pdfLine) ([][]string, error) {
 		if len(r.cells) == 0 || len(r.cells) == len(cols) {
 			continue
 		}
+		if !budget.spend(len(r.cells) * len(cols)) {
+			return nil, fmt.Errorf("pdf table is too large to read: %d rows of %d columns", len(rows), len(cols))
+		}
 		placed := make([]string, len(cols))
 		for _, c := range r.cells {
 			k := nearestPDFColumn(cols, c)
@@ -495,22 +498,15 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 		return lines
 	}
 	lines = sortPDFLinesDown(lines)
-	bands := bandPDFLines(lines, width)
-	alone, packed := 0, 0 // full lines standing apart, and bands with several
-	for _, band := range bands {
-		switch full, values := fullPDFLines(band, width); {
-		case full > 1 && values > 1:
-			return lines // rows are packed tightly, so closeness means nothing
-		case full > 1:
-			packed++
-		case full == 1 && len(band) == 1:
-			alone++
+	least, usual := pdfRowPitch(lines, width)
+	bands := bandPDFLines(lines, width, usual)
+	if !rowsStandApart(bands, width) {
+		if usual == least {
+			return lines
 		}
-	}
-	// Without values to go by, several full lines together are one wrapped row
-	// only when the table's other rows clearly stand apart.
-	if packed > 0 && (alone < 3 || alone <= packed) {
-		return lines
+		if bands = bandPDFLines(lines, width, least); !rowsStandApart(bands, width) {
+			return lines
+		}
 	}
 	for _, band := range bands {
 		header := 0
@@ -540,14 +536,18 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 				widest = i
 			}
 		}
-		if len(band) == 1 || len(band[widest].cells) < 2 || cells > 1024 {
+		if len(band) == 1 || len(band[widest].cells) < 2 || cells > 512 {
 			out = append(out, band...)
 			continue
 		}
 		merged := band[widest]
 		merged.cells = append([]pdfCell(nil), merged.cells...)
 		var columns []pdfCell // stacked lines share a column when they overlap
+		alike, repeats := false, false
 		for _, l := range band {
+			shared, repeat := comparePDFRows(columns, l.cells)
+			alike = alike || shared >= 2
+			repeats = repeats || shared >= 2 && repeat
 			for _, c := range l.cells {
 				k := -1
 				for i := range columns {
@@ -565,11 +565,34 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 				columns[k].x1 = math.Max(columns[k].x1, c.x1)
 			}
 		}
+		// Lines alike in two or more columns could each be a row. Repeats say so,
+		// and a band that leaves a column empty has nothing to say otherwise.
+		if repeats || alike && len(columns) < width {
+			out = append(out, band...)
+			continue
+		}
 		sort.SliceStable(columns, func(i, j int) bool { return columns[i].x0 < columns[j].x0 })
 		merged.cells = columns
 		out = append(out, merged)
 	}
 	return out
+}
+
+// comparePDFRows counts the columns a line shares with the row above it, and
+// reports whether one of them holds the same text twice or a value under a
+// value. Wrapped cells do neither, except for a date broken after its hyphen.
+func comparePDFRows(row, line []pdfCell) (shared int, repeat bool) {
+	for _, c := range line {
+		for _, above := range row {
+			if c.x0 < above.x1 && c.x1 > above.x0 {
+				shared++
+				repeat = repeat || c.text == above.text || !strings.HasSuffix(above.text, "-") &&
+					startsWithPDFValue([]pdfCell{c}) && startsWithPDFValue([]pdfCell{above})
+				break
+			}
+		}
+	}
+	return shared, repeat
 }
 
 // sortPDFLinesDown puts nearby lines in order down the page. A cell centred
@@ -589,11 +612,11 @@ func sortPDFLinesDown(lines []pdfLine) []pdfLine {
 	return out
 }
 
-// bandPDFLines groups lines that sit close enough to be one table row.
-func bandPDFLines(lines []pdfLine, width int) [][]pdfLine {
-	// Full lines clear of each other show how far apart rows start. A line much
-	// closer than that continues the row above, however loose its line height.
-	pitch := math.Inf(1)
+// pdfRowPitch measures how far apart full lines sit when they are clear of each
+// other: the least distance, and the least one left after setting aside any that
+// are small beside the median, which may be lines of one wrapped row.
+func pdfRowPitch(lines []pdfLine, width int) (least, usual float64) {
+	var gaps []float64
 	last := -1
 	for i, l := range lines {
 		if len(l.cells) != width {
@@ -601,61 +624,95 @@ func bandPDFLines(lines []pdfLine, width int) [][]pdfLine {
 		}
 		if last >= 0 && lines[last].page == l.page {
 			if gap := math.Abs(l.y - lines[last].y); gap >= 1.3*l.size {
-				pitch = math.Min(pitch, gap)
+				gaps = append(gaps, gap)
 			}
 		}
 		last = i
 	}
+	if len(gaps) == 0 {
+		return 0, 0
+	}
+	sort.Float64s(gaps)
+	least, usual = gaps[0], gaps[0]
+	for _, gap := range gaps {
+		if usual = gap; gap >= 0.8*gaps[len(gaps)/2] {
+			break
+		}
+	}
+	return least, usual
+}
+
+// rowsStandApart reports whether the bands are believable as table rows. Several
+// full lines in one band are a wrapped row only when they hold no values and
+// most other rows are a single line on its own; otherwise they are rows set
+// close together.
+func rowsStandApart(bands [][]pdfLine, width int) bool {
+	alone, packed := 0, 0
+	for _, band := range bands {
+		full, values := 0, 0
+		for _, l := range band {
+			if len(l.cells) == width {
+				full++
+				if startsWithPDFValue(l.cells) {
+					values++
+				}
+			}
+		}
+		switch {
+		case full > 1 && values > 1:
+			return false
+		case full > 1:
+			packed++
+		case full == 1 && len(band) == 1:
+			alone++
+		}
+	}
+	return packed == 0 || alone >= 3 && alone > packed
+}
+
+// bandPDFLines groups the lines that make up one table row. Lines a normal line
+// height apart belong together. With looser spacing, rows being pitch apart
+// shows that lines clearly closer than that do too.
+func bandPDFLines(lines []pdfLine, width int, pitch float64) [][]pdfLine {
 	var bands [][]pdfLine
-	var row *pdfLine // latest full line on this page
-	for i := range lines {
-		l := &lines[i]
+	second := math.Inf(1) // where the second column starts; infinite before the table
+	var widest pdfLine    // in the current band
+	for i, l := range lines {
+		together := false
 		if i > 0 && l.page == lines[i-1].page {
 			gap, size := math.Abs(l.y-lines[i-1].y), math.Min(l.size, lines[i-1].size)
-			loose := !math.IsInf(pitch, 1) && gap < math.Min(0.9*pitch, 2*size) && row != nil && continuesPDFRow(*row, *l)
-			if gap < 1.3*size || loose {
-				bands[len(bands)-1] = append(bands[len(bands)-1], *l)
-				if len(l.cells) == width {
-					row = l
-				}
-				continue
+			together = gap < 1.3*size || !math.IsInf(second, 1) && gap < math.Min(0.9*pitch, 2*size) && sharePDFRow(widest, l, second)
+		}
+		if together {
+			bands[len(bands)-1] = append(bands[len(bands)-1], l)
+			if len(l.cells) > len(widest.cells) {
+				widest = l
 			}
 		} else {
-			row = nil
+			bands, widest = append(bands, []pdfLine{l}), l
 		}
 		if len(l.cells) == width {
-			row = l
+			second = l.cells[1].x0
 		}
-		bands = append(bands, []pdfLine{*l})
 	}
 	return bands
 }
 
-// continuesPDFRow tells a wrapped cell from a note printed under the table. Text
-// in the first column counts only when it fits there and does not follow a date
-// or number, which would not wrap.
-func continuesPDFRow(row, l pdfLine) bool {
-	if len(l.cells) >= len(row.cells) {
-		return false
+// sharePDFRow tells the lines of a wrapped cell from a note printed close to the
+// table. A note starts in the first column, where it runs into the next one or
+// sits beside a lone date or number, which would not wrap.
+func sharePDFRow(a, b pdfLine, second float64) bool {
+	if len(a.cells) < len(b.cells) {
+		a, b = b, a
 	}
-	if first := l.cells[0]; first.x0 < row.cells[1].x0 {
-		return first.x1 <= row.cells[1].x0 && !startsWithPDFValue(row.cells[:1])
+	if len(a.cells) == 1 {
+		return a.cells[0].x0 < b.cells[0].x1 && b.cells[0].x0 < a.cells[0].x1
+	}
+	second = math.Min(second, a.cells[1].x0)
+	if first := b.cells[0]; len(b.cells) == 1 && first.x0 < second {
+		return first.x1 <= second && (!startsWithPDFValue(a.cells[:1]) || strings.Contains(a.cells[0].text, " "))
 	}
 	return true
-}
-
-// fullPDFLines counts the lines of a band that fill every column, and how many
-// of those hold a value.
-func fullPDFLines(band []pdfLine, width int) (full, values int) {
-	for _, l := range band {
-		if len(l.cells) == width {
-			full++
-			if startsWithPDFValue(l.cells) {
-				values++
-			}
-		}
-	}
-	return full, values
 }
 
 // startsWithPDFValue reports whether any cell opens like a number, date, or

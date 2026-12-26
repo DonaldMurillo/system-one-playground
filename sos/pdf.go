@@ -132,7 +132,7 @@ func decodePDFLines(data []byte, budget *pdfBudget) ([]pdfLine, error) {
 			}
 		}
 		if bytes.Contains(body, []byte("beginbfchar")) || bytes.Contains(body, []byte("beginbfrange")) {
-			parsePDFToUnicodeCMap(string(body), fallback.cmap)
+			parsePDFToUnicodeCMap(string(body), fallback.cmap, budget)
 			continue
 		}
 		bodies = append(bodies, body)
@@ -182,7 +182,7 @@ func inflatePDFStream(raw []byte) ([]byte, error) {
 	return nil, lastErr
 }
 
-func parsePDFToUnicodeCMap(src string, out *pdfCMap) {
+func parsePDFToUnicodeCMap(src string, out *pdfCMap, budget *pdfBudget) {
 	text := func(h string) string {
 		raw, _ := hex.DecodeString(h)
 		if len(raw) == 1 {
@@ -213,6 +213,9 @@ func parsePDFToUnicodeCMap(src string, out *pdfCMap) {
 				continue
 			}
 			if r := []rune(text(list[0][1])); len(r) > 0 {
+				if !budget.spend(pdfRangeCost) {
+					return
+				}
 				out.ranges[len(tri[1])/2-1].add(pdfCodeRange{first: int(start), last: int(end), text: r})
 			}
 		}
@@ -344,7 +347,7 @@ func decodePDFTables(data []byte) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := pdfTableRows(lines)
+	rows, err := pdfTableRows(lines, newPDFBudget())
 	if err != nil {
 		return nil, err
 	}

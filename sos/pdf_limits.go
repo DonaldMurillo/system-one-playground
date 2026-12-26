@@ -3,6 +3,7 @@ package sos
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -14,7 +15,10 @@ const (
 	pdfMaxExpanded = 128 << 20
 	pdfMaxRuns     = 2 << 20
 	pdfMaxOperands = 1 << 18
-	pdfFormCost    = 256 // charged per form drawn, on top of its bytes
+	pdfFormCost    = 256 // charged per form or page drawn, on top of its bytes
+	pdfStreamCost  = 64  // charged per stream opened, on top of its bytes
+	pdfRangeCost   = 24  // charged per range of character codes
+	pdfLargeObject = 1 << 10
 
 	pdfMaxTableCells = 20 << 20 // rows times columns
 )
@@ -134,4 +138,65 @@ func (m *pdfCMap) add(code, text string) {
 	if len(code) == 2 || len(code) == 4 {
 		m.chars[strings.ToUpper(code)] = text
 	}
+}
+
+// Objects can be shared by any number of pages, fonts, and forms. Large ones are
+// parsed once and remembered; the rest are cheap enough to parse again.
+
+// entries returns the top-level entries of a dictionary.
+func (d *pdfDoc) entries(dict string) map[string]string {
+	if out, ok := d.dicts[dict]; ok {
+		return out
+	}
+	out := map[string]string{}
+	if d.budget.spend(len(dict)) {
+		pdfDictEach(dict, func(name, val string) {
+			if _, seen := out[name]; !seen {
+				out[name] = val
+			}
+		})
+	}
+	d.dicts[dict] = out
+	return out
+}
+
+// value returns one top-level entry of a dictionary.
+func (d *pdfDoc) value(dict, key string) string {
+	if len(dict) > pdfLargeObject {
+		return d.entries(dict)[key]
+	}
+	if !d.budget.spend(len(dict) / 16) {
+		return ""
+	}
+	return pdfDictValue(dict, key)
+}
+
+// refs returns the object numbers an array refers to.
+func (d *pdfDoc) refs(array string) []int {
+	if out, ok := d.arrays[array]; ok {
+		return out
+	}
+	var out []int
+	if d.budget.spend(len(array)) {
+		for _, m := range pdfRefsRe.FindAllStringSubmatch(array, -1) {
+			num, _ := strconv.Atoi(m[1])
+			out = append(out, num)
+		}
+	}
+	if len(array) > pdfLargeObject {
+		d.arrays[array] = out
+	}
+	return out
+}
+
+// matrix reads six numbers.
+func (d *pdfDoc) matrix(v string) (pdfMatrix, bool) {
+	if v = d.resolve(v); len(v) > pdfLargeObject {
+		return pdfMatrix{}, false
+	}
+	m := pdfNumbers(v)
+	if len(m) != 6 {
+		return pdfMatrix{}, false
+	}
+	return pdfMatrix{m[0], m[1], m[2], m[3], m[4], m[5]}, true
 }

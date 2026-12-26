@@ -16,6 +16,8 @@ type pdfDoc struct {
 	budget   *pdfBudget
 	fontSets map[string]map[string]*pdfFont // by resource dictionary
 	fontsBy  map[string]*pdfFont            // by reference or dictionary
+	dicts    map[string]map[string]string   // parsed dictionaries, by text
+	arrays   map[string][]int               // parsed reference arrays, by text
 }
 
 type pdfObj struct {
@@ -54,6 +56,7 @@ func parsePDFDoc(data []byte, budget *pdfBudget) *pdfDoc {
 	d := &pdfDoc{
 		objs: map[int]pdfObj{}, budget: budget,
 		fontSets: map[string]map[string]*pdfFont{}, fontsBy: map[string]*pdfFont{},
+		dicts: map[string]map[string]string{}, arrays: map[string][]int{},
 	}
 	lastEnd := bytes.LastIndex(data, []byte("endstream"))
 	for pos := 0; ; {
@@ -68,12 +71,12 @@ func parsePDFDoc(data []byte, budget *pdfBudget) *pdfDoc {
 			continue
 		}
 		body, stream, next := splitPDFObject(data, at+len("obj"), lastEnd)
-		d.objs[num] = pdfObj{body: body, stream: stream}
+		d.objs[num] = pdfObj{body: strings.TrimSpace(body), stream: stream}
 		pos = next
 	}
 	// Object streams hold further dictionaries (PDF 1.5+).
 	for _, num := range d.numbers() {
-		if o := d.objs[num]; o.stream != nil && pdfName(pdfDictValue(o.body, "Type")) == "ObjStm" {
+		if o := d.objs[num]; o.stream != nil && pdfName(d.value(o.body, "Type")) == "ObjStm" {
 			d.expandObjectStream(o)
 		}
 	}
@@ -119,41 +122,59 @@ func splitPDFObject(data []byte, start, lastEnd int) (string, []byte, int) {
 	if i := bytes.Index(data[start:], []byte("endobj")); i >= 0 {
 		end = start + i
 	}
-	for pos := start; ; {
-		i := bytes.Index(data[pos:end], []byte("stream"))
-		if i < 0 {
-			break
+	for i := start; i < end; {
+		if data[i] == '(' {
+			// A string can hold any keyword, so step over it whole.
+			if next := skipPDFString(data[:end], i); next > 0 {
+				i = next
+				continue
+			}
 		}
-		dictEnd := pos + i
-		from := dictEnd + len("stream")
-		pos = from
-		// The keyword follows a dictionary. Elsewhere it is part of a string.
-		if !bytes.HasSuffix(bytes.TrimRight(data[start:dictEnd], " \t\r\n\f\x00"), []byte(">>")) {
+		if data[i] != 's' || !bytes.HasPrefix(data[i:end], []byte("stream")) ||
+			!bytes.HasSuffix(bytes.TrimRight(data[start:i], " \t\r\n\f\x00"), []byte(">>")) {
+			i++
 			continue
 		}
+		from := i + len("stream")
 		if from < len(data) && data[from] == '\r' {
 			from++
 		}
-		if from >= len(data) || data[from] != '\n' {
-			continue
-		}
-		from++
-		if from > lastEnd {
+		if from >= len(data) || data[from] != '\n' || from+1 > lastEnd {
 			break
 		}
+		from++
 		// "endobj" can occur inside binary data, so trust endstream.
 		j := bytes.Index(data[from:], []byte("endstream"))
 		raw := bytes.TrimSuffix(data[from:from+j], []byte("\n"))
 		raw = bytes.TrimSuffix(raw, []byte("\r"))
-		return string(data[start:dictEnd]), raw, from + j + len("endstream")
+		return string(data[start:i]), raw, from + j + len("endstream")
 	}
 	return string(data[start:end]), nil, end
+}
+
+// skipPDFString returns the offset after the string that opens at i, or 0 when
+// it never closes.
+func skipPDFString(data []byte, i int) int {
+	depth := 0
+	for ; i < len(data); i++ {
+		switch data[i] {
+		case '\\':
+			i++
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return 0
 }
 
 // decoded returns an object's stream, or nothing once the document has used up
 // its allowance.
 func (d *pdfDoc) decoded(o pdfObj) []byte {
-	if d.budget.over {
+	if !d.budget.spend(pdfStreamCost) {
 		return nil
 	}
 	out := o.stream
@@ -170,8 +191,8 @@ func (d *pdfDoc) decoded(o pdfObj) []byte {
 
 func (d *pdfDoc) expandObjectStream(o pdfObj) {
 	raw := string(d.decoded(o))
-	count, _ := strconv.Atoi(strings.TrimSpace(d.resolve(pdfDictValue(o.body, "N"))))
-	first, _ := strconv.Atoi(strings.TrimSpace(d.resolve(pdfDictValue(o.body, "First"))))
+	count, _ := strconv.Atoi(strings.TrimSpace(d.resolve(d.value(o.body, "N"))))
+	first, _ := strconv.Atoi(strings.TrimSpace(d.resolve(d.value(o.body, "First"))))
 	if first <= 0 || first > len(raw) {
 		return
 	}
@@ -194,7 +215,7 @@ func (d *pdfDoc) expandObjectStream(o pdfObj) {
 				end = first + n
 			}
 		}
-		d.objs[num] = pdfObj{body: raw[first+off : end]}
+		d.objs[num] = pdfObj{body: strings.TrimSpace(raw[first+off : end])}
 	}
 }
 
@@ -232,33 +253,33 @@ func (d *pdfDoc) pages() []pdfPage {
 		}
 		seen[num] = true
 		body := d.objs[num].body
-		if r := pdfDictValue(body, "Resources"); r != "" {
+		if r := d.value(body, "Resources"); r != "" {
 			inherited = r
 		}
-		if pdfName(pdfDictValue(body, "Type")) == "Pages" {
-			for _, m := range pdfRefsRe.FindAllStringSubmatch(d.resolve(pdfDictValue(body, "Kids")), -1) {
-				kid, _ := strconv.Atoi(m[1])
+		if pdfName(d.value(body, "Type")) == "Pages" {
+			kids := d.refs(d.resolve(d.value(body, "Kids")))
+			if !d.budget.spend(len(kids)) {
+				return
+			}
+			for _, kid := range kids {
 				walk(kid, inherited, depth+1)
 			}
 			return
 		}
-		contents := pdfDictValue(body, "Contents")
+		contents := d.value(body, "Contents")
 		if o, ok := d.object(contents); ok && o.stream == nil {
 			contents = o.body // an indirect array of streams
 		}
-		page := pdfPage{resources: d.resolve(inherited)}
-		for _, m := range pdfRefsRe.FindAllStringSubmatch(contents, -1) {
-			ref, _ := strconv.Atoi(m[1])
-			page.contents = append(page.contents, ref)
+		if d.budget.spend(pdfFormCost) {
+			out = append(out, pdfPage{contents: d.refs(contents), resources: d.resolve(inherited)})
 		}
-		out = append(out, page)
 	}
 	for _, num := range d.numbers() {
 		o := d.objs[num]
-		if pdfName(pdfDictValue(o.body, "Type")) != "Catalog" {
+		if pdfName(d.value(o.body, "Type")) != "Catalog" {
 			continue
 		}
-		if m := pdfRefRe.FindStringSubmatch(pdfDictValue(o.body, "Pages")); m != nil {
+		if m := pdfRefRe.FindStringSubmatch(d.value(o.body, "Pages")); m != nil {
 			root, _ := strconv.Atoi(m[1])
 			walk(root, "", 0)
 		}
@@ -282,50 +303,60 @@ func (d *pdfDoc) fonts(resources string) map[string]*pdfFont {
 		return set
 	}
 	out := map[string]*pdfFont{}
-	pdfDictEach(d.resolve(pdfDictValue(resources, "Font")), func(name, val string) {
+	named := d.entries(d.resolve(d.value(resources, "Font")))
+	if !d.budget.spend(pdfStreamCost * len(named)) {
+		return out
+	}
+	for name, val := range named {
 		f, ok := d.fontsBy[val]
 		if !ok {
 			f = d.loadFont(d.resolve(val))
 			d.fontsBy[val] = f
 		}
 		out[name] = f
-	})
+	}
 	d.fontSets[resources] = out
 	return out
 }
 
 func (d *pdfDoc) loadFont(dict string) *pdfFont {
 	f := &pdfFont{cmap: newPDFCMap(), codeLen: 1, widths: map[int]float64{}, defWidth: 0.5, budget: d.budget}
-	if o, ok := d.object(pdfDictValue(dict, "ToUnicode")); ok && o.stream != nil {
-		parsePDFToUnicodeCMap(string(d.decoded(o)), f.cmap)
+	if o, ok := d.object(d.value(dict, "ToUnicode")); ok && o.stream != nil {
+		parsePDFToUnicodeCMap(string(d.decoded(o)), f.cmap, d.budget)
 	}
-	if pdfName(pdfDictValue(dict, "Subtype")) == "Type0" {
+	if pdfName(d.value(dict, "Subtype")) == "Type0" {
 		f.codeLen = 2
 		f.defWidth = 1
-		desc := d.resolve(pdfDictValue(dict, "DescendantFonts"))
+		desc := d.resolve(d.value(dict, "DescendantFonts"))
 		cid := d.resolve(strings.Trim(strings.TrimSpace(desc), "[]"))
-		if dw, err := strconv.ParseFloat(strings.TrimSpace(d.resolve(pdfDictValue(cid, "DW"))), 64); err == nil {
+		if dw, err := strconv.ParseFloat(strings.TrimSpace(d.resolve(d.value(cid, "DW"))), 64); err == nil {
 			f.defWidth = dw / 1000
 		}
-		parsePDFCIDWidths(d.resolve(pdfDictValue(cid, "W")), f)
+		if w := d.resolve(d.value(cid, "W")); d.budget.spend(len(w)) {
+			parsePDFCIDWidths(w, f)
+		}
 		return f
 	}
 	scale := 0.001
-	if pdfName(pdfDictValue(dict, "Subtype")) == "Type3" {
-		if m := pdfNumbers(d.resolve(pdfDictValue(dict, "FontMatrix"))); len(m) == 6 {
+	if pdfName(d.value(dict, "Subtype")) == "Type3" {
+		if m, ok := d.matrix(d.value(dict, "FontMatrix")); ok {
 			scale = m[0]
 		}
 	}
-	ws := pdfNumbers(d.resolve(pdfDictValue(dict, "Widths")))
+	widths := d.resolve(d.value(dict, "Widths"))
+	if !d.budget.spend(len(widths)) {
+		return f
+	}
+	ws := pdfNumbers(widths)
 	if len(ws) == 0 {
-		if strings.Contains(pdfDictValue(dict, "BaseFont"), "Courier") {
+		if strings.Contains(d.value(dict, "BaseFont"), "Courier") {
 			f.defWidth = 0.6
 		} else {
 			f.widths = pdfHelveticaWidths()
 		}
 		return f
 	}
-	first, _ := strconv.Atoi(strings.TrimSpace(d.resolve(pdfDictValue(dict, "FirstChar"))))
+	first, _ := strconv.Atoi(strings.TrimSpace(d.resolve(d.value(dict, "FirstChar"))))
 	for i, w := range ws {
 		f.widths[first+i] = w * scale
 	}
@@ -360,6 +391,9 @@ func parsePDFCIDWidths(src string, f *pdfFont) {
 			}
 			pending = append(pending, v)
 			if len(pending) == 3 {
+				if !f.budget.spend(pdfRangeCost) {
+					return
+				}
 				f.spans.add(pdfCodeRange{first: int(pending[0]), last: int(pending[1]), width: v / 1000})
 				pending = nil
 			}

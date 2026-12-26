@@ -91,6 +91,19 @@ func TestPDFWrappedCells(t *testing.T) {
 		{"loose line height from the top", []placedText{{0, 210, "2026-12-09"},
 			{100, 210, "Figment Design Tools"}, {100, 231, "Greater Boston Ltd"},
 			{300, 210, "Software"}, {420, 210, "$312.75"}}, row("Figment Design Tools Greater Boston Ltd")},
+		{"loose lines around the middle", []placedText{{0, 247, "2026-12-09"},
+			{100, 205, "L1"}, {100, 226, "L2"}, {100, 247, "L3"}, {100, 268, "L4"}, {100, 289, "L5"},
+			{300, 247, "Software"}, {420, 247, "$312.75"}}, row("L1 L2 L3 L4 L5")},
+		{"loose lines, even count", []placedText{{0, 236, "2026-12-09"},
+			{100, 205, "L1"}, {100, 226, "L2"}, {100, 247, "L3"}, {100, 268, "L4"},
+			{300, 236, "Software"}, {420, 236, "$312.75"}}, row("L1 L2 L3 L4")},
+		{"loose lines above the baseline", []placedText{{0, 226, "2026-12-09"},
+			{100, 205, "Figment Design Tools"}, {100, 226, "Greater Boston Ltd"},
+			{300, 226, "Software"}, {420, 226, "$312.75"}}, row("Figment Design Tools Greater Boston Ltd")},
+		{"two wrapped columns", []placedText{{0, 205, "2026-12-09"},
+			{100, 205, "Figment Design Tools"}, {100, 226, "Greater Boston Ltd"},
+			{300, 205, "Soft"}, {300, 226, "ware"}, {420, 205, "$312.75"}},
+			map[string]any{"date": "2026-12-09", "vendor": "Figment Design Tools Greater Boston Ltd", "category": "Soft ware", "amount": 312.75}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -107,19 +120,55 @@ func TestPDFWrappedCells(t *testing.T) {
 }
 
 func TestPDFWrappedRowWhereEveryColumnWraps(t *testing.T) {
+	for _, lineHeight := range []int{16, 21} {
+		end := 166 + lineHeight + 33
+		rows, err := decodePDFTables(skiaTablePDF(
+			placedText{0, 100, "vendor"}, placedText{200, 100, "description"},
+			placedText{0, 133, "Harbor"}, placedText{200, 133, "Paper"},
+			placedText{0, 166, "3M Industrial"}, placedText{0, 166 + lineHeight, "Hardware Supply"},
+			placedText{200, 166, "Replacement steel"}, placedText{200, 166 + lineHeight, "mounting brackets"},
+			placedText{0, end, "Zeta"}, placedText{200, end, "Pens"}))
+		want := []any{
+			map[string]any{"vendor": "Harbor", "description": "Paper"},
+			map[string]any{"vendor": "3M Industrial Hardware Supply", "description": "Replacement steel mounting brackets"},
+			map[string]any{"vendor": "Zeta", "description": "Pens"},
+		}
+		if err != nil || !reflect.DeepEqual(rows, want) {
+			t.Errorf("line height %d: got %#v, %v", lineHeight, rows, err)
+		}
+	}
+}
+
+func TestPDFFirstColumnWrapsAfterADigit(t *testing.T) {
 	rows, err := decodePDFTables(skiaTablePDF(
-		placedText{0, 100, "vendor"}, placedText{200, 100, "description"},
-		placedText{0, 133, "Harbor"}, placedText{200, 133, "Paper"},
-		placedText{0, 166, "Northwind Industrial"}, placedText{0, 182, "Hardware Supply"},
-		placedText{200, 166, "Replacement steel"}, placedText{200, 182, "mounting brackets"},
-		placedText{0, 215, "Zeta"}, placedText{200, 215, "Pens"}))
+		placedText{0, 100, "vendor"}, placedText{200, 100, "amount"},
+		placedText{0, 133, "Harbor"}, placedText{200, 133, "5"},
+		placedText{0, 166, "3M Industrial"}, placedText{0, 187, "Supply Corp"}, placedText{200, 166, "6"},
+		placedText{0, 220, "Zeta"}, placedText{200, 220, "7"}))
 	want := []any{
-		map[string]any{"vendor": "Harbor", "description": "Paper"},
-		map[string]any{"vendor": "Northwind Industrial Hardware Supply", "description": "Replacement steel mounting brackets"},
-		map[string]any{"vendor": "Zeta", "description": "Pens"},
+		map[string]any{"vendor": "Harbor", "amount": 5.0},
+		map[string]any{"vendor": "3M Industrial Supply Corp", "amount": 6.0},
+		map[string]any{"vendor": "Zeta", "amount": 7.0},
 	}
 	if err != nil || !reflect.DeepEqual(rows, want) {
 		t.Fatalf("got %#v, %v", rows, err)
+	}
+}
+
+// Most rows wrap here, so the two short ones look close together by comparison.
+func TestPDFShortRowsAmongWrappedOnesStayRows(t *testing.T) {
+	cells := []placedText{{0, 100, "name"}, {200, 100, "role"}}
+	y := 146
+	for i, lines := range []int{2, 2, 1, 1, 2, 2} {
+		cells = append(cells, placedText{200, y, "Lead"})
+		for k := 0; k < lines; k++ {
+			cells = append(cells, placedText{0, y + 21*k, fmt.Sprintf("Person %c%d", 'A'+i, k)})
+		}
+		y += 25 + 21*(lines-1)
+	}
+	rows, err := decodePDFTables(skiaTablePDF(cells...))
+	if err != nil || len(rows) != 6 {
+		t.Fatalf("got %d rows: %#v, %v", len(rows), rows, err)
 	}
 }
 
@@ -136,5 +185,42 @@ func TestPDFTightGroupsStayRows(t *testing.T) {
 	rows, err := decodePDFTables(skiaTablePDF(cells...))
 	if err != nil || len(rows) != 5 {
 		t.Fatalf("got %d rows: %#v, %v", len(rows), rows, err)
+	}
+}
+
+// Rows with an empty cell are never full lines. Close together, below rows that
+// stand apart, they must not be read as the lines of one wrapped row.
+func TestPDFTightRowsWithEmptyCellsStayRows(t *testing.T) {
+	xs := []int{0, 100, 300, 420}
+	for name, tight := range map[string][][]string{
+		"numbers":         {{"0", "", "0.597", "0.395"}, {"1", "", "0.751", "0.604"}, {"2", "", "0.950", "0.753"}},
+		"labels":          {{"Colour", "", "Pale yellow", ""}, {"Odour", "", "Floral", ""}, {"State", "", "Liquid", ""}},
+		"repeated values": {{"Ann", "Sales", "Office", ""}, {"Ben", "", "Office", "yes"}, {"Cy", "Ops", "Office", ""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var cells []placedText
+			y := 100
+			add := func(row []string) {
+				for i, text := range row {
+					if text != "" {
+						cells = append(cells, placedText{xs[i], y, text})
+					}
+				}
+			}
+			add([]string{"name", "team", "place", "note"})
+			for _, who := range []string{"Kim", "Lou", "Max", "Ned"} {
+				y += 33
+				add([]string{who, "Ops", "Remote", "none"})
+			}
+			y += 17
+			for _, row := range tight {
+				y += 16
+				add(row)
+			}
+			rows, err := decodePDFTables(skiaTablePDF(cells...))
+			if err != nil || len(rows) != 7 {
+				t.Fatalf("got %d rows: %#v, %v", len(rows), rows, err)
+			}
+		})
 	}
 }

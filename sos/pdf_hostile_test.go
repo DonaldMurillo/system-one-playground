@@ -10,11 +10,15 @@ import (
 	"time"
 )
 
-// pdfWith joins numbered objects into a file; object N is objs[N-1].
+// pdfWith joins numbered objects into a file; object N is objs[N-1], and an
+// empty one is left out.
 func pdfWith(objs ...string) []byte {
 	var b strings.Builder
 	b.WriteString("%PDF-1.5\n")
 	for i, o := range objs {
+		if o == "" {
+			continue
+		}
 		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
 	}
 	return []byte(b.String())
@@ -78,6 +82,26 @@ func TestPDFObjectStreamOffsetsCannotOverflow(t *testing.T) {
 	}
 }
 
+// sharedObjectPDF compresses one large object, number 4, that every page uses.
+func sharedObjectPDF(shared string, page func(i int) string) []byte {
+	const pages = 300
+	var kids strings.Builder
+	objs := make([]string, 0, pages)
+	for i := 0; i < pages; i++ {
+		fmt.Fprintf(&kids, "%d 0 R ", 8+i)
+		objs = append(objs, page(i))
+	}
+	return pdfWith(append([]string{
+		"<< /Type /Catalog /Pages 3 0 R >>",
+		pdfStream("", ""),
+		"<< /Type /Pages /Kids [" + kids.String() + "] >>",
+		"", // in the object stream below
+		pdfStream("", "BT /F1 12 Tf (x) Tj ET"),
+		pdfStream("", strings.Repeat("/F Do ", 40)),
+		pdfStream("/Subtype /Form /Matrix 4 0 R", "BT /F1 12 Tf (x) Tj ET"),
+	}, append(objs, pdfDeflated("/Type /ObjStm /N 1 /First 4", "4 0 "+shared))...)...)
+}
+
 func TestPDFHostileFilesStayBounded(t *testing.T) {
 	const bigSize = 1 << 20
 	spaces := strings.Repeat(" ", bigSize)
@@ -109,6 +133,20 @@ func TestPDFHostileFilesStayBounded(t *testing.T) {
 		{"operands without an operator", pdfWith(
 			"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
 			"<< /Type /Page /Contents 4 0 R >>", pdfDeflated("", many("1 ", bigSize/2))), true},
+		{"content list shared by many pages", sharedObjectPDF("["+many("2 0 R ", 100000)+"]",
+			func(int) string { return "<< /Type /Page /Contents 4 0 R >>" }), true},
+		{"width list shared by many fonts", sharedObjectPDF("["+many("0 1 500 ", 50000)+"]",
+			func(i int) string {
+				return fmt.Sprintf("<< /Type /Page /Contents 5 0 R /Resources << /Font << /F1 << /X %d /Subtype /Type0 /DescendantFonts [<< /W 4 0 R >>] >> >> >> >>", i)
+			}), true},
+		{"matrix shared by many forms", sharedObjectPDF("["+many("1 ", 500000)+"]",
+			func(int) string {
+				return "<< /Type /Page /Contents 6 0 R /Resources << /XObject << /F 7 0 R >> >> >>"
+			}), false},
+		{"font list shared by many pages", sharedObjectPDF("<< "+many("/F 9 0 R ", 100000)+">>",
+			func(i int) string {
+				return fmt.Sprintf("<< /Type /Page /Contents 5 0 R /Resources << /X %d /Font 4 0 R >> >>", i)
+			}), false},
 		{"streams that never end", append([]byte("%PDF-1.5\n"), many("1 0 obj <<>>stream\nendobj\n", 1<<18)...), false},
 	}
 	for _, tc := range cases {
@@ -136,7 +174,7 @@ func TestPDFKeepsPagesAfterAWordEndingInStream(t *testing.T) {
 		"<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>",
 		"<< /Type /Page /Contents 4 0 R >>",
 		pdfStream("", "BT /F1 12 Tf 10 700 Td (Page One) Tj ET"),
-		"<< /Title (Upstream\nNotes) /Next (a stream\nof words) >>",
+		"<< /Title (Upstream\nNotes) /Next (a >>stream\nof \\) words (>>stream\n)) >>",
 		"<< /Type /Page /Contents 7 0 R >>",
 		pdfStream("", "BT /F1 12 Tf 10 700 Td (Page Two) Tj ET"),
 	)
@@ -178,7 +216,14 @@ func TestPDFHostileTablesStayBounded(t *testing.T) {
 	for i := 0; i < 50000; i++ {
 		fmt.Fprintf(&wide, "BT /F1 1 Tf 0 -%d Td (1) Tj ET BT /F1 1 Tf 90 -%d Td (2) Tj ET\n", i*9, i*9)
 	}
-	for name, raw := range map[string][]byte{"wide header over many rows": page(wide.String()), "lines packed together": page(packed.String())} {
+	var ragged strings.Builder
+	for i := 0; i < 20000; i++ {
+		fmt.Fprintf(&ragged, "BT /F1 1 Tf %d 700 Td (h) Tj ET\n", i*10)
+	}
+	for i := 0; i < 50000; i++ {
+		fmt.Fprintf(&ragged, "BT /F1 1 Tf %d %d Td (h) Tj ET\n", i%5000*10, 690-i/5000*10)
+	}
+	for name, raw := range map[string][]byte{"short rows under a wide header": page(ragged.String()), "wide header over many rows": page(wide.String()), "lines packed together": page(packed.String())} {
 		t.Run(name, func(t *testing.T) {
 			done := make(chan struct{})
 			go func() { _, _ = decodePDFTables(raw); close(done) }()

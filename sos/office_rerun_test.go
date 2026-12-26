@@ -67,7 +67,12 @@ func TestEnglishPipelineKeepsSourcesNamedNearSaveVerbs(t *testing.T) {
 		"Write a summary of rows in expenses.csv to summary.md.",
 		"Output the rows in expenses.csv as out.json.",
 		"Export the file called expenses.csv to software.csv.",
+		"Save all Software entries in expenses.csv into a new Excel workbook called software.xlsx.",
+		"Save the rows from expenses.csv, sorted by amount descending, to software.csv.",
+		"Take the Software entries in expenses.csv and save them in software.csv.",
 		"Export a file called expenses.csv to software.csv.",
+		"Save the list exported last week to expenses.csv to software.csv.",
+		"Save the exported list in expenses.csv to software.csv.",
 		"Use the list exported to expenses.csv, keep only Software entries, sort by amount descending, and save to software.csv.",
 	} {
 		for _, rerun := range []bool{false, true} {
@@ -131,5 +136,67 @@ func TestEnglishPipelineNeverIgnoresANamedSource(t *testing.T) {
 	const src = "Read expenses.csv, keep only Software entries, sort by amount descending, and save to software.csv, then refresh summary.docx.\n"
 	if a, err := analyzeAssisted(src, dir); err == nil && !strings.Contains(a.Canonical, "summary.docx") {
 		t.Fatalf("summary.docx was dropped:\n%s", a.Canonical)
+	}
+}
+
+// Once every output exists, none of them may turn into a source.
+func TestEnglishPipelineRerunsWithSeveralOutputs(t *testing.T) {
+	const read = "Read expenses.csv, keep only Software entries, sort by amount descending"
+	for _, tc := range []struct {
+		src  string
+		outs []string
+	}{
+		{read + ". Create a Word report called report.docx and also export the table to software.csv.", []string{"report.docx", "software.csv"}},
+		{read + ", build a report saved as software.docx and save to software.csv.", []string{"software.docx", "software.csv"}},
+		{read + ", save it in software.csv and export it to software.json.", []string{"software.csv", "software.json"}},
+		{"Read expenses.csv, keep only Software entries, and save to software.csv. Sort software.csv by amount descending.", []string{"software.csv"}},
+		{read + ", and create a Word report called report.docx for the rows in expenses.csv.", []string{"report.docx"}},
+		{read + ", and save the filtered rows in software.csv.", []string{"software.csv"}},
+		{"Take expenses.csv, keep only Software entries and put them in a file called software.csv.", []string{"software.csv"}},
+		{"Convert expenses.csv to software.xlsx.", []string{"software.xlsx"}},
+		{"Turn expenses.csv into software.xlsx.", []string{"software.xlsx"}},
+	} {
+		t.Run(tc.src, func(t *testing.T) {
+			dir := t.TempDir()
+			_ = os.WriteFile(filepath.Join(dir, "expenses.csv"), []byte(rerunExpenses), 0o644)
+			first, err := analyzeAssisted(tc.src+"\n", dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, out := range tc.outs {
+				if !strings.Contains(first.Canonical, `in "`+out+`"`) {
+					t.Errorf("%s is not saved:\n%s", out, first.Canonical)
+				}
+				_ = os.WriteFile(filepath.Join(dir, out), []byte(rerunExpenses), 0o644)
+			}
+			second, err := analyzeAssisted(tc.src+"\n", dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first.Canonical != second.Canonical {
+				t.Fatalf("first run:\n%s\nsecond run:\n%s", first.Canonical, second.Canonical)
+			}
+		})
+	}
+}
+
+// Refusing is fine here. Reading an output or writing to a source is not.
+func TestEnglishPipelineNeverSwapsSourceAndOutput(t *testing.T) {
+	for _, src := range []string{
+		"Save to software.csv the Software rows in expenses.csv.",
+		"Create software.csv from the Software entries in expenses.csv.",
+		"Join software.csv with the list exported to expenses.csv using vendor and save to joined.csv.",
+		"Write a report comparing software.csv to expenses.csv and save to joined.docx.",
+		"Write a report comparing software.csv to expenses.csv.",
+		"Save the Software rows to software.csv and expenses.csv.",
+	} {
+		dir := t.TempDir()
+		for _, f := range []string{"expenses.csv", "software.csv"} {
+			_ = os.WriteFile(filepath.Join(dir, f), []byte(rerunExpenses), 0o644)
+		}
+		a, err := analyzeAssisted(src+"\n", dir)
+		if err == nil && (strings.Contains(a.Canonical, ` in "expenses.csv"`) || strings.HasPrefix(src, "Save") && strings.Contains(a.Canonical, `read "software.csv"`)) {
+			t.Errorf("%s\n%s", src, a.Canonical)
+		}
 	}
 }

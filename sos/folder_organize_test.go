@@ -207,3 +207,21 @@ func TestEnglishFolderOrganizeDemoSentences(t *testing.T) {
 		}
 	}
 }
+
+func TestEnglishFolderOrganizeRefusesExtraWorkBesideTheFolders(t *testing.T) {
+	const rest = "Move every PDF file into documents.\nCopy every CSV file into spreadsheets.\nSave a manifest to documents/manifest.txt.\n"
+	for _, create := range []string{
+		"Create a documents folder and a spreadsheets folder, and delete old.txt.\n",
+		"Create a documents folder and a spreadsheets folder, and rename a.txt to b.txt.\n",
+		"Create a documents folder for papers and delete everything old and a spreadsheets folder.\n",
+		"Create a documents folder and a spreadsheets folder.\nCreate a logs folder for logs.\n",
+		"Create documents, logs, and spreadsheets folders.\n",
+		"Create a documents folder, a logs folder, and a spreadsheets folder.\n",
+	} {
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "a.pdf"), []byte("x"), 0o644)
+		if a, err := analyzeAssisted(create+rest, dir); err == nil {
+			t.Errorf("%q compiled to:\n%s", create, a.Canonical)
+		}
+	}
+}

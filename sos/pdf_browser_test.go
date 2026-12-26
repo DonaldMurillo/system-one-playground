@@ -64,7 +64,7 @@ endbfchar
 2 beginbfrange
 <0010> <0012> <0041>
 <0020> <0021> [<0078> <0066006C>]
-endbfrange`, cmap)
+endbfrange`, cmap, newPDFBudget())
 	font := &pdfFont{cmap: cmap, codeLen: 2, widths: map[int]float64{}, defWidth: 1, budget: newPDFBudget()}
 	raw := []byte{0, 1, 0, 2, 0, 0x10, 0, 0x12, 0, 0x20, 0, 0x21}
 	if got, _ := font.decode(raw, 12, 0, 0); got != "fi\u2019ACxfl" {
