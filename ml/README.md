@@ -1,9 +1,11 @@
 # SysOneScript Local English-to-SOS Model Pipeline
 
-This directory holds the gold evaluation benchmark and Google Colab training
-workflow for SysOneScript's tiny bundled English-to-SOS neural translator.
-See [`docs/english-neural-compiler.md`](../docs/english-neural-compiler.md) for
-the full architecture and wire format (`neural-prompt-v1` / `neural-output-v1`).
+This directory holds the gold evaluation benchmark, Model Card, lightweight
+checksum manifests, and Google Colab training workflow for SysOneScript's tiny
+bundled English-to-SOS neural translator (`smollm2-360m-sos-v12`).
+- **Model Card, Benchmarks & Licensing:** [`ml/MODEL_CARD.md`](MODEL_CARD.md)
+- **Checksums & Provenance Manifests:** [`ml/manifests/`](manifests/)
+- **Architecture & Wire Contract:** [`docs/english-neural-compiler.md`](../docs/english-neural-compiler.md) (`neural-prompt-v1` / `neural-output-v1`)
 
 ## Quick commands (local)
 
@@ -13,10 +15,10 @@ Validate all 115 gold English-to-SOS cases against the real `sos.Check` compiler
 go run ./cmd/soseval -validate-gold
 ```
 
-Generate a verified `v7` synthetic dataset (covering everyday office, `env`, `markdown table`, `merge`, `unique by`, duration math, HTTP recovery, folder watch, file polling, CLI `command`/`option`, JSONL run history, and honest capability/safety guards with automatic benchmark leakage exclusion):
+Generate a verified `v12` synthetic dataset (covering everyday office, OOD casual paraphrases, schema-grounded `RECORDS:` column resolution, 1-step compiler self-repair, multi-sentence paragraphs, and capability/safety guards with automatic benchmark leakage exclusion):
 
 ```sh
-go run ./cmd/sosdatagen -out-dir ml/data -train 24000 -val 1500
+go run ./cmd/sosdatagen -out-dir ml/data/v12 -train 20000 -val 1000
 ```
 
 Export byte-identical Go prompts for evaluation, or score predictions from a run:
