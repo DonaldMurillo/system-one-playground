@@ -601,7 +601,9 @@ func TestPDFRowsThatLookLikePageNotes(t *testing.T) {
 	page := func(top int, lines ...string) (cells []placedText) {
 		for i, line := range lines {
 			for k, text := range strings.Split(line, "|") {
-				cells = append(cells, placedText{k * 170, top + 33*i, text})
+				if text != "" {
+					cells = append(cells, placedText{k * 170, top + 33*i, text})
+				}
 			}
 		}
 		return cells
@@ -659,6 +661,38 @@ func TestPDFRowsThatLookLikePageNotes(t *testing.T) {
 			"[map[December 2026:Free status:Open vendor:Acme] map[December 2026:8 status:Paid vendor:Beta] map[December 2026:7 status:Paid vendor:Zeta]]"},
 		"years as names, and a blank": {[][]placedText{page(names, "vendor|2025|2026", "Acme|N/A|$1.00", "Beta|$8.00|$9.00")},
 			"[map[2025:N/A 2026:1 vendor:Acme] map[2025:8 2026:9 vendor:Beta]]"},
+		"years as names, and an empty cell": {[][]placedText{page(names, "vendor|2025|2026", "Acme|$1.00|$2.00", "Beta||$9.00", "Gamma|$5.00|$6.00")},
+			"[map[2025:1 2026:2 vendor:Acme] map[2025: 2026:9 vendor:Beta] map[2025:5 2026:6 vendor:Gamma]]"},
+		"years as names, and an empty cell first": {[][]placedText{page(names, "vendor|2025|2026", "Acme||$1.00", "Beta|$8.00|$9.00", "Gamma|$5.00|$6.00")},
+			"[map[2025: 2026:1 vendor:Acme] map[2025:8 2026:9 vendor:Beta] map[2025:5 2026:6 vendor:Gamma]]"},
+		"years beside an empty corner, drawn line by line": {[][]placedText{{{120, 100, "2025"}, {250, 100, "2026"}, {0, 133, "Figment Design"}, {120, 133, "N/A"}, {250, 133, "$1.00"}, {0, 149, "Tools"},
+			{0, 185, "Harbor"}, {120, 185, "$8.00"}, {250, 185, "$9.00"}}}, "[map[2025:N/A 2026:1] map[2025:8 2026:9]]"},
+		"months in the rows, and an empty cell": {[][]placedText{page(names, "project|launch|owner", "Alpha|October 2026|Alice", "Beta|November 2026|Bob", "Gamma|December 2026", "Delta|January 2027|Dave", "Epsilon|February 2027|Eve")},
+			"[map[launch:October 2026 owner:Alice project:Alpha] map[launch:November 2026 owner:Bob project:Beta] map[launch:December 2026 owner: project:Gamma] map[launch:January 2027 owner:Dave project:Delta] map[launch:February 2027 owner:Eve project:Epsilon]]"},
+		"a month as a name, with room and an empty cell below": {[][]placedText{append(page(70, "vendor|status|December 2026"), page(130, "Acme|Open", "Beta|Paid|$8.00", "Zeta|Paid|$7.00")...)},
+			"[map[December 2026: status:Open vendor:Acme] map[December 2026:8 status:Paid vendor:Beta] map[December 2026:7 status:Paid vendor:Zeta]]"},
+		"a title and a line of its own": {[][]placedText{append(page(40, year), append(page(70, "All figures in USD"), page(names, "vendor|status|amount", "Acme|Open|$9.00", "Beta|Paid|$8.00", "Zeta|Paid|$7.00")...)...)},
+			"[map[amount:9 status:Open vendor:Acme] map[amount:8 status:Paid vendor:Beta] map[amount:7 status:Paid vendor:Zeta]]"},
+		"a title with a quarter": {[][]placedText{above(page(names, "vendor|status|amount", "Acme|Open|$9.00", "Beta|Paid|$8.00", "Zeta|Paid|$7.00"), 62, "Acme Corp|Q4 2026")},
+			"[map[amount:9 status:Open vendor:Acme] map[amount:8 status:Paid vendor:Beta] map[amount:7 status:Paid vendor:Zeta]]"},
+		"a title with a day": {[][]placedText{above(page(names, "vendor|status|amount", "Acme|Open|$9.00", "Beta|Paid|$8.00", "Zeta|Paid|$7.00"), 62, "Acme Corp|2026-12-26")},
+			"[map[amount:9 status:Open vendor:Acme] map[amount:8 status:Paid vendor:Beta] map[amount:7 status:Paid vendor:Zeta]]"},
+		"a dated title above two columns": {[][]placedText{{{0, 62, "Acme Corp"}, {330, 62, "December 2026"}, {8, 100, "vendor"}, {178, 100, "role"}, {8, 133, "Acme"}, {178, 133, "Free"}, {8, 166, "Beta"}, {178, 166, "Open"}, {8, 199, "Harbor"}, {178, 199, "Paid"}}},
+			"[map[role:Free vendor:Acme] map[role:Open vendor:Beta] map[role:Paid vendor:Harbor]]"},
+		"a footer close to the table": {[][]placedText{{{8, 100, "vendor"}, {178, 100, "role"}, {8, 133, "Acme"}, {178, 133, "Free"}, {8, 166, "Beta"}, {178, 166, "Open"}, {8, 199, "Harbor"}, {178, 199, "Paid"}, {0, 240, "Confidential"}, {330, 240, "Acme Corp"}}},
+			"[map[role:Free vendor:Acme] map[role:Open vendor:Beta] map[role:Paid vendor:Harbor]]"},
+		"a last row of names that stands out": {[][]placedText{{{8, 100, "vendor"}, {178, 100, "amount"}, {8, 133, "Acme"}, {178, 133, "$1.00"}, {8, 166, "Beta"}, {178, 166, "$2.00"}, {0, 199, "Total"}, {178, 199, "$3.00"}}},
+			"[map[amount:1 vendor:Acme] map[amount:2 vendor:Beta] map[amount:3 vendor:Total]]"},
+		"a month centred over its column": {[][]placedText{{{8, 100, "vendor"}, {178, 100, "December 2026"}, {8, 133, "Acme"}, {178, 133, "Free"}, {8, 166, "Beta"}, {178, 166, "Open"}, {8, 199, "Harbor"}, {178, 199, "Paid"}}},
+			"[map[December 2026:Free vendor:Acme] map[December 2026:Open vendor:Beta] map[December 2026:Paid vendor:Harbor]]"},
+		"an empty corner above a row with an empty cell": {[][]placedText{{{170, 100, "launch"}, {340, 100, "due"}, {0, 133, "Zeta"}, {340, 133, "11/12"}, {0, 166, "Paid"}, {170, 166, "May 2027"}, {340, 166, "11/20"}, {0, 199, "Harbor"}, {170, 199, "June 2027"}, {340, 199, "9/28"}}},
+			"[map[due:11/12 launch:] map[due:11/20 launch:May 2027] map[due:9/28 launch:June 2027]]"},
+		"dates that wrap": {[][]placedText{{{0, 100, "vendor"}, {170, 100, "signed"}, {340, 100, "role"}, {0, 133, "Acme"}, {170, 133, "Dec"}, {170, 149, "24,"}, {170, 165, "2026"}, {340, 133, "Open"},
+			{0, 199, "Beta"}, {170, 199, "Nov"}, {170, 215, "2,"}, {170, 231, "2026"}, {340, 199, "Paid"}}}, "[map[role:Open signed:Dec 24, 2026 vendor:Acme] map[role:Paid signed:Nov 2, 2026 vendor:Beta]]"},
+		"a cell that goes on, on the next page": {[][]placedText{{{0, 100, "vendor"}, {170, 100, "note"}, {0, 133, "Acme"}, {170, 133, "North"}, {170, 149, "America"}, {0, 199, "Beta"}, {170, 199, "Single Sign-On"}}, {{170, 60, "Access"}, {0, 93, "Harbor"}, {170, 93, "Free"}, {0, 126, "Zeta"}, {170, 126, "Open"}}},
+			"[map[note:North America vendor:Acme] map[note:Single Sign-On Access vendor:Beta] map[note:Free vendor:Harbor] map[note:Open vendor:Zeta]]"},
+		"rows with empty cells, evenly spaced": {[][]placedText{append(page(80, "status|period|region"), page(names+13, "Support||Weak", "None|March 2026|Engineer", "Zeta||Email", "Open||Paid", "Bob|July 2027|Acme")...)},
+			"[map[period: region:Weak status:Support] map[period:March 2026 region:Engineer status:None] map[period: region:Email status:Zeta] map[period: region:Paid status:Open] map[period:July 2027 region:Acme status:Bob]]"},
 		"tabs between the cells": {[][]placedText{{{0, 100, `date\tvendor\tamount`}, {0, 120, `2026-12-01\tAcme\t12`}, {0, 140, `2026-12-02\tBeta\t25`}}},
 			"[map[amount:12 date:2026-12-01 vendor:Acme] map[amount:25 date:2026-12-02 vendor:Beta]]"},
 		"an empty corner, drawn line by line": {[][]placedText{{{120, 100, "Q1"}, {250, 100, "Q2"}, {0, 133, "Figment Design"}, {120, 133, "Strong"}, {250, 133, "Weak"}, {0, 149, "Tools"}, {120, 149, "Growth"},
@@ -890,5 +924,15 @@ func TestPDFRowWithOnlyARightAlignedAmount(t *testing.T) {
 	want := map[string]any{"vendor": "", "amount": 1250.0}
 	if err != nil || len(rows) != 3 || !reflect.DeepEqual(rows[1], want) {
 		t.Errorf("got %#v, %v", rows, err)
+	}
+}
+
+// A short table of evenly spaced rows is not all there is when other rows follow it.
+func TestPDFRowsAfterAShortTable(t *testing.T) {
+	cells := []placedText{{0, 100, "route"}, {200, 100, "code"}, {400, 100, "total"}, {0, 133, "FLL"}, {200, 133, "AMV"}, {400, 133, "$520.81"}, {0, 166, "LAX"}, {200, 166, "YLZ"}, {400, 166, "$576.80"},
+		{0, 260, "Base fare"}, {400, 260, "$507.91"}, {0, 293, "Taxes"}, {400, 293, "$68.89"}, {0, 326, "Total charged"}, {400, 326, "$576.80"}}
+	rows, err := decodePDFTables(skiaTablePDF(cells...))
+	if text := fmt.Sprint(rows); err != nil || len(rows) < 5 || !strings.Contains(text, "Taxes") || !strings.Contains(text, "68.89") {
+		t.Errorf("got %v, %v", rows, err)
 	}
 }

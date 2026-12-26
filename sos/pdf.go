@@ -405,21 +405,33 @@ func countPipedPDFLines(lines []pdfLine) int {
 	return n
 }
 
-// namesPDFYears reports whether the first row names columns by year, as in "Category |
-// 2025 | 2026", which would pass for a row of numbers.
-func namesPDFYears(rows [][]string) bool {
-	years := 0
-	for i, c := range rows[0] {
-		c = strings.TrimSpace(c)
-		year := pdfYearRe.MatchString(c)
-		if c == "" || !year && isPDFValue(c) || i == 0 && year {
+// pdfHeaderRow finds the names of the columns. A first row that names them by year, as
+// in "Category | 2025 | 2026", would pass for a row of numbers.
+func pdfHeaderRow(rows [][]string) (int, []string) {
+	if len(rows) > 1 && namesPDFYears(rows[0], rows[1]) {
+		rows = rows[:1]
+	}
+	return detectTabularHeaderRow(rows)
+}
+
+func namesPDFYears(row, next []string) bool {
+	years, others := 0, 0
+	for i, c := range row {
+		if c = strings.TrimSpace(c); pdfYearRe.MatchString(c) {
+			years++
+		} else if c == "" && i > 0 || isPDFValue(c) {
 			return false
 		}
-		if year {
-			years++
+	}
+	for _, c := range next {
+		if !pdfYearRe.MatchString(strings.TrimSpace(c)) {
+			others++
 		}
 	}
-	return years > 1 && len(rows[1]) == len(rows[0])
+	if years == len(row) { // beside an empty corner
+		return years > 1 && len(next) <= len(row)+1 && others > 1
+	}
+	return years > 1 && len(next) <= len(row) && !pdfYearRe.MatchString(strings.TrimSpace(row[0]))
 }
 
 // decodePDFTables extracts tabular records across all pages of a PDF document
@@ -453,8 +465,8 @@ func decodePDFTables(data []byte) ([]any, error) {
 		return []any{}, nil
 	}
 
-	hIdx, headers := detectTabularHeaderRow(rows)
-	if named || namesPDFYears(rows) {
+	hIdx, headers := pdfHeaderRow(rows)
+	if named {
 		hIdx, headers = detectTabularHeaderRow(rows[:1])
 	}
 	headerSig := strings.ToLower(strings.Join(headers, "|"))

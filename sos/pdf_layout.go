@@ -523,7 +523,7 @@ func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 	if len(rows) < 2 {
 		return out, nil
 	}
-	hIdx, _ := detectTabularHeaderRow(out)
+	hIdx, _ := pdfHeaderRow(out)
 	if len(rows)*len(out[hIdx]) > pdfMaxTableCells {
 		return nil, fmt.Errorf("pdf table is too large to read: %d rows of %d columns", len(rows), len(out[hIdx]))
 	}
@@ -534,9 +534,16 @@ func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 	grow := func(c *pdfCell, by pdfCell) {
 		c.x0, c.x1 = math.Min(c.x0, by.x0), math.Max(c.x1, by.x1)
 	}
+	// Below an empty corner each row starts with its name.
+	named := func(r pdfTableLine) bool { return len(r.cells) > 1 && r.cells[0].x1 < cols[0].x0 }
+	corner := false
+	for _, r := range rows[hIdx+1:] {
+		corner = corner || len(r.cells) == len(cols)+1 && named(r)
+	}
+	first := cols[0]
 	// Full rows show how far each column really reaches.
 	for _, r := range rows[hIdx+1:] {
-		if len(r.cells) == len(cols) {
+		if len(r.cells) == len(cols) && !(corner && r.cells[0].x1 < first.x0) {
 			for i := range cols {
 				grow(&cols[i], r.cells[i])
 			}
@@ -544,7 +551,8 @@ func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 	}
 	for i := hIdx + 1; i < len(rows); i++ {
 		r := rows[i]
-		if len(r.cells) == 0 || len(r.cells) == len(cols) {
+		beside := corner && len(r.cells) > 0 && r.cells[0].x1 < first.x0
+		if len(r.cells) == 0 || len(r.cells) == len(cols) && !beside {
 			continue
 		}
 		if !budget.spend(len(r.cells) * len(cols)) {
@@ -553,6 +561,8 @@ func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 		cells := r.cells
 		if len(cells) > len(cols) && cells[0].x1 < cols[0].x0 && cells[1].x0 < cols[0].x1 && cells[1].x1 > cols[0].x0 {
 			cells = cells[1:] // the name of a row, below an empty corner
+		} else if beside {
+			cells = cells[1:]
 		}
 		placed := make([]string, len(cols))
 		for _, c := range cells {
