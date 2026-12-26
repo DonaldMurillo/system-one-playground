@@ -24,6 +24,7 @@ type pdfDrawnCell struct {
 	page        int
 	top, bottom float64 // baselines of its first and last line
 	size        float64
+	font        *pdfFont
 	drawn       []byte
 	broken      bool // holds lines that look like rows of their own
 }
@@ -89,7 +90,7 @@ func (d *pdfDrawn) collect(page int, runs []pdfRun) {
 			d.over = true
 			return
 		}
-		d.cells = append(d.cells, pdfDrawnCell{pdfCell: pdfCell{x0: r.x0, x1: r.x1}, page: page, top: r.y, bottom: r.y, size: r.size, drawn: []byte(r.text)})
+		d.cells = append(d.cells, pdfDrawnCell{pdfCell: pdfCell{x0: r.x0, x1: r.x1}, page: page, top: r.y, bottom: r.y, size: r.size, font: r.font, drawn: []byte(r.text)})
 		prev, line = r, 0
 	}
 }
@@ -520,15 +521,25 @@ func (p *pdfPageNotes) titleRows(page [][]pdfDrawnCell, printed, first bool) int
 			n = i + 1
 			continue
 		}
+		below := page[i+1:]
+		for len(below) > 0 && len(below[0]) == 1 {
+			below = below[1:]
+		}
+		if first {
+			names, title := pdfNamesByFont(row, below)
+			// Below the names there may be a row of units in a font of its own.
+			if title = title && (gap > 1.4*p.usual || pdfHasDate(row, pdfTitleDateRe)); title {
+				n = i + 1
+			}
+			if title || names {
+				break
+			}
+		}
 		if first && pdfHasDate(row, pdfTitleDateRe) && !pdfHoldsValues(page[i+1:i+2]) && besidePDFTable(row, page[i+1:]) {
 			n = i + 1
 			break
 		}
 		// A title with a date in it that has too few cells to name the columns.
-		below := page[i+1:]
-		for len(below) > 0 && len(below[0]) == 1 {
-			below = below[1:]
-		}
 		if first && (i == 0 || gap > 1.4*p.usual) && len(below) > 0 && len(row) < len(below[0]) && pdfHasDate(row, pdfTitleDateRe) &&
 			(abovePDFNames(row, below, false) || !pdfHoldsValues(below[:1]) && narrowerPDFRow(row, below)) {
 			n = i + 1
@@ -670,6 +681,38 @@ func abovePDFNames(row []pdfDrawnCell, below [][]pdfDrawnCell, far bool) bool {
 		return far || row[0].x0 <= names[0].x1 // or else the names above an empty corner
 	}
 	return far || (pdfHasDate(row, pdfMonthRe) || pdfHasDate(row, pdfTitleDateRe) && pastPDFTable(row, below)) && !oneOfPDFNames(row, below) || len(row) == len(names) && !abovePDFCells(row, names)
+}
+
+// pdfNamesByFont tells the names of the columns by their font, which most programs make
+// bold. Either a row holds them, or the row below it does and it is a title. It says
+// neither when the fonts do not show it.
+func pdfNamesByFont(row []pdfDrawnCell, below [][]pdfDrawnCell) (names, title bool) {
+	if len(below) < 2 || len(row) < 2 || len(below[1]) < 2 || pdfHoldsValues(below[:1]) {
+		return false, false
+	}
+	if row, below = row[:minInt(64, len(row))], below[:2]; len(below[0]) > 64 || len(below[1]) > 64 {
+		return false, false
+	}
+	next, after := below[0], below[1]
+	switch {
+	case !samePDFFont(next[1:], after[1:]): // the first cell of a row may be bold too
+		return false, !samePDFFont(row, next)
+	case len(row) >= len(next) && !samePDFFont(row, next[1:]):
+		return math.Abs(row[0].size-next[1].size) <= 0.05*next[1].size, false
+	}
+	return false, false
+}
+
+// samePDFFont reports whether a cell of one row is in the font and size of one of the other.
+func samePDFFont(a, b []pdfDrawnCell) bool {
+	for _, c := range a {
+		for _, other := range b {
+			if c.font == other.font && math.Abs(c.size-other.size) <= 0.05*c.size {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // pastPDFTable reports whether a row goes from the start of a table to past the end of

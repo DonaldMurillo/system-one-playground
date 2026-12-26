@@ -67,6 +67,7 @@ type pdfRun struct {
 	x0, x1, y, size float64
 	text            string
 	block           int32 // which BT..ET block showed it
+	font            *pdfFont
 	mark            int32 // the number of the marked text it is part of, or pdfNoMark
 }
 
@@ -189,7 +190,7 @@ func (p *pdfInterpreter) interpret(stream []byte, resources string, ctm pdfMatri
 		}
 		p.runs = append(p.runs, pdfRun{
 			x0: x, x1: x + adv*dir, y: y,
-			size: math.Abs(st.size) * dir, text: text, block: p.block, mark: p.mark,
+			size: math.Abs(st.size) * dir, text: text, font: st.font, block: p.block, mark: p.mark,
 		})
 		tm = pdfMatrix{1, 0, 0, 1, adv, 0}.mul(tm)
 	}

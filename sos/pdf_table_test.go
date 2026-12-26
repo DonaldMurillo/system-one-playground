@@ -1,6 +1,7 @@
 package sos
 
 import (
+	"bytes"
 	"fmt"
 	"reflect"
 	"strings"
@@ -966,5 +967,42 @@ func TestPDFRowsAfterAShortTable(t *testing.T) {
 	rows, err := decodePDFTables(skiaTablePDF(cells...))
 	if text := fmt.Sprint(rows); err != nil || len(rows) < 5 || !strings.Contains(text, "Taxes") || !strings.Contains(text, "68.89") {
 		t.Errorf("got %v, %v", rows, err)
+	}
+}
+
+// Programs print the names of the columns in bold, which tells them from a title above
+// and from a first row of words below.
+func TestPDFColumnNamesByFont(t *testing.T) {
+	page := func(bold int, cells ...placedText) []byte {
+		lines := strings.SplitAfter(skiaPage(cells...), "\n")
+		for i, c := range cells {
+			if c.y == bold {
+				lines[i+1] = strings.Replace(lines[i+1], "/F1", "/F2", 1)
+			}
+		}
+		return onePagePDF(strings.Join(lines, ""), "/Font << /F1 5 0 R /F2 6 0 R >>",
+			"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>")
+	}
+	rows := []placedText{{0, 180, "Acme"}, {200, 180, "Open"}, {452, 180, "$100.00"}, {0, 206, "Beta"}, {200, 206, "Paid"}, {452, 206, "$200.00"}, {0, 232, "Zeta"}, {200, 232, "Paid"}, {452, 232, "$300.00"}}
+	names := []placedText{{0, 154, "vendor"}, {200, 154, "status"}, {456, 154, "amount"}}
+	for _, title := range [][3]string{{"Acme Corp", "Sales Report", "2026-12-26"}, {"Acme Corp", "Sales Report", "Q4 2026"}, {"Acme Corp", "Dec 2026", "Confidential"}} {
+		raw := page(154, append(append([]placedText{{0, 112, title[0]}, {215, 112, title[1]}, {430, 112, title[2]}}, names...), rows...)...)
+		got, err := decodePDFTables(raw)
+		if err != nil || len(got) != 3 || !strings.Contains(fmt.Sprint(got[0]), "vendor:Acme") {
+			t.Errorf("%v: %v %v", title, err, got)
+		}
+	}
+	for _, name := range []string{"Sales 2026", "Q4 2026", "December 2026"} {
+		raw := page(100, []placedText{{0, 100, "Vendor"}, {230, 100, name}, {0, 142, "Acme"}, {200, 142, "Pending"}, {0, 168, "Beta"}, {200, 168, "$8.00"}, {0, 194, "Zeta"}, {200, 194, "$7.00"}, {0, 220, "Harbor"}, {200, 220, "$9.00"}}...)
+		got, err := decodePDFTables(raw)
+		if err != nil || len(got) != 4 || !strings.Contains(fmt.Sprint(got[0]), name+":Pending") {
+			t.Errorf("%s: %v %v", name, err, got)
+		}
+	}
+	units := page(100, []placedText{{0, 100, "Region"}, {200, 100, "Sales"}, {400, 100, "Cost"}, {0, 126, "(area)"}, {200, 126, "USD"}, {400, 126, "USD"}, {0, 152, "West"}, {200, 152, "$8.00"}, {400, 152, "$7.00"}, {0, 178, "East"}, {200, 178, "$6.00"}, {400, 178, "$5.00"}}...)
+	units = bytes.ReplaceAll(units, []byte("/F1 14 Tf 1 0 0 -1 200 126"), []byte("/F1 10 Tf 1 0 0 -1 200 126"))
+	units = bytes.ReplaceAll(units, []byte("/F1 14 Tf 1 0 0 -1 400 126"), []byte("/F1 10 Tf 1 0 0 -1 400 126"))
+	if got, err := decodePDFTables(units); err != nil || len(got) != 3 || !strings.Contains(fmt.Sprint(got[2]), "Region:East") {
+		t.Errorf("a row of units: %v %v", err, got)
 	}
 }
