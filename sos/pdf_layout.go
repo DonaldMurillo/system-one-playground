@@ -481,7 +481,10 @@ func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 			placedWidth = maxInt(placedWidth, len(l.cells))
 		}
 	}
-	merged := mergeWrappedPDFRows(lines)
+	merged := mergeWrappedPDFRows(lines, budget)
+	if err := budget.err(); err != nil {
+		return nil, err
+	}
 	var short map[int]bool
 	if placedWidth >= 2 {
 		short = shortPDFRows(merged, placedWidth)
@@ -543,6 +546,9 @@ func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 		placed := make([]string, len(cols))
 		for _, c := range r.cells {
 			k := nearestPDFColumn(cols, c)
+			if !budget.spend(len(placed[k])) { // copied when text is added to it
+				return nil, budget.err()
+			}
 			placed[k] = joinWrappedPDFText(placed[k], c.text)
 		}
 		out[i] = placed
@@ -566,7 +572,7 @@ func nearestPDFColumn(cols []pdfCell, c pdfCell) int {
 // mergeWrappedPDFRows joins the lines of table rows whose cells wrap. Lines of
 // one row sit a normal line height apart while rows have padding between them.
 // Tables without padding give no such signal and are left as they are.
-func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
+func mergeWrappedPDFRows(lines []pdfLine, budget *pdfBudget) []pdfLine {
 	width := 0
 	for _, l := range lines {
 		width = maxInt(width, len(l.cells))
@@ -661,6 +667,9 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 					columns = append(columns, c)
 					continue
 				}
+				if !budget.spend(len(columns[k].text)) { // copied when text is added to it
+					return lines
+				}
 				columns[k].text = joinWrappedPDFText(columns[k].text, c.text)
 				columns[k].x0 = math.Min(columns[k].x0, c.x0)
 				columns[k].x1 = math.Max(columns[k].x1, c.x1)
@@ -668,8 +677,8 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 		}
 		// Lines alike in two or more columns could each be a row. They are taken
 		// for one that wraps only when it fills every column and enough other
-		// rows show how far apart rows are.
-		if distinct || alike && (len(columns) < width || alone < 3) {
+		// rows show how far apart rows are. A heading needs fewer.
+		if distinct || alike && (len(columns) < width || alone < 3 && !(at == heading && wrappedPDFHeading(band, bands[at+1:]))) {
 			out = append(out, band...)
 			continue
 		}
@@ -713,7 +722,7 @@ func topOfPDFRow(band []pdfLine, header, values int) int {
 		if below == len(band) || math.Abs(band[below].y-band[values].y) > up+0.2*band[k].size || !overlapPDFCells(band[k], band[below]) {
 			break
 		}
-		exact := math.Abs(math.Abs(band[below].y-band[values].y)-up) <= 0.05*band[k].size
+		exact := math.Abs(math.Abs(band[below].y-band[values].y)-up) <= 0.08*band[k].size
 		if gap(k) > 1.2*gap(k+1) || exact && pdfColumnGap(band, k, -1) >= 0.95*pdfColumnGap(band, k, 1) {
 			top = k
 		}
@@ -798,6 +807,28 @@ func rowUnderPDFHeading(band []pdfLine, width int) bool {
 		last = i
 	}
 	return false
+}
+
+// wrappedPDFHeading reports whether the lines of a heading's band, which hold no
+// values, are clearly closer to each other than the lines of the rows below are.
+func wrappedPDFHeading(band []pdfLine, below [][]pdfLine) bool {
+	lines := band[len(band)-1:]
+	for _, b := range below[:minInt(len(below), 3)] {
+		lines = append(lines[:len(lines):len(lines)], b...)
+	}
+	if len(lines) < 2 || startsWithPDFValue(band[len(band)-1].cells) || lines[1].page != lines[0].page {
+		return false
+	}
+	apart := math.Abs(lines[1].y - lines[0].y)
+	for i := 2; i < len(lines) && lines[i].page == lines[0].page; i++ {
+		apart = math.Max(apart, math.Abs(lines[i].y-lines[i-1].y))
+	}
+	for i := 1; i < len(band); i++ {
+		if startsWithPDFValue(band[i].cells) || 1.4*math.Abs(band[i].y-band[i-1].y) > apart {
+			return false
+		}
+	}
+	return true
 }
 
 // centredPDFRow reports whether lines of one cell each are a row whose cells are

@@ -239,6 +239,8 @@ func TestEnglishPipelineNeverSwapsSourceAndOutput(t *testing.T) {
 		"Read software.csv, keep only Software entries, and write a summary of the rows exported last week to expenses.csv. Save the result to summary.csv.",
 		"Read software.csv. Write a summary of the rows exported last week to expenses.csv. Save the result to summary.docx.",
 		"Read software.csv. Write a report on the file called expenses.csv. Save the result to summary.docx.",
+		"Read software.csv, keep only Software entries, sort by amount from highest to lowest.\nSave the rows stored last week to expenses.csv.",
+		"Read software.csv, keep only Software entries, sort by amount from highest to lowest.\nSave the rows previously saved last week to expenses.csv.",
 	} {
 		dir := t.TempDir()
 		for _, f := range []string{"expenses.csv", "software.csv"} {
@@ -272,6 +274,10 @@ func TestEnglishPipelineNeverJoinsWithAnOutput(t *testing.T) {
 		"combine and save software.csv along with software.json and save to report.docx.",
 		"combine and place it in software.json, then save to software.csv.",
 		"combine them, saving to software.csv along with software.json.",
+		"combine them and keep the rows in software.json, and save to software.csv.",
+		"combine them and place all the rows in software.json, and save a report to report.docx.",
+		"combine them and save the combined rows in software.json, then write a report called report.docx.",
+		"combine and save the joined rows into software.json along with software.csv.",
 		"combine them, exporting to software.csv, also software.json.",
 		"combine and leave a copy in software.json, and save a report to report.docx.",
 		"combine them and save the rows in software.json, then write a report called report.docx.",
@@ -409,6 +415,12 @@ func TestEnglishPipelineStillJoinsTwoSources(t *testing.T) {
 		"Create joined.csv, and combine invoices.csv and accounts.csv using AccountID.",
 		"Combine and save invoices.csv along with accounts.csv, join on AccountID, and save to joined.csv.",
 		"To create joined.csv, combine invoices.csv with accounts.csv using AccountID.",
+		"Combine and export invoices.csv along with accounts.csv on AccountID, sort by Amount descending, and save to joined.csv.",
+		"Combine and save the 2026 invoices.csv along with accounts.csv on AccountID to joined.csv.",
+		"Combine and export the rows in the 2026 invoices.csv with the 2026 accounts.csv on AccountID, and save it to joined.csv.",
+		"Save the rows in invoices.csv along with the rows in the 2026 accounts.csv, join on AccountID, to joined.csv.",
+		"Merge invoices.csv along with all the rows in accounts.csv on AccountID, and save to joined.csv.",
+		"Match up invoices.csv and keep the rows in accounts.csv on AccountID, and save to joined.csv.",
 	} {
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "invoices.csv"), []byte("InvoiceID,AccountID,Amount\n1,A1,100\n"), 0o644)

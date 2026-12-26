@@ -375,6 +375,27 @@ func TestPDFHostileTablesStayBounded(t *testing.T) {
 	}
 }
 
+// Adding text to a cell copies it, so many pieces after a long one add up.
+func TestPDFLongCellsStayBounded(t *testing.T) {
+	long := "(" + strings.Repeat("1", 1<<20) + ") Tj "
+	heading := "BT /F1 12 Tf 0 700 Td (date) Tj ET BT /F1 12 Tf 100 700 Td (amount) Tj ET\n"
+	stacked := heading
+	for band := 0; band < 40; band++ {
+		stacked += fmt.Sprintf("BT /F1 12 Tf 0 %d Td (a) Tj 100 0 Td %sET\n", 600-band*2000, long)
+		for i := 1; i < 200; i++ {
+			stacked += fmt.Sprintf("BT /F1 12 Tf 100 %d Td (b) Tj ET\n", 600-band*2000-i*12)
+		}
+	}
+	for name, content := range map[string]string{
+		"cells of one row":   heading + "BT /F1 12 Tf 100 600 Td " + long + strings.Repeat("100 0 Td (1) Tj ", 25000) + "ET\n",
+		"lines of many rows": stacked,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_ = decodeTablesBounded(t, pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>", "<< /Type /Page /Contents 4 0 R >>", pdfDeflated("", content)))
+		})
+	}
+}
+
 // A long stream is read to its end or refused, never cut short.
 func TestPDFLongStreamIsNotCutShort(t *testing.T) {
 	content := "BT /F1 12 Tf 10 700 Td (First part) Tj ET\n" + strings.Repeat(" ", 2<<20) + "\nBT /F1 12 Tf 10 680 Td (Second part) Tj ET\n"

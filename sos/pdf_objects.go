@@ -260,7 +260,7 @@ func pdfRef(v string) (num, end int) {
 	}
 	digits := func(most int) bool {
 		start := i
-		for i < len(v) && v[i] >= '0' && v[i] <= '9' {
+		for i < len(v) && i-start <= most && v[i] >= '0' && v[i] <= '9' {
 			i++
 		}
 		return i > start && i-start <= most

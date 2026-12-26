@@ -356,6 +356,37 @@ func TestPDFWrappedHeadingAboveACloseFirstRow(t *testing.T) {
 	}
 }
 
+// One or two rows are enough to see that a heading's own lines are closer.
+func TestPDFWrappedHeadingAboveAShortTable(t *testing.T) {
+	for _, n := range []int{1, 2} {
+		cells := []placedText{{0, 100, "invoice"}, {100, 100, "vendor"}, {300, 100, "expense"}, {420, 100, "total"}, {0, 113, "date"}, {300, 113, "category"}}
+		for y := 145; y < 145+33*n; y += 33 {
+			cells = append(cells, placedText{0, y, "2026-12-02"}, placedText{100, y, "Harbor"}, placedText{300, y, "Office"}, placedText{420, y, "$9.00"})
+		}
+		rows, err := decodePDFTables(skiaTablePDF(cells...))
+		want := map[string]any{"invoice date": "2026-12-02", "vendor": "Harbor", "expense category": "Office", "total": 9.0}
+		if err != nil || len(rows) != n || !reflect.DeepEqual(rows[0], want) {
+			t.Errorf("%d rows: got %v, %v", n, rows, err)
+		}
+	}
+}
+
+// Rounding can put four centred lines slightly off the middle of their row.
+func TestPDFFourCentredLinesBelowTheHeading(t *testing.T) {
+	cells := []placedText{{0, 100, "date"}, {100, 100, "vendor"}, {300, 100, "category"}, {420, 100, "amount"},
+		{100, 124, "First Line"}, {100, 145, "Second Line"}, {100, 166, "Third Line"}, {100, 187, "Fourth Line"}}
+	for y, vendor := range map[int]string{155: "", 220: "Harbor", 253: "Zeta"} {
+		cells = append(cells, placedText{0, y, "2026-12-02"}, placedText{300, y, "Office"}, placedText{420, y, "$9.00"})
+		if vendor != "" {
+			cells = append(cells, placedText{100, y, vendor})
+		}
+	}
+	rows, err := decodePDFTables(skiaTablePDF(cells...))
+	if err != nil || len(rows) != 3 || rows[0].(map[string]any)["vendor"] != "First Line Second Line Third Line Fourth Line" {
+		t.Errorf("got %v, %v", rows, err)
+	}
+}
+
 func TestPDFNameThatStartsWithADigitWraps(t *testing.T) {
 	rows, err := decodePDFTables(skiaTablePDF(
 		placedText{0, 100, "vendor"}, placedText{200, 100, "category"}, placedText{350, 100, "amount"},
