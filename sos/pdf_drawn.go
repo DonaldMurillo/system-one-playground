@@ -166,7 +166,13 @@ func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 	if end-start < 2 || (end-start)*width > pdfMaxTableCells {
 		return nil
 	}
+	after := rows[end:]
 	rows, d.notes = trimPDFPageNotes(rows[start:end], width)
+	for _, row := range after {
+		if isPDFPageNumber(row) && len(rows) > 0 && !isPDFPageNumber(rows[len(rows)-1]) {
+			d.notes = append(d.notes, row)
+		}
+	}
 	var out [][]string
 	whole := false // a cell was drawn whole before going back up to the next
 	for at := range rows {
@@ -230,6 +236,15 @@ func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) (out, notes [][]pdfDrawn
 		}
 		return false
 	}
+	var top [][]string
+	for _, row := range rows[:minInt(4, len(rows))] {
+		texts := make([]string, len(row))
+		for i, c := range row {
+			texts[i] = c.text
+		}
+		top = append(top, texts)
+	}
+	namesAt, _ := detectTabularHeaderRow(top)
 	number := func(row, next []pdfDrawnCell) bool { // "Intro | Page 1" may be a row, among others
 		return isPDFPageNumber(row) && (len(row) == 1 || !isPDFPageNumber(next))
 	}
@@ -258,7 +273,7 @@ func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) (out, notes [][]pdfDrawn
 				break
 			}
 		}
-		if from > 0 && len(page) > 1 && same(page[0], rows[0]) && same(page[1], rows[1]) {
+		if from > 0 && len(page) > 1 && same(page[0], rows[0]) && (namesAt > 0 || same(page[1], rows[1])) {
 			notes, page = append(notes, page[0]), page[1:] // what stands above the names is written again too
 		}
 		for len(page) > 1 && far(page[0], page[1]) {

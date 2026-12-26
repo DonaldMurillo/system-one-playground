@@ -423,7 +423,7 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 			t.Errorf("%s: not taken for a move of files", src)
 		}
 	}
-	for _, src := range []string{"Copy sales.csv to out.csv and delete the original.", "Copy sales.csv to out.csv and remove it.", "Copy sales.csv to out.csv, then rename it to old.csv.", "Copy sales.csv to out.csv and copy notes.txt to backup."} {
+	for _, src := range []string{"Copy sales.csv to out.csv and delete the original.", "Copy sales.csv to out.csv and remove it.", "Copy sales.csv to out.csv, deleting the original.", "Copy sales.csv to out.csv, zipping the original.", "Copy sales.csv to out.csv, archiving sales.csv.", "Copy sales.csv to out.csv, then rename it to old.csv.", "Copy sales.csv to out.csv and copy notes.txt to backup."} {
 		if !mentionsFileMove(src) {
 			t.Errorf("%s: the rest is about files", src)
 		}

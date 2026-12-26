@@ -460,6 +460,27 @@ func TestPDFPageNumbersBesideATable(t *testing.T) {
 	}
 }
 
+// The names may stand on the first page alone, and a footer between columns.
+func TestPDFPageNotesAwayFromTheColumns(t *testing.T) {
+	top := []placedText{{0, 20, "Statement"}, {0, 50, "Account: 12345"}, {250, 50, "Date: 2026-12-01"}}
+	page := func(cells ...placedText) string {
+		return pdfStream("", skiaPage(append(top[:3:3], cells...)...))
+	}
+	two := pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 4 0 R] >>", "<< /Type /Page /Contents 5 0 R >>", "<< /Type /Page /Contents 6 0 R >>",
+		page([]placedText{{0, 100, "vendor"}, {250, 100, "amount"}, {0, 133, "Figment"}, {250, 133, "$9.00"}, {0, 166, "Harbor"}, {250, 166, "$8.00"}, {0, 700, "Confidential"}, {250, 700, "Page 1 of 2"}}...),
+		page([]placedText{{0, 100, "Zeta"}, {250, 100, "$7.00"}, {0, 700, "Confidential"}, {250, 700, "Page 2 of 2"}}...))
+	one := skiaTablePDF(append(top[:3:3], []placedText{{0, 100, "date"}, {120, 100, "vendor"}, {350, 100, "amount"}, {0, 133, "2026-12-01"}, {120, 133, "Figment"}, {350, 133, "$9.00"},
+		{0, 166, "2026-12-02"}, {120, 166, "Harbor"}, {350, 166, "$8.00"}, {0, 700, "Confidential"}, {250, 700, "Page 1 of 1"}}...)...)
+	for want, raw := range map[string][]byte{
+		"[map[amount:9 vendor:Figment] map[amount:8 vendor:Harbor] map[amount:7 vendor:Zeta]]":       two,
+		"[map[amount:9 date:2026-12-01 vendor:Figment] map[amount:8 date:2026-12-02 vendor:Harbor]]": one,
+	} {
+		if rows, err := decodePDFTables(raw); err != nil || fmt.Sprint(rows) != want {
+			t.Errorf("got %v, %v, want %s", rows, err, want)
+		}
+	}
+}
+
 // A footer beside the table changes nothing about a cell drawn line by line.
 func TestPDFFooterBelowACellDrawnLineByLine(t *testing.T) {
 	names := []placedText{{0, 100, "vendor"}, {250, 100, "amount"}}
