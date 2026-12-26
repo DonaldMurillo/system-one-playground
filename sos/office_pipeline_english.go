@@ -37,11 +37,15 @@ var (
 	opSaveVerbRe     = mustCompileLazy(`(?i)\b(?:save|export|write|output|create|make|build|generate|produce)\b`)
 	opReadingWordRe  = mustCompileLazy(`(?i)\b(?:from|in|of|by|using|with|against|and\s+(?:the|its)|read\w*|open\w*|compar\w*|join\w*|match\w*|merg\w*|combin\w*)\b`)
 	opSentenceRe     = mustCompileLazy(`^(?:[^.!?\n]|\.\w)*`)
-	opFileNounRe     = mustCompileLazy(`(?i)\b(?:files?|spreadsheets?|workbooks?|sheets?|documents?|reports?|decks?|presentations?|lists?|tables?|exports?|data|csv|json|excel)\b`)
+	opFileNounRe     = mustCompileLazy(`(?i)\b(?:files?|sources?|datasets?|inputs?|spreadsheets?|workbooks?|sheets?|documents?|reports?|decks?|presentations?|lists?|tables?|exports?|data|csv|json|excel)\b`)
 	// "create a Word report called " or "build a deck saved as ". The object must
 	// not name where data comes from, or "make totals from a file called " would
 	// match.
-	opNewFileRe      = mustCompileLazy(`(?i)\b(?:create|make|build|generate|produce|prepare|draft|save|write|export|output)\s+(?:(?:me|us)\s+)?((?:an?|another|new)(?:\s+[\w-]+){1,8}?)\s+(?:called|named|titled|(?:saved|exported|written)\s+(?:to|as|in|into))\s+["']?$`)
+	opNewFileRe = mustCompileLazy(`(?i)\b(?:create|make|build|generate|produce|prepare|draft|save|write|export|output)\s+(?:(?:me|us)\s+)?((?:an?|another|new)(?:\s+[\w-]+){1,8}?)\s+(?:called|named|titled|(?:saved|exported|written)\s+(?:to|as|in|into))\s+["']?$`)
+	// "from a source" and "of the dataset" say where the data comes from.
+	opFromSourceRe   = mustCompileLazy(`(?i)\b(?:(?:from|using)|(?:of|in|on)\s+(?:an?|the|this|that|these|those|my|our|your|their|its))\b`)
+	opListedOutputRe = mustCompileLazy(`(?i)(?:\b(?:to|as|into|in)\s+)?["']?[\w./-]+\.\w+["']?`)
+	opLastInRe       = mustCompileLazy(`(?i)\bin\s+` + opNewFileWords + `["']?$`)
 	opSourceWordRe   = mustCompileLazy(`(?i)\b(?:from|in|on|of|about|using|with|by|for|at|to|into|and)\b`)
 	opParenFormulaRe = mustCompileLazy(`(?i)(?:([A-Za-z_][A-Za-z0-9_ ]{1,36}?)\s+)?\(\s*([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s+(times|multiplied\s+by|\*|plus|\+|minus|-|divided\s+by|\/)\s+([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s*\)`)
 	opJoinHintRe     = mustCompileLazy(`(?i)\b(?:match\s+up|join|combine|merge)\b`)
@@ -133,10 +137,39 @@ func namesOfficeOutput(text, name string, start, end int) bool {
 	return false
 }
 
+// mayBeOfficeOutput reports whether any mention of name follows a save verb with
+// no word that says it is read. "Save to a.csv and also b.json" names b.json as an
+// output in words not known here, and joining with it would use what the last run
+// wrote.
+func mayBeOfficeOutput(text, name string) bool {
+	for _, loc := range opFileMentionRe.FindAllStringIndex(text, -1) {
+		before := text[:loc[0]]
+		verbs := opSaveVerbRe.FindAllStringIndex(before, -1)
+		if text[loc[0]:loc[1]] != name || len(verbs) == 0 {
+			continue
+		}
+		between := before[verbs[len(verbs)-1][1]:]
+		if opSentenceRe.FindString(between) != between {
+			continue
+		}
+		// In "save it in a.csv and in b.json" neither "in" is about reading.
+		if opFileMentionRe.MatchString(between) {
+			between = opListedOutputRe.ReplaceAllString(opLastInRe.ReplaceAllString(between, ""), "")
+		}
+		if !opReadingWordRe.MatchString(between) {
+			return true
+		}
+	}
+	return false
+}
+
 // namesNewOfficeFile reports whether the words between "create" and "called"
 // describe the file called name. In "a Word report for Q4" they do; in "totals
 // from a file" the name belongs to where the data comes from.
 func namesNewOfficeFile(object, name string) bool {
+	if opFromSourceRe.MatchString(object) {
+		return false
+	}
 	loc := opSourceWordRe.FindStringIndex(object)
 	if loc == nil {
 		return true
@@ -292,18 +325,8 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 	if len(inputFiles) == 0 {
 		return nil, "", false
 	}
-	// "save to a.csv and also b.json" names b.json as an output in words not
-	// known here. Joining with it would use what the last run wrote.
-	if at := opFileMentionRe.FindAllStringIndex(joined, -1); len(inputFiles) == 2 && len(at) > 0 {
-		last := at[len(at)-1]
-		before := joined[:last[0]]
-		verbs := opSaveVerbRe.FindAllStringIndex(before, -1)
-		if seenIn[joined[last[0]:last[1]]] && len(verbs) > 0 {
-			between := before[verbs[len(verbs)-1][1]:]
-			if !opReadingWordRe.MatchString(between) && opSentenceRe.FindString(between) == between {
-				return nil, "", false
-			}
-		}
+	if len(inputFiles) == 2 && mayBeOfficeOutput(joined, inputFiles[1]) {
+		return nil, "", false
 	}
 	// The steps below read one file, or two when joining. Refuse rather than
 	// leave out a third.

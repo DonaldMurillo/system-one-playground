@@ -218,6 +218,35 @@ func TestPDFNestedCharacterRanges(t *testing.T) {
 	}
 }
 
+func TestPDFFontCodesOutsideTheRange(t *testing.T) {
+	for _, first := range []string{"-9223372036854775808", "-1", "255", "256", "9223372036854775807"} {
+		raw := onePagePDF("BT /F1 12 Tf (A) Tj ET", "/Font << /F1 5 0 R >>",
+			"<< /Type /Font /Subtype /TrueType /FirstChar "+first+" /Widths [500 600] >>")
+		if text, err := decodePDF(raw); err != nil || text != "A" {
+			t.Errorf("FirstChar %s: got %q, %v", first, text, err)
+		}
+	}
+}
+
+// Counting the cells of a line comes before making them.
+func TestPDFLineWithTooManyCellsIsRefusedEarly(t *testing.T) {
+	for _, cell := range []string{"a|", "a  ", "a\t"} {
+		line := pdfLine{cells: []pdfCell{{text: strings.Repeat(cell, pdfMaxTableCells+1)}}}
+		var before, after goruntime.MemStats
+		goruntime.ReadMemStats(&before)
+		_, err := pdfTableRows([]pdfLine{line}, newPDFBudget())
+		goruntime.ReadMemStats(&after)
+		if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; err == nil || mb > 64 {
+			t.Errorf("cells ending in %q: %d MB, %v", cell[1:], mb, err)
+		}
+	}
+	for _, line := range []string{"a|b|c", "|a|b|", "a  b\tc", "a \t b", "a", "a\t\tb   c"} {
+		if got, most := len(splitDelimitedPDFLine(line)), delimitedPDFCells(line); got > most {
+			t.Errorf("%q: %d cells, counted %d", line, got, most)
+		}
+	}
+}
+
 func TestPDFHostileTablesStayBounded(t *testing.T) {
 	page := func(content string) []byte {
 		return pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",

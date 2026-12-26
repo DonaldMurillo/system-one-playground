@@ -85,7 +85,8 @@ var (
 	ccReadFolderRe      = mustCompileLazy(`(?i)\b(?:read|load|open|combine|collect)\s+(?:all|every)\s+\.?(csv|tsv|json|jsonl|xlsx|excel|docx|pdf|eml|text)\s+files?\s+(?:in|from)\s+(?:the\s+)?(?:folder\s+|directory\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))(?:\s+(?:folder|directory))?(?:\s+matching\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_*?.-]+)))?`)
 	ccAddColumnRe       = mustCompileLazy(`(?i)^(?:add\s+(?:a\s+)?(?:new\s+|computed\s+)?column\s+(?:called\s+|named\s+)?|compute\s+column\s+)([A-Za-z_][A-Za-z0-9_]*)\s+(?:as|equal\s+to|=)\s+(.+)$`)
 	ccAddColumnNatRe    = mustCompileLazy(`(?i)^add\s+(?:a\s+)?(?:computed\s+|new\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+column\s+(?:as|equal\s+to|=)\s+(.+)$`)
-	ccRowsInFileRe      = mustCompileLazy(`(?i)\bof\s+(?:[a-z]+\s+){0,3}(?:rows?|entries|records|lines|items|data|contents)\s+in\s+(?:the\s+)?["']?[$\w]`)
+	// "of a.csv", "from the file a.csv", and "of the rows in a.csv", up to the name.
+	ccReadsFileRe       = mustCompileLazy(`(?i)\b(?:(?:of|from|about|using|with|on|for|by|against|comparing)|(?:of|from|about|using|with|for)\s[^,;]*?\s(?:in|on|from))\s+(?:(?:an?|the|this|that|all|my|our)\s+)?(?:(?:[a-z]+\s+){0,2}(?:file|source|dataset|spreadsheet|workbook|sheet|table|list|data|csv|json|excel)\s+)?(?:(?:called|named)\s+)?["']?$`)
 	ccDateBeforeTodayRe = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:before\s+today|in\s+the\s+past|overdue)\b`)
 	ccDateAfterTodayRe  = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:after\s+today|in\s+the\s+future|upcoming)\b`)
 	ccDateWithinDaysRe  = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?within\s+(?:the\s+)?last\s+(\d+)\s+days?\b`)
@@ -1288,9 +1289,11 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 	// 15. Save / write / export ("save raw JSON to cache/users.json", "save CSV to exports/taxed_sales.csv")
 	if _, hasSave := matchLexiconConcept(norm, "io.save"); hasSave {
 		dstLit, dstFmt := findAnyOutputFileInMask(mask, ctx.seenFiles)
-		if dstLit != "" && ctx.activeCol != "" && ccRowsInFileRe.MatchString(clause) {
-			if _, err := os.Stat(filepath.Join(ctx.dir, strings.Trim(dstLit, `"`))); err == nil {
-				return nil, false // "write a summary of the rows in a.csv" reads that file
+		if name := strings.Trim(dstLit, `"`); name != "" && ctx.activeCol != "" {
+			if at := strings.Index(clause, name); at > 0 && ccReadsFileRe.MatchString(clause[:at]) {
+				if _, err := os.Stat(filepath.Join(ctx.dir, name)); err == nil {
+					return nil, false // "write a summary of the rows in a.csv" reads that file
+				}
 			}
 		}
 		if dstLit != "" && ctx.activeCol != "" {

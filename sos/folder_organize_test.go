@@ -223,6 +223,7 @@ func TestEnglishFolderOrganizeRefusesExtraWorkBesideTheFolders(t *testing.T) {
 		"Create a documents folder for files and a spreadsheets folder and a logs folder.\n",
 		"Create a documents folder for papers and logs folder and a spreadsheets folder.\n",
 		"Create a documents folder, a logs folder, and a spreadsheets folder.\n",
+		"Create a documents folder and a spreadsheets folder for data and a logs directory.\n",
 	} {
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "a.pdf"), []byte("x"), 0o644)
@@ -231,12 +232,37 @@ func TestEnglishFolderOrganizeRefusesExtraWorkBesideTheFolders(t *testing.T) {
 		}
 	}
 	const both = "Create a documents folder and a spreadsheets folder.\n"
-	for _, extra := range []string{", and create a logs folder", ", and erase old.txt", " and make a logs folder", ", then wipe the inbox", " and notes to notes.txt"} {
+	for _, extra := range []string{", and create a logs folder", ", and erase old.txt", " and make a logs folder", ", then wipe the inbox", " and notes to notes.txt",
+		", and add a logs folder", ", and clear the inbox", " and tidy up", ", then empty the inbox"} {
 		src := both + strings.Replace(rest, "manifest.txt.", "manifest.txt"+extra+".", 1)
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "a.pdf"), []byte("x"), 0o644)
 		if a, err := analyzeAssisted(src, dir); err == nil {
 			t.Errorf("%q compiled to:\n%s", extra, a.Canonical)
+		}
+	}
+}
+
+func TestEnglishFolderOrganizeAcceptsManifestWordings(t *testing.T) {
+	const tidy = "Create a documents folder and a spreadsheets folder.\nMove every PDF file into documents.\nCopy every CSV file into spreadsheets.\n"
+	for _, manifest := range []string{
+		"Write a manifest and save it to documents/manifest.txt.",
+		"Write a manifest of both folders, and then save it to documents/manifest.txt.",
+		"Save a manifest listing the files in documents and spreadsheets to documents/manifest.txt.",
+		"Save a manifest listing every PDF and CSV file moved and copied to documents/manifest.txt.",
+		"Save a manifest with each file name and its new folder to documents/manifest.txt.",
+		"Finally, write a plain-text manifest, listing both folders, to documents/manifest.txt.",
+		"Create a manifest of the names, sizes, and dates and write it to documents/manifest.txt.",
+	} {
+		dir, err := organizeFolder(t, tidy+manifest+"\n", "a.pdf", "b.csv")
+		if err != nil {
+			t.Errorf("%s: %v", manifest, err)
+			continue
+		}
+		for _, path := range []string{"documents/a.pdf", "spreadsheets/b.csv", "documents/manifest.txt"} {
+			if _, err := os.Stat(filepath.Join(dir, path)); err != nil {
+				t.Errorf("%s: %v", manifest, err)
+			}
 		}
 	}
 }

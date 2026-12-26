@@ -378,8 +378,11 @@ func (d *pdfDoc) loadFont(dict string) *pdfFont {
 		return f
 	}
 	first, _ := strconv.Atoi(strings.TrimSpace(d.resolve(d.value(dict, "FirstChar"))))
-	for code := maxInt(0, first); code < 256 && code-first < len(ws); code++ {
-		f.widths[code] = ws[code-first] * scale
+	if first < 0 || first > 255 {
+		return f // no character has such a code
+	}
+	for i := 0; i < len(ws) && first+i < 256; i++ {
+		f.widths[first+i] = ws[i] * scale
 	}
 	return f
 }

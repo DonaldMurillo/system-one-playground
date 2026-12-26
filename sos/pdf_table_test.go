@@ -141,10 +141,10 @@ func TestPDFWrappedRowWhereEveryColumnWraps(t *testing.T) {
 
 // The first column wraps around a middle line that holds only the other columns.
 func TestPDFFirstColumnWrapsToAnEvenCount(t *testing.T) {
-	for _, value := range []string{"3", "2026-12-09"} {
+	for value, x := range map[string][2]int{"3": {200, 200}, "2026-12-09": {200, 200}, "2026-12-08": {215, 180}} {
 		cells := []placedText{{0, 100, "item"}, {200, 100, "when"}, {350, 100, "price"},
-			{0, 133, "Harbor"}, {200, 133, "2"}, {350, 133, "$84.20"},
-			{200, 236, value}, {350, 236, "$312.75"},
+			{0, 133, "Harbor"}, {x[0], 133, "2"}, {350, 133, "$84.20"},
+			{x[1], 236, value}, {350, 236, "$312.75"},
 			{0, 340, "Zeta"}, {200, 340, "1"}, {350, 340, "$9.00"}}
 		for i, text := range []string{"Figment Design", "Tools and Type", "Foundry of Greater", "Boston Ltd"} {
 			cells = append(cells, placedText{0, 205 + 21*i, text})
@@ -191,6 +191,41 @@ func TestPDFRowNearTheHeadingStaysARow(t *testing.T) {
 			rows, err := decodePDFTables(skiaTablePDF(cells...))
 			if err != nil || len(rows) != 4 || rows[0].(map[string]any)["name"] != "Alice" {
 				t.Errorf("gap %d, first row %q: got %#v, %v", gap, first, rows, err)
+			}
+		}
+	}
+}
+
+func TestPDFFirstRowWithOneCellStaysARow(t *testing.T) {
+	rows, err := decodePDFTables(skiaTablePDF(
+		placedText{0, 100, "name"}, placedText{200, 100, "notes"}, placedText{0, 124, "Alice"},
+		placedText{0, 157, "Bob"}, placedText{200, 157, "Approved"},
+		placedText{0, 190, "Carol"}, placedText{200, 190, "Pending"},
+		placedText{0, 223, "Dave"}, placedText{200, 223, "Done"}))
+	if err != nil || len(rows) != 4 || rows[0].(map[string]any)["name"] != "Alice" {
+		t.Errorf("got %#v, %v", rows, err)
+	}
+}
+
+func TestPDFTwoColumnRowsMayLeaveOneEmpty(t *testing.T) {
+	cells := []placedText{{0, 100, "name"}, {200, 100, "notes"}}
+	want := [][2]string{{"Ann", "Done"}, {"Bob", ""}, {"Cat", "Late"}, {"", "No name"}, {"Eve", ""}, {"Fay", "Done"}}
+	for i, row := range want {
+		for k, text := range row {
+			if text != "" {
+				cells = append(cells, placedText{200 * k, 133 + 33*i, text})
+			}
+		}
+	}
+	cells = append(cells, placedText{0, 133 + 33*len(want), "Printed today"})
+	rows, err := decodePDFTables(skiaTablePDF(cells...))
+	if err != nil || len(rows) != len(want) {
+		t.Fatalf("got %#v, %v", rows, err)
+	}
+	for i, row := range rows {
+		for k, name := range []string{"name", "notes"} {
+			if got, _ := row.(map[string]any)[name].(string); got != want[i][k] {
+				t.Errorf("row %d %s: got %q, want %q", i, name, got, want[i][k])
 			}
 		}
 	}

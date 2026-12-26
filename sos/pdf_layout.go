@@ -41,6 +41,15 @@ func (l pdfLine) text() string {
 	return strings.TrimSpace(b.String())
 }
 
+func (l pdfLine) hasPipe() bool {
+	for _, c := range l.cells {
+		if strings.Contains(c.text, "|") {
+			return true
+		}
+	}
+	return false
+}
+
 // pipesBetweenCells reports whether a pipe separates any two neighbours. If not,
 // a pipe on the line is part of a cell's own text.
 func (l pdfLine) pipesBetweenCells() bool {
@@ -413,12 +422,17 @@ func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 	split := 0       // cells made from delimited text
 	placedWidth := 0 // most cells on a line that owes nothing to pipes
 	for _, l := range lines {
-		if !strings.Contains(l.text(), "|") {
+		if !l.hasPipe() {
 			placedWidth = maxInt(placedWidth, len(l.cells))
 		}
 	}
-	for _, l := range mergeWrappedPDFRows(lines) {
-		if len(l.cells) >= 2 && (len(l.cells) <= placedWidth && !l.pipesBetweenCells() || !strings.Contains(l.text(), "|")) {
+	merged := mergeWrappedPDFRows(lines)
+	var short map[int]bool
+	if placedWidth == 2 {
+		short = shortPDFRows(merged)
+	}
+	for i, l := range merged {
+		if short[i] || len(l.cells) >= 2 && (len(l.cells) <= placedWidth && !l.pipesBetweenCells() || !l.hasPipe()) {
 			row := pdfTableLine{cells: l.cells}
 			for _, c := range l.cells {
 				row.texts = append(row.texts, c.text)
@@ -426,10 +440,12 @@ func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 			rows = append(rows, row)
 			continue
 		}
-		if cells := splitDelimitedPDFLine(l.text()); len(cells) >= 2 {
-			if split += len(cells); split > pdfMaxTableCells {
-				return nil, fmt.Errorf("pdf table is too large to read: over %d cells", pdfMaxTableCells)
-			}
+		text := l.text()
+		if split+delimitedPDFCells(text) > pdfMaxTableCells { // before making them
+			return nil, fmt.Errorf("pdf table is too large to read: over %d cells", pdfMaxTableCells)
+		}
+		if cells := splitDelimitedPDFLine(text); len(cells) >= 2 {
+			split += len(cells)
 			rows = append(rows, pdfTableLine{texts: cells})
 		}
 	}
@@ -599,10 +615,14 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 // rowUnderPDFHeading reports whether the heading's band also holds a row. That
 // row must not end up in the column names, so only cells a normal line height
 // apart, on lines that do not both fill every column, count as a wrapped heading.
+// A lone cell may sit a little lower, since headings can have loose line spacing.
 func rowUnderPDFHeading(band []pdfLine, width int) bool {
 	last := -1
 	for i, l := range band {
 		if len(l.cells) < 2 {
+			if i > 0 && math.Abs(l.y-band[i-1].y) >= 1.65*math.Min(l.size, band[i-1].size) {
+				return true
+			}
 			continue
 		}
 		if last >= 0 {
@@ -756,12 +776,13 @@ func rowsStandApart(bands [][]pdfLine, width int) bool {
 func bandPDFLines(lines []pdfLine, width int, pitch float64) [][]pdfLine {
 	var bands [][]pdfLine
 	second := math.Inf(1) // where the second column starts; infinite before the table
+	first := math.Inf(1)  // where the first column's text ends on the last full line
 	var widest pdfLine    // in the current band
 	for i, l := range lines {
 		together := false
 		if i > 0 && l.page == lines[i-1].page {
 			gap, size := math.Abs(l.y-lines[i-1].y), math.Min(l.size, lines[i-1].size)
-			together = gap < 1.3*size || !math.IsInf(second, 1) && gap < math.Min(0.9*pitch, 2*size) && sharePDFRow(widest, l, second)
+			together = gap < 1.3*size || !math.IsInf(second, 1) && gap < math.Min(0.9*pitch, 2*size) && sharePDFRow(widest, l, first, second)
 		}
 		if together {
 			bands[len(bands)-1] = append(bands[len(bands)-1], l)
@@ -772,28 +793,57 @@ func bandPDFLines(lines []pdfLine, width int, pitch float64) [][]pdfLine {
 			bands, widest = append(bands, []pdfLine{l}), l
 		}
 		if len(l.cells) == width {
-			second = l.cells[1].x0
+			first, second = l.cells[0].x1, l.cells[1].x0
 		}
 	}
 	return bands
 }
 
+// shortPDFRows finds the rows of a two-column table that fill only one column.
+// Such a line could also be a note, so it counts only between full rows, as far
+// from its neighbours as rows are, and inside its column.
+func shortPDFRows(lines []pdfLine) map[int]bool {
+	pitch, _ := pdfRowPitch(lines, 2) // the least, as short rows widen the others
+	rows := map[int]bool{}
+	last := -1 // the last full row
+	for i, l := range lines {
+		if len(l.cells) != 2 {
+			continue
+		}
+		fits := last >= 0 && i-last <= 3
+		for k := last + 1; fits && k <= i; k++ {
+			gap := math.Abs(lines[k].y - lines[k-1].y)
+			fits = lines[k].page == l.page && lines[k-1].page == l.page && gap >= 0.7*pitch && gap <= 1.25*pitch
+			if fits && k < i {
+				c, columns, slack := lines[k].cells[0], lines[last].cells, 0.5*l.size
+				fits = c.x0 >= columns[1].x0-slack || math.Abs(c.x0-columns[0].x0) <= slack && c.x1 <= columns[1].x0
+			}
+		}
+		for k := last + 1; fits && k < i; k++ {
+			rows[k] = true
+		}
+		last = i
+	}
+	return rows
+}
+
 // sharePDFRow tells the lines of a wrapped cell from a note printed close to the
 // table. A note starts in the first column, where it runs into the next one or
 // sits beside a lone date or number, which would not wrap.
-func sharePDFRow(a, b pdfLine, second float64) bool {
+func sharePDFRow(a, b pdfLine, first, second float64) bool {
 	if len(a.cells) < len(b.cells) {
 		a, b = b, a
 	}
 	if len(a.cells) == 1 {
 		return a.cells[0].x0 < b.cells[0].x1 && b.cells[0].x0 < a.cells[0].x1
 	}
-	if a.cells[0].x0 >= second {
+	// A centred cell of the second column may start left of the one above it.
+	if c := a.cells[0]; c.x0 >= second || c.x0 > first && c.x1 > second {
 		return true // the first column is empty beside b
 	}
 	second = math.Min(second, a.cells[1].x0)
-	if first := b.cells[0]; len(b.cells) == 1 && first.x0 < second {
-		return first.x1 <= second && (!startsWithPDFValue(a.cells[:1]) || strings.Contains(a.cells[0].text, " "))
+	if note := b.cells[0]; len(b.cells) == 1 && note.x0 < second {
+		return note.x1 <= second && (!startsWithPDFValue(a.cells[:1]) || strings.Contains(a.cells[0].text, " "))
 	}
 	return true
 }

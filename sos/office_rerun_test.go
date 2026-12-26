@@ -220,6 +220,14 @@ func TestEnglishPipelineNeverSwapsSourceAndOutput(t *testing.T) {
 		"Write software.csv, and expenses.csv to joined.csv.",
 		"Read software.csv and send the rows in expenses.csv to joined.csv.",
 		"Read software.csv and save the rows in a file called expenses.csv to joined.csv.",
+		"Read software.csv and create a Word report from a source called expenses.csv.",
+		"Read software.csv and create a summary of the dataset called expenses.csv.",
+		"Read software.csv and create a report using the export called expenses.csv.",
+		"Read software.csv. Write a summary of expenses.csv. Save the result to summary.docx.",
+		"Read software.csv. Write a summary of the expenses in expenses.csv. Save the result to summary.docx.",
+		"Read software.csv. Write a report from expenses.csv. Save the result to summary.docx.",
+		"Read software.csv. Write a report about the spreadsheet expenses.csv. Save the result to summary.docx.",
+		"Read software.csv. Write a report on the file called expenses.csv. Save the result to summary.docx.",
 	} {
 		dir := t.TempDir()
 		for _, f := range []string{"expenses.csv", "software.csv"} {
@@ -228,6 +236,41 @@ func TestEnglishPipelineNeverSwapsSourceAndOutput(t *testing.T) {
 		a, err := analyzeAssisted(src+"\n", dir)
 		if err == nil && (strings.Contains(a.Canonical, ` in "expenses.csv"`) || strings.HasPrefix(src, "Save") && strings.Contains(a.Canonical, `read "software.csv"`)) {
 			t.Errorf("%s\n%s", src, a.Canonical)
+		}
+	}
+}
+
+// These may be refused once the outputs exist, but must never read one.
+func TestEnglishPipelineNeverJoinsWithAnOutput(t *testing.T) {
+	const read = "Read expenses.csv, keep only Software entries, sort by amount descending, and "
+	for _, tail := range []string{
+		"combine and save it in software.csv and in software.json.",
+		"combine and save to software.csv, also software.json, and to report.docx.",
+		"combine and save to software.csv, plus software.json, plus report.docx.",
+		"combine and save it as software.csv, then as software.json.",
+	} {
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "expenses.csv"), []byte(rerunExpenses), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "software.csv"), []byte(rerunExpenses), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "software.json"), []byte(`[{"date":"2026-12-05","vendor":"North","category":"Software","amount":1240}]`), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "report.docx"), []byte("old"), 0o644)
+		if a, err := analyzeAssisted(read+tail+"\n", dir); err == nil && strings.Contains(a.Canonical, "join") {
+			t.Errorf("%s\n%s", tail, a.Canonical)
+		}
+	}
+}
+
+func TestEnglishPipelineStillJoinsTwoSources(t *testing.T) {
+	for _, src := range []string{
+		"Join invoices.csv with accounts.csv using AccountID and save to joined.csv.",
+		"Create joined.csv, and combine invoices.csv and accounts.csv using AccountID.",
+		"To create joined.csv, combine invoices.csv with accounts.csv using AccountID.",
+	} {
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "invoices.csv"), []byte("InvoiceID,AccountID,Amount\n1,A1,100\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "accounts.csv"), []byte("AccountID,Company\nA1,Acme\n"), 0o644)
+		if a, err := analyzeAssisted(src+"\n", dir); err != nil || !strings.Contains(a.Canonical, "join invoices with accounts") {
+			t.Errorf("%s: %v\n%s", src, err, a.Canonical)
 		}
 	}
 }

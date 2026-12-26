@@ -342,6 +342,26 @@ func splitDelimitedPDFLine(line string) []string {
 	return nil
 }
 
+// delimitedPDFCells returns the most cells splitDelimitedPDFLine could make of
+// line, without making them.
+func delimitedPDFCells(line string) int {
+	if n := strings.Count(line, "|"); n > 0 {
+		return n + 1
+	}
+	n, run := 1, 0
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '\t', '\n', '\v', '\f', '\r', ' ':
+			if run++; run == 1 && line[i] == '\t' || run == 2 {
+				n++
+			}
+		default:
+			run = 0
+		}
+	}
+	return n
+}
+
 // decodePDFTables extracts tabular records across all pages of a PDF document
 // using pure Go stdlib. Supports columns set by position on the page,
 // pipe-delimited ("A | B | C"), tab-delimited, and multi-space-aligned text,
