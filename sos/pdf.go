@@ -100,13 +100,20 @@ func decodePDFLines(data []byte) ([]pdfLine, error) {
 		return nil, fmt.Errorf("invalid pdf: missing %%PDF- header")
 	}
 	identity := pdfMatrix{1, 0, 0, 1, 0, 0}
-	fallback := &pdfFont{guess: true, cmap: map[string]string{}, codeLen: 1, widths: pdfHelveticaWidths(), defWidth: 0.5}
-	doc := parsePDFDoc(data)
+	budget := newPDFBudget()
+	fallback := &pdfFont{guess: true, cmap: newPDFCMap(), codeLen: 1, widths: pdfHelveticaWidths(), defWidth: 0.5, budget: budget}
+	doc := parsePDFDoc(data, budget)
 	var lines []pdfLine
 	for i, page := range doc.pages() {
-		p := &pdfInterpreter{doc: doc, fallback: fallback}
-		p.interpret(page.content, page.resources, identity, 0)
+		p := &pdfInterpreter{doc: doc, fallback: fallback, budget: budget}
+		p.interpret(doc.content(page), page.resources, identity, 0)
+		if err := budget.err(); err != nil {
+			return nil, err
+		}
 		lines = append(lines, layoutPDFRuns(p.runs, i)...)
+	}
+	if err := budget.err(); err != nil {
+		return nil, err
 	}
 	if len(lines) > 0 {
 		return lines, nil
@@ -121,6 +128,9 @@ func decodePDFLines(data []byte) ([]pdfLine, error) {
 			if inflated, err := inflatePDFStream(sm.data); err == nil {
 				body = inflated
 			}
+			if !budget.spend(len(body)) {
+				return nil, budget.err()
+			}
 		}
 		if bytes.Contains(body, []byte("beginbfchar")) || bytes.Contains(body, []byte("beginbfrange")) {
 			parsePDFToUnicodeCMap(string(body), fallback.cmap)
@@ -131,8 +141,11 @@ func decodePDFLines(data []byte) ([]pdfLine, error) {
 	for _, candidates := range [][][]byte{bodies, {data}} {
 		for i, body := range candidates {
 			if bytes.Contains(body, []byte("BT")) {
-				p := &pdfInterpreter{fallback: fallback}
+				p := &pdfInterpreter{fallback: fallback, budget: budget}
 				p.interpret(body, "", identity, 0)
+				if err := budget.err(); err != nil {
+					return nil, err
+				}
 				lines = append(lines, layoutPDFRuns(p.runs, i)...)
 			}
 		}
@@ -170,7 +183,7 @@ func inflatePDFStream(raw []byte) ([]byte, error) {
 	return nil, lastErr
 }
 
-func parsePDFToUnicodeCMap(src string, out map[string]string) {
+func parsePDFToUnicodeCMap(src string, out *pdfCMap) {
 	text := func(h string) string {
 		raw, _ := hex.DecodeString(h)
 		if len(raw) == 1 {
@@ -180,7 +193,7 @@ func parsePDFToUnicodeCMap(src string, out map[string]string) {
 	}
 	for _, m := range pdfCMapBFCharRe.FindAllStringSubmatch(src, -1) {
 		for _, pair := range pdfHexPairRe.FindAllStringSubmatch(m[1], -1) {
-			out[strings.ToUpper(pair[1])] = text(pair[2])
+			out.add(pair[1], text(pair[2]))
 		}
 	}
 	for _, m := range pdfCMapBFRngRe.FindAllStringSubmatch(src, -1) {
@@ -188,23 +201,20 @@ func parsePDFToUnicodeCMap(src string, out map[string]string) {
 		for _, tri := range pdfHexRangeRe.FindAllStringSubmatch(m[1], -1) {
 			start, err1 := strconv.ParseUint(tri[1], 16, 32)
 			end, err2 := strconv.ParseUint(tri[2], 16, 32)
-			if err1 != nil || err2 != nil || end < start || end-start > 65535 {
+			if err1 != nil || err2 != nil || end < start || len(tri[1]) != 2 && len(tri[1]) != 4 {
 				continue
 			}
 			list := pdfHexRe.FindAllStringSubmatch(tri[3], -1)
-			for code := start; code <= end; code++ {
-				k := fmt.Sprintf("%0*X", len(tri[1]), code)
-				n := int(code - start)
-				if strings.HasPrefix(tri[3], "[") {
-					if n < len(list) {
-						out[k] = text(list[n][1])
+			if strings.HasPrefix(tri[3], "[") {
+				for i, item := range list {
+					if code := start + uint64(i); code <= end {
+						out.add(fmt.Sprintf("%0*X", len(tri[1]), code), text(item[1]))
 					}
-					continue
 				}
-				if r := []rune(text(list[0][1])); len(r) > 0 {
-					r[len(r)-1] += rune(n)
-					out[k] = string(r)
-				}
+				continue
+			}
+			if r := []rune(text(list[0][1])); len(r) > 0 {
+				out.ranges[len(tri[1])/2-1].add(pdfCodeRange{first: int(start), last: int(end), text: r})
 			}
 		}
 	}
@@ -335,7 +345,10 @@ func decodePDFTables(data []byte) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows := pdfTableRows(lines)
+	rows, err := pdfTableRows(lines)
+	if err != nil {
+		return nil, err
+	}
 	if len(rows) < 2 {
 		return []any{}, nil
 	}

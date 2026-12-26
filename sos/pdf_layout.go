@@ -1,6 +1,8 @@
 package sos
 
 import (
+	"bytes"
+	"fmt"
 	"math"
 	"sort"
 	"strconv"
@@ -37,6 +39,17 @@ func (l pdfLine) text() string {
 		b.WriteString(c.text)
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// pipesBetweenCells reports whether a pipe separates any two neighbours. If not,
+// a pipe on the line is part of a cell's own text.
+func (l pdfLine) pipesBetweenCells() bool {
+	for i := 1; i < len(l.cells); i++ {
+		if strings.HasSuffix(l.cells[i-1].text, "|") || strings.HasPrefix(l.cells[i].text, "|") {
+			return true
+		}
+	}
+	return false
 }
 
 // pdfRun is one shown string at its place on the page.
@@ -79,6 +92,7 @@ func (o pdfOperand) num() float64 {
 type pdfInterpreter struct {
 	doc      *pdfDoc
 	fallback *pdfFont // used when the PDF does not name a font we can find
+	budget   *pdfBudget
 	runs     []pdfRun
 	block    int
 }
@@ -89,6 +103,7 @@ func (p *pdfInterpreter) interpret(stream []byte, resources string, ctm pdfMatri
 		return
 	}
 	var fonts map[string]*pdfFont
+	var xobjects map[string]string
 	if p.doc != nil {
 		fonts = p.doc.fonts(resources)
 	}
@@ -113,6 +128,9 @@ func (p *pdfInterpreter) interpret(stream []byte, resources string, ctm pdfMatri
 		ux, uy := at[0]/dir, at[1]/dir
 		x := at[4]*ux + at[5]*uy
 		y := at[5]*ux - at[4]*uy
+		if !p.budget.spendRun() {
+			return
+		}
 		p.runs = append(p.runs, pdfRun{
 			x0: x, x1: x + adv*dir, y: y,
 			size: math.Abs(st.size) * dir, text: text, block: p.block,
@@ -124,7 +142,7 @@ func (p *pdfInterpreter) interpret(stream []byte, resources string, ctm pdfMatri
 		tm = tlm
 	}
 
-	scanPDFOperators(stream, func(op string, args []pdfOperand) {
+	scanPDFOperators(stream, p.budget, func(op string, args []pdfOperand) {
 		arg := func(fromEnd int) float64 {
 			if i := len(args) - 1 - fromEnd; i >= 0 {
 				return args[i].num()
@@ -208,7 +226,11 @@ func (p *pdfInterpreter) interpret(stream []byte, resources string, ctm pdfMatri
 				return
 			}
 			name := strings.TrimPrefix(args[len(args)-1].tok, "/")
-			form, ok := p.doc.object(pdfDictValue(p.doc.resolve(pdfDictValue(resources, "XObject")), name))
+			if xobjects == nil {
+				xobjects = map[string]string{}
+				pdfDictEach(p.doc.resolve(pdfDictValue(resources, "XObject")), func(name, val string) { xobjects[name] = val })
+			}
+			form, ok := p.doc.object(xobjects[name])
 			if !ok || form.stream == nil || pdfName(pdfDictValue(form.body, "Subtype")) != "Form" {
 				return
 			}
@@ -220,17 +242,24 @@ func (p *pdfInterpreter) interpret(stream []byte, resources string, ctm pdfMatri
 			if r := pdfDictValue(form.body, "Resources"); r != "" {
 				res = p.doc.resolve(r)
 			}
-			p.interpret(form.decoded(), res, inner, depth+1)
+			if p.budget.spend(pdfFormCost + len(res)) {
+				p.interpret(p.doc.decoded(form), res, inner, depth+1)
+			}
 		}
 	})
 }
 
 // scanPDFOperators splits a content stream into operators and their operands.
 // Array operands are flattened, which is all TJ needs.
-func scanPDFOperators(stream []byte, fn func(op string, args []pdfOperand)) {
+func scanPDFOperators(stream []byte, budget *pdfBudget, fn func(op string, args []pdfOperand)) {
 	var args []pdfOperand
 	n := len(stream)
-	for i := 0; i < n; {
+	lastImageEnd := bytes.LastIndex(stream, []byte("EI"))
+	for i := 0; i < n && !budget.over; {
+		if len(args) > pdfMaxOperands {
+			budget.over = true
+			return
+		}
 		c := stream[i]
 		switch {
 		case c <= ' ' || c == '[' || c == ']' || c == '{' || c == '}' || c == ')':
@@ -265,8 +294,8 @@ func scanPDFOperators(stream []byte, fn func(op string, args []pdfOperand)) {
 			fn(tok, args)
 			args = args[:0]
 			if tok == "ID" { // inline image bytes are not operators
-				if end := strings.Index(string(stream[i:]), "EI"); end >= 0 {
-					i += end + 2
+				if i <= lastImageEnd {
+					i += bytes.Index(stream[i:], []byte("EI")) + 2
 				}
 			}
 		}
@@ -288,7 +317,9 @@ func (g *pdfRunGroup) occupied(r pdfRun, current bool) bool {
 		return false
 	}
 	slack := 0.5 * math.Min(g.size, r.size)
-	for _, have := range g.runs {
+	// The latest runs are enough to tell, and keep a page that piles text on
+	// one spot from comparing every run with every other.
+	for _, have := range g.runs[maxInt(0, len(g.runs)-512):] {
 		if math.Min(have.x1, r.x1)-math.Max(have.x0, r.x0) > slack {
 			return true
 		}
@@ -328,31 +359,34 @@ func layoutPDFRuns(runs []pdfRun, page int) []pdfLine {
 		sort.SliceStable(g.runs, func(i, j int) bool { return g.runs[i].x0 < g.runs[j].x0 })
 		line := pdfLine{page: page, y: g.y, size: g.size}
 		var cur pdfCell
+		var text []byte // text of cur so far
 		var prev pdfRun
 		flush := func() {
-			if cur.text = strings.TrimSpace(cur.text); cur.text != "" {
+			if cur.text = strings.TrimSpace(string(text)); cur.text != "" {
 				line.cells = append(line.cells, cur)
 			}
+			text = text[:0]
 		}
 		for i, r := range g.runs {
 			if i == 0 {
-				cur, prev = pdfCell{x0: r.x0, x1: r.x1, text: r.text}, r
+				cur, prev = pdfCell{x0: r.x0, x1: r.x1}, r
+				text = append(text, r.text...)
 				continue
 			}
 			gap := r.x0 - prev.x1
 			em := math.Max(1, math.Min(r.size, prev.size))
-			spaced := strings.HasSuffix(cur.text, " ") || strings.HasPrefix(r.text, " ")
+			spaced := len(text) > 0 && text[len(text)-1] == ' ' || strings.HasPrefix(r.text, " ")
 			switch {
 			case gap > em, r.block != prev.block && !spaced && gap > 0.15*em:
 				flush()
-				cur = pdfCell{x0: r.x0, x1: r.x1, text: r.text, wide: gap > em}
+				cur = pdfCell{x0: r.x0, x1: r.x1, wide: gap > em}
 			case !spaced && gap > 0.12*em:
-				cur.text += " " + r.text
+				text = append(text, ' ')
 				cur.x1 = r.x1
 			default:
-				cur.text += r.text
 				cur.x1 = math.Max(cur.x1, r.x1)
 			}
+			text = append(text, r.text...)
 			prev = r
 		}
 		if len(g.runs) > 0 {
@@ -374,10 +408,16 @@ type pdfTableLine struct {
 
 // pdfTableRows turns lines into rows of cells. Placed cells are assigned to
 // columns by position, so an empty cell never shifts the ones after it.
-func pdfTableRows(lines []pdfLine) [][]string {
+func pdfTableRows(lines []pdfLine) ([][]string, error) {
 	var rows []pdfTableLine
+	placedWidth := 0 // most cells on a line that owes nothing to pipes
+	for _, l := range lines {
+		if !strings.Contains(l.text(), "|") {
+			placedWidth = maxInt(placedWidth, len(l.cells))
+		}
+	}
 	for _, l := range mergeWrappedPDFRows(lines) {
-		if len(l.cells) >= 2 && !strings.Contains(l.text(), "|") {
+		if len(l.cells) >= 2 && (len(l.cells) <= placedWidth && !l.pipesBetweenCells() || !strings.Contains(l.text(), "|")) {
 			row := pdfTableLine{cells: l.cells}
 			for _, c := range l.cells {
 				row.texts = append(row.texts, c.text)
@@ -394,12 +434,15 @@ func pdfTableRows(lines []pdfLine) [][]string {
 		out[i] = r.texts
 	}
 	if len(rows) < 2 {
-		return out
+		return out, nil
 	}
 	hIdx, _ := detectTabularHeaderRow(out)
+	if len(rows)*len(out[hIdx]) > pdfMaxTableCells {
+		return nil, fmt.Errorf("pdf table is too large to read: %d rows of %d columns", len(rows), len(out[hIdx]))
+	}
 	cols := append([]pdfCell(nil), rows[hIdx].cells...)
 	if len(cols) == 0 {
-		return out
+		return out, nil
 	}
 	grow := func(c *pdfCell, by pdfCell) {
 		c.x0, c.x1 = math.Min(c.x0, by.x0), math.Max(c.x1, by.x1)
@@ -424,7 +467,7 @@ func pdfTableRows(lines []pdfLine) [][]string {
 		}
 		out[i] = placed
 	}
-	return out
+	return out, nil
 }
 
 // nearestPDFColumn picks the column a cell overlaps most, or else is closest to.
@@ -451,34 +494,53 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 	if width < 2 {
 		return lines
 	}
-	var bands [][]pdfLine
-	for i, l := range lines {
-		if i > 0 && l.page == lines[i-1].page && math.Abs(l.y-lines[i-1].y) < 1.3*math.Min(l.size, lines[i-1].size) {
-			bands[len(bands)-1] = append(bands[len(bands)-1], l)
-			continue
+	lines = sortPDFLinesDown(lines)
+	bands := bandPDFLines(lines, width)
+	alone, packed := 0, 0 // full lines standing apart, and bands with several
+	for _, band := range bands {
+		switch full, values := fullPDFLines(band, width); {
+		case full > 1 && values > 1:
+			return lines // rows are packed tightly, so closeness means nothing
+		case full > 1:
+			packed++
+		case full == 1 && len(band) == 1:
+			alone++
 		}
-		bands = append(bands, []pdfLine{l})
+	}
+	// Without values to go by, several full lines together are one wrapped row
+	// only when the table's other rows clearly stand apart.
+	if packed > 0 && (alone < 3 || alone <= packed) {
+		return lines
 	}
 	for _, band := range bands {
-		full := 0
-		for _, l := range band {
-			if len(l.cells) == width {
-				full++
+		header := 0
+		for header < len(band) && len(band[header].cells) < width {
+			header++
+		}
+		if header == len(band) {
+			continue
+		}
+		// The first full line is the header. Values this close to it belong to
+		// rows of their own, not to a wrapped heading.
+		if !startsWithPDFValue(band[header].cells) {
+			for _, l := range band[header+1:] {
+				if startsWithPDFValue(l.cells) {
+					return lines
+				}
 			}
 		}
-		if full > 1 {
-			return lines // rows are packed tightly, so closeness means nothing
-		}
+		break
 	}
 	var out []pdfLine
 	for _, band := range bands {
-		widest := 0
+		widest, cells := 0, 0
 		for i, l := range band {
+			cells += len(l.cells)
 			if len(l.cells) > len(band[widest].cells) {
 				widest = i
 			}
 		}
-		if len(band) == 1 || len(band[widest].cells) < 2 {
+		if len(band) == 1 || len(band[widest].cells) < 2 || cells > 1024 {
 			out = append(out, band...)
 			continue
 		}
@@ -508,6 +570,103 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 		out = append(out, merged)
 	}
 	return out
+}
+
+// sortPDFLinesDown puts nearby lines in order down the page. A cell centred
+// beside a wrapped one is often written before the lines above it. Lines far
+// apart keep their order, so columns of text side by side stay whole.
+func sortPDFLinesDown(lines []pdfLine) []pdfLine {
+	out := append([]pdfLine(nil), lines...)
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && j > i-64; j-- {
+			above, l := out[j-1], out[j]
+			if above.page != l.page || l.y <= above.y || l.y-above.y > 12*l.size {
+				break
+			}
+			out[j-1], out[j] = l, above
+		}
+	}
+	return out
+}
+
+// bandPDFLines groups lines that sit close enough to be one table row.
+func bandPDFLines(lines []pdfLine, width int) [][]pdfLine {
+	// Full lines clear of each other show how far apart rows start. A line much
+	// closer than that continues the row above, however loose its line height.
+	pitch := math.Inf(1)
+	last := -1
+	for i, l := range lines {
+		if len(l.cells) != width {
+			continue
+		}
+		if last >= 0 && lines[last].page == l.page {
+			if gap := math.Abs(l.y - lines[last].y); gap >= 1.3*l.size {
+				pitch = math.Min(pitch, gap)
+			}
+		}
+		last = i
+	}
+	var bands [][]pdfLine
+	var row *pdfLine // latest full line on this page
+	for i := range lines {
+		l := &lines[i]
+		if i > 0 && l.page == lines[i-1].page {
+			gap, size := math.Abs(l.y-lines[i-1].y), math.Min(l.size, lines[i-1].size)
+			loose := !math.IsInf(pitch, 1) && gap < math.Min(0.9*pitch, 2*size) && row != nil && continuesPDFRow(*row, *l)
+			if gap < 1.3*size || loose {
+				bands[len(bands)-1] = append(bands[len(bands)-1], *l)
+				if len(l.cells) == width {
+					row = l
+				}
+				continue
+			}
+		} else {
+			row = nil
+		}
+		if len(l.cells) == width {
+			row = l
+		}
+		bands = append(bands, []pdfLine{*l})
+	}
+	return bands
+}
+
+// continuesPDFRow tells a wrapped cell from a note printed under the table. Text
+// in the first column counts only when it fits there and does not follow a date
+// or number, which would not wrap.
+func continuesPDFRow(row, l pdfLine) bool {
+	if len(l.cells) >= len(row.cells) {
+		return false
+	}
+	if first := l.cells[0]; first.x0 < row.cells[1].x0 {
+		return first.x1 <= row.cells[1].x0 && !startsWithPDFValue(row.cells[:1])
+	}
+	return true
+}
+
+// fullPDFLines counts the lines of a band that fill every column, and how many
+// of those hold a value.
+func fullPDFLines(band []pdfLine, width int) (full, values int) {
+	for _, l := range band {
+		if len(l.cells) == width {
+			full++
+			if startsWithPDFValue(l.cells) {
+				values++
+			}
+		}
+	}
+	return full, values
+}
+
+// startsWithPDFValue reports whether any cell opens like a number, date, or
+// amount rather than a heading.
+func startsWithPDFValue(cells []pdfCell) bool {
+	for _, c := range cells {
+		if s := strings.TrimLeft(c.text, "$€£-+"); s != "" && s[0] >= '0' && s[0] <= '9' {
+			return true
+		}
+	}
+	return false
 }
 
 func joinWrappedPDFText(a, b string) string {

@@ -34,6 +34,9 @@ func TestEnglishMoveCopyRenameKeepFileBytes(t *testing.T) {
 		{`Move "sales.csv" to "archive/sales.csv".`, "sales.csv", "archive/sales.csv", false},
 		{"Move notes.txt into Documents.", "notes.txt", "Documents/notes.txt", false},
 		{"Copy notes.txt to the archive folder.", "notes.txt", "archive/notes.txt", true},
+		{"Move statement.pdf into archive/2026.", "statement.pdf", "archive/2026/statement.pdf", false},
+		{"Move statement.pdf into 2026/q4.", "statement.pdf", "2026/q4/statement.pdf", false},
+		{"Copy statement.pdf to the 2026 folder.", "statement.pdf", "2026/statement.pdf", true},
 		{"Copy sales.csv to backup/sales.csv.", "sales.csv", "backup/sales.csv", true},
 	}
 	for _, tc := range cases {
@@ -107,6 +110,14 @@ func TestEnglishPipelineNeverDropsAMove(t *testing.T) {
 		a, err := analyzeAssisted(src, dir)
 		if err == nil && !strings.Contains(a.Canonical, "move file") {
 			t.Errorf("move was dropped from %q:\n%s", src, a.Canonical)
+		}
+	}
+}
+
+func TestEnglishMoveWithPlaceholderTextDoesNotPanic(t *testing.T) {
+	for _, src := range []string{"Move $STR0 to $STR1.\n", "Move $STR0 into documents.\n", "Move a.csv to $STR1.\n", "Move a.csv into $NUM0.\n"} {
+		if a, err := analyzeAssisted(src, t.TempDir()); err == nil {
+			t.Errorf("%q compiled to:\n%s", src, a.Canonical)
 		}
 	}
 }

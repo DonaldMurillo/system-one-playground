@@ -2,6 +2,7 @@ package sos
 
 import (
 	"bytes"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -11,7 +12,10 @@ import (
 // pdfDoc is a read-only index of a PDF's objects: enough to walk the page tree
 // and find each page's content streams and fonts.
 type pdfDoc struct {
-	objs map[int]pdfObj
+	objs     map[int]pdfObj
+	budget   *pdfBudget
+	fontSets map[string]map[string]*pdfFont // by resource dictionary
+	fontsBy  map[string]*pdfFont            // by reference or dictionary
 }
 
 type pdfObj struct {
@@ -20,15 +24,17 @@ type pdfObj struct {
 }
 
 type pdfFont struct {
-	cmap     map[string]string // hex code -> text, from ToUnicode
-	codeLen  int               // bytes per character code
-	widths   map[int]float64   // code -> advance in ems
-	defWidth float64           // advance in ems for codes missing from widths
-	guess    bool              // the PDF does not say which font applies
+	cmap     *pdfCMap        // code -> text, from ToUnicode
+	codeLen  int             // bytes per character code
+	widths   map[int]float64 // code -> advance in ems
+	spans    pdfCodeRanges   // advances given for a whole range of codes
+	defWidth float64         // advance in ems for codes with no listed width
+	guess    bool            // the PDF does not say which font applies
+	budget   *pdfBudget
 }
 
 type pdfPage struct {
-	content   []byte
+	contents  []int // object numbers of the content streams, in order
 	resources string
 }
 
@@ -44,8 +50,12 @@ var pdfLigatures = strings.NewReplacer(
 
 const pdfMaxDepth = 32
 
-func parsePDFDoc(data []byte) *pdfDoc {
-	d := &pdfDoc{objs: map[int]pdfObj{}}
+func parsePDFDoc(data []byte, budget *pdfBudget) *pdfDoc {
+	d := &pdfDoc{
+		objs: map[int]pdfObj{}, budget: budget,
+		fontSets: map[string]map[string]*pdfFont{}, fontsBy: map[string]*pdfFont{},
+	}
+	lastEnd := bytes.LastIndex(data, []byte("endstream"))
 	for pos := 0; ; {
 		i := bytes.Index(data[pos:], []byte("obj"))
 		if i < 0 {
@@ -57,17 +67,28 @@ func parsePDFDoc(data []byte) *pdfDoc {
 			pos = at + len("obj")
 			continue
 		}
-		body, stream, next := splitPDFObject(data, at+len("obj"))
+		body, stream, next := splitPDFObject(data, at+len("obj"), lastEnd)
 		d.objs[num] = pdfObj{body: body, stream: stream}
 		pos = next
 	}
 	// Object streams hold further dictionaries (PDF 1.5+).
-	for _, o := range d.objs {
-		if o.stream != nil && pdfName(pdfDictValue(o.body, "Type")) == "ObjStm" {
+	for _, num := range d.numbers() {
+		if o := d.objs[num]; o.stream != nil && pdfName(pdfDictValue(o.body, "Type")) == "ObjStm" {
 			d.expandObjectStream(o)
 		}
 	}
 	return d
+}
+
+// numbers lists the object numbers, newest first: an edited PDF keeps its old
+// objects and appends the new ones.
+func (d *pdfDoc) numbers() []int {
+	out := make([]int, 0, len(d.objs))
+	for num := range d.objs {
+		out = append(out, num)
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(out)))
+	return out
 }
 
 // pdfObjectNumberBefore reads N from the "N G " that precedes "obj" at offset at.
@@ -91,42 +112,64 @@ func pdfObjectNumberBefore(data []byte, at int) (int, bool) {
 	return num, err == nil
 }
 
-// splitPDFObject reads one object body starting right after "obj".
-func splitPDFObject(data []byte, start int) (string, []byte, int) {
+// splitPDFObject reads one object body starting right after "obj". lastEnd is
+// the offset of the file's last "endstream".
+func splitPDFObject(data []byte, start, lastEnd int) (string, []byte, int) {
 	end := len(data)
 	if i := bytes.Index(data[start:], []byte("endobj")); i >= 0 {
 		end = start + i
 	}
-	if i := bytes.Index(data[start:end], []byte("stream")); i >= 0 {
-		dictEnd := start + i
+	for pos := start; ; {
+		i := bytes.Index(data[pos:end], []byte("stream"))
+		if i < 0 {
+			break
+		}
+		dictEnd := pos + i
 		from := dictEnd + len("stream")
+		pos = from
+		// The keyword follows a dictionary. Elsewhere it is part of a string.
+		if !bytes.HasSuffix(bytes.TrimRight(data[start:dictEnd], " \t\r\n\f\x00"), []byte(">>")) {
+			continue
+		}
 		if from < len(data) && data[from] == '\r' {
 			from++
 		}
-		if from < len(data) && data[from] == '\n' {
-			from++
-			if j := bytes.Index(data[from:], []byte("endstream")); j >= 0 {
-				// "endobj" can occur inside binary data, so trust endstream.
-				raw := bytes.TrimSuffix(data[from:from+j], []byte("\n"))
-				raw = bytes.TrimSuffix(raw, []byte("\r"))
-				return string(data[start:dictEnd]), raw, from + j + len("endstream")
-			}
+		if from >= len(data) || data[from] != '\n' {
+			continue
 		}
+		from++
+		if from > lastEnd {
+			break
+		}
+		// "endobj" can occur inside binary data, so trust endstream.
+		j := bytes.Index(data[from:], []byte("endstream"))
+		raw := bytes.TrimSuffix(data[from:from+j], []byte("\n"))
+		raw = bytes.TrimSuffix(raw, []byte("\r"))
+		return string(data[start:dictEnd]), raw, from + j + len("endstream")
 	}
 	return string(data[start:end]), nil, end
 }
 
-func (o pdfObj) decoded() []byte {
+// decoded returns an object's stream, or nothing once the document has used up
+// its allowance.
+func (d *pdfDoc) decoded(o pdfObj) []byte {
+	if d.budget.over {
+		return nil
+	}
+	out := o.stream
 	if strings.Contains(o.body, "FlateDecode") {
-		if out, err := inflatePDFStream(o.stream); err == nil {
-			return out
+		if inflated, err := inflatePDFStream(o.stream); err == nil {
+			out = inflated
 		}
 	}
-	return o.stream
+	if !d.budget.spend(len(out)) {
+		return nil
+	}
+	return out
 }
 
 func (d *pdfDoc) expandObjectStream(o pdfObj) {
-	raw := string(o.decoded())
+	raw := string(d.decoded(o))
 	count, _ := strconv.Atoi(strings.TrimSpace(d.resolve(pdfDictValue(o.body, "N"))))
 	first, _ := strconv.Atoi(strings.TrimSpace(d.resolve(pdfDictValue(o.body, "First"))))
 	if first <= 0 || first > len(raw) {
@@ -139,7 +182,7 @@ func (d *pdfDoc) expandObjectStream(o pdfObj) {
 	for i := 0; i < count; i++ {
 		num, err1 := strconv.Atoi(header[2*i])
 		off, err2 := strconv.Atoi(header[2*i+1])
-		if err1 != nil || err2 != nil || off < 0 || first+off > len(raw) {
+		if err1 != nil || err2 != nil || off < 0 || off > len(raw)-first {
 			continue
 		}
 		if _, exists := d.objs[num]; exists {
@@ -147,7 +190,7 @@ func (d *pdfDoc) expandObjectStream(o pdfObj) {
 		}
 		end := len(raw)
 		if i+1 < count {
-			if n, err := strconv.Atoi(header[2*i+3]); err == nil && n >= off && first+n <= len(raw) {
+			if n, err := strconv.Atoi(header[2*i+3]); err == nil && n >= off && n <= len(raw)-first {
 				end = first + n
 			}
 		}
@@ -203,15 +246,15 @@ func (d *pdfDoc) pages() []pdfPage {
 		if o, ok := d.object(contents); ok && o.stream == nil {
 			contents = o.body // an indirect array of streams
 		}
-		var buf bytes.Buffer
+		page := pdfPage{resources: d.resolve(inherited)}
 		for _, m := range pdfRefsRe.FindAllStringSubmatch(contents, -1) {
 			ref, _ := strconv.Atoi(m[1])
-			buf.Write(d.objs[ref].decoded())
-			buf.WriteByte('\n')
+			page.contents = append(page.contents, ref)
 		}
-		out = append(out, pdfPage{content: buf.Bytes(), resources: d.resolve(inherited)})
+		out = append(out, page)
 	}
-	for _, o := range d.objs {
+	for _, num := range d.numbers() {
+		o := d.objs[num]
 		if pdfName(pdfDictValue(o.body, "Type")) != "Catalog" {
 			continue
 		}
@@ -223,19 +266,38 @@ func (d *pdfDoc) pages() []pdfPage {
 	return out
 }
 
+// content joins a page's content streams.
+func (d *pdfDoc) content(p pdfPage) []byte {
+	var buf bytes.Buffer
+	for _, ref := range p.contents {
+		buf.Write(d.decoded(d.objs[ref]))
+		buf.WriteByte('\n')
+	}
+	return buf.Bytes()
+}
+
 // fonts loads the fonts a resource dictionary names.
 func (d *pdfDoc) fonts(resources string) map[string]*pdfFont {
+	if set, ok := d.fontSets[resources]; ok {
+		return set
+	}
 	out := map[string]*pdfFont{}
 	pdfDictEach(d.resolve(pdfDictValue(resources, "Font")), func(name, val string) {
-		out[name] = d.loadFont(d.resolve(val))
+		f, ok := d.fontsBy[val]
+		if !ok {
+			f = d.loadFont(d.resolve(val))
+			d.fontsBy[val] = f
+		}
+		out[name] = f
 	})
+	d.fontSets[resources] = out
 	return out
 }
 
 func (d *pdfDoc) loadFont(dict string) *pdfFont {
-	f := &pdfFont{cmap: map[string]string{}, codeLen: 1, widths: map[int]float64{}, defWidth: 0.5}
+	f := &pdfFont{cmap: newPDFCMap(), codeLen: 1, widths: map[int]float64{}, defWidth: 0.5, budget: d.budget}
 	if o, ok := d.object(pdfDictValue(dict, "ToUnicode")); ok && o.stream != nil {
-		parsePDFToUnicodeCMap(string(o.decoded()), f.cmap)
+		parsePDFToUnicodeCMap(string(d.decoded(o)), f.cmap)
 	}
 	if pdfName(pdfDictValue(dict, "Subtype")) == "Type0" {
 		f.codeLen = 2
@@ -245,7 +307,7 @@ func (d *pdfDoc) loadFont(dict string) *pdfFont {
 		if dw, err := strconv.ParseFloat(strings.TrimSpace(d.resolve(pdfDictValue(cid, "DW"))), 64); err == nil {
 			f.defWidth = dw / 1000
 		}
-		parsePDFCIDWidths(d.resolve(pdfDictValue(cid, "W")), f.widths)
+		parsePDFCIDWidths(d.resolve(pdfDictValue(cid, "W")), f)
 		return f
 	}
 	scale := 0.001
@@ -271,7 +333,7 @@ func (d *pdfDoc) loadFont(dict string) *pdfFont {
 }
 
 // parsePDFCIDWidths reads a /W array: "c [w1 w2 ...]" and "first last w".
-func parsePDFCIDWidths(src string, out map[int]float64) {
+func parsePDFCIDWidths(src string, f *pdfFont) {
 	src = strings.TrimSpace(src)
 	src = strings.TrimSuffix(strings.TrimPrefix(src, "["), "]")
 	src = strings.NewReplacer("[", " [ ", "]", " ] ").Replace(src)
@@ -292,16 +354,13 @@ func parsePDFCIDWidths(src string, out map[int]float64) {
 				return
 			}
 			if inList {
-				out[code] = v / 1000
+				f.widths[code] = v / 1000
 				code++
 				continue
 			}
 			pending = append(pending, v)
 			if len(pending) == 3 {
-				first, last := int(pending[0]), int(pending[1])
-				for c := first; c <= last && c-first < 65536; c++ {
-					out[c] = v / 1000
-				}
+				f.spans.add(pdfCodeRange{first: int(pending[0]), last: int(pending[1]), width: v / 1000})
 				pending = nil
 			}
 		}
@@ -315,59 +374,67 @@ func (f *pdfFont) decode(raw []byte, size, charSpace, wordSpace float64) (string
 		text := f.guessText(raw)
 		adv := 0.0
 		for _, r := range text {
-			w, ok := f.widths[int(r)]
-			if !ok {
-				w = f.defWidth
-			}
-			adv += w*size + charSpace
+			adv += f.width(int(r))*size + charSpace
 		}
 		return text, adv
 	}
 	var b strings.Builder
+	var plain []byte // bytes the font does not map, read together as text
+	flush := func() {
+		b.WriteString(pdfLatinText(string(plain)))
+		plain = plain[:0]
+	}
 	adv := 0.0
 	for i := 0; i < len(raw); i += f.codeLen {
-		code, key := 0, ""
+		code, char := int(raw[i]), raw[i:i+1]
 		if f.codeLen == 2 && i+1 < len(raw) {
-			code = int(raw[i])<<8 | int(raw[i+1])
-			key = pdfHex(raw[i : i+2])
-		} else {
-			code = int(raw[i])
-			key = pdfHex(raw[i : i+1])
+			code, char = int(raw[i])<<8|int(raw[i+1]), raw[i:i+2]
 		}
-		w, ok := f.widths[code]
-		if !ok {
-			w = f.defWidth
-		}
-		adv += w*size + charSpace
+		adv += f.width(code)*size + charSpace
 		if f.codeLen == 1 && code == ' ' {
 			adv += wordSpace
 		}
-		if s, ok := f.cmap[key]; ok {
+		if s, ok := f.cmap.lookup(char, f.budget); ok {
+			flush()
 			b.WriteString(pdfLigatures.Replace(s))
 		} else if f.codeLen == 1 {
-			b.WriteByte(byte(code))
+			plain = append(plain, raw[i])
+		}
+		if f.budget.over {
+			return "", adv
 		}
 	}
-	if f.codeLen == 2 && len(f.cmap) == 0 {
+	if f.codeLen == 2 && f.cmap.empty() {
 		return decodePDFUTF16(raw), adv
 	}
-	return pdfLatinText(b.String()), adv
+	flush()
+	return b.String(), adv
+}
+
+func (f *pdfFont) width(code int) float64 {
+	if w, ok := f.widths[code]; ok {
+		return w
+	}
+	if span, ok := f.spans.find(code, f.budget); ok {
+		return span.width
+	}
+	return f.defWidth
 }
 
 // guessText decodes a string whose font is unknown, trying the document's
 // character maps, then UTF-16, then plain bytes.
 func (f *pdfFont) guessText(raw []byte) string {
 	var out strings.Builder
-	mapped := len(f.cmap) > 0
+	mapped := !f.cmap.empty()
 	for i := 0; i < len(raw) && mapped; {
 		if i+1 < len(raw) {
-			if s, ok := f.cmap[pdfHex(raw[i:i+2])]; ok {
+			if s, ok := f.cmap.lookup(raw[i:i+2], f.budget); ok {
 				out.WriteString(s)
 				i += 2
 				continue
 			}
 		}
-		s, ok := f.cmap[pdfHex(raw[i:i+1])]
+		s, ok := f.cmap.lookup(raw[i:i+1], f.budget)
 		out.WriteString(s)
 		mapped = ok
 		i++

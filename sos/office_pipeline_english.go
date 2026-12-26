@@ -9,9 +9,15 @@ import (
 )
 
 var (
-	opFileMentionRe  = mustCompileLazy(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|tsv|xlsx|json|jsonl|html|htm|docx|pptx|pdf|eml|mbox|ics|txt|md))\b`)
+	opFileMentionRe = mustCompileLazy(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|tsv|xlsx|json|jsonl|html|htm|docx|pptx|pdf|eml|mbox|ics|txt|md))\b`)
 	// Text leading up to a save destination: "save it to ", "export as a.csv and ".
-	opSaveTargetRe   = mustCompileLazy(`(?i)\b(?:save|export|write|output)\b(?:[^.!?\n]|\.\w)*?\b(?:to|as|into|in)\s+(?:["']?[\w./-]+\.\w+["']?\s*(?:,\s*(?:and\s+)?|and\s+(?:to\s+)?))*["']?$`)
+	// The groups are the verb, its object, and the preposition.
+	opSaveTargetRe = mustCompileLazy(`(?i)\b(sav(?:e|es|ed|ing)|export(?:s|ed|ing)?|writ(?:e|es|ing|ten)|output)\b((?:[^.!?\n]|\.\w)*?)\b(to|as|into|in)\s+(?:(?:an?|the)\s+)?(?:new\s+)?(?:(?:file|spreadsheet|workbook|document|report)\s+)?(?:(?:called|named)\s+)?(?:["']?[\w./-]+\.\w+["']?\s*(?:,\s*(?:and\s+)?|and\s+(?:to\s+)?))*["']?$`)
+	// "create a Word report called ". Its object must not name where data comes
+	// from, or "make totals from a file called " would match.
+	opNewFileRe      = mustCompileLazy(`(?i)\b(?:create|make|build|generate|produce|prepare|draft|save|write|export|output)\s+((?:an?|another|new)(?:\s+[\w-]+){1,8}?)\s+(?:called|named|titled)\s+["']?$`)
+	opSourceWordRe   = mustCompileLazy(`(?i)\b(?:from|in|of|on|using|with|by|for|at|to|into|and)\b`)
+	opLaterTargetRe  = mustCompileLazy(`(?i)\b(?:to|as|into|in)\s+(?:[a-z]+\s+){0,4}?["']?[\w./-]+\.\w+`)
 	opParenFormulaRe = mustCompileLazy(`(?i)(?:([A-Za-z_][A-Za-z0-9_ ]{1,36}?)\s+)?\(\s*([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s+(times|multiplied\s+by|\*|plus|\+|minus|-|divided\s+by|\/)\s+([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s*\)`)
 	opJoinHintRe     = mustCompileLazy(`(?i)\b(?:match\s+up|join|combine|merge)\b`)
 	opJoinKeyRe      = mustCompileLazy(`(?i)\b(?:using|on|by)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
@@ -24,6 +30,26 @@ var (
 	opTopNCueRe      = mustCompileLazy(`(?i)\b(?:top|first|only\s+the\s+top|just\s+keep\s+the\s+top)\s+(\d+)\b`)
 	opShortfallCueRe = mustCompileLazy(`(?i)\b(?:how\s+many\s+(?:units\s+)?(?:we'?re\s+|are\s+)?short|shortfall|bring\s+them\s+back\s+up\s+to)\b`)
 )
+
+// isOfficeSaveTarget reports whether the file named between before and after is
+// where the request saves to. "Save the rows in a.csv to b.csv" and "the list
+// exported to a.csv" name a source next to a save verb, so wording that could
+// mean either counts as a source when the request names another destination.
+func isOfficeSaveTarget(before, after string) bool {
+	if m := opNewFileRe.FindStringSubmatch(before); m != nil && !opSourceWordRe.MatchString(m[1]) {
+		return !opLaterTargetRe.MatchString(after)
+	}
+	m := opSaveTargetRe.FindStringSubmatch(before)
+	if m == nil {
+		return false
+	}
+	verb := strings.ToLower(m[1])
+	plain := verb == "save" || verb == "export" || verb == "write" || verb == "output"
+	if plain && !strings.EqualFold(m[3], "in") && !opFileMentionRe.MatchString(m[2]) {
+		return true
+	}
+	return !opLaterTargetRe.MatchString(after) && !opFanOutFolderRe.MatchString(before+after)
+}
 
 // planOfficePipelines lowers rich multi-sentence natural-English office
 // workflows that were not settled by narrower single-clause passes (or where
@@ -146,7 +172,7 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 		full := filepath.Join(dir, f)
 		// A file named as the place to save stays an output on the next run,
 		// when it exists because this script wrote it.
-		if st, err := os.Stat(full); err == nil && !st.IsDir() && !opSaveTargetRe.MatchString(joined[:loc[2]]) {
+		if st, err := os.Stat(full); err == nil && !st.IsDir() && !isOfficeSaveTarget(joined[:loc[2]], joined[loc[3]:]) {
 			ext := strings.ToLower(filepath.Ext(f))
 			if ext == ".csv" || ext == ".tsv" || ext == ".xlsx" || ext == ".json" || ext == ".jsonl" || ext == ".docx" || ext == ".pdf" || ext == ".mbox" || ext == ".ics" || ext == ".eml" {
 				if !seenIn[f] {
@@ -162,6 +188,11 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 		}
 	}
 	if len(inputFiles) == 0 {
+		return nil, "", false
+	}
+	// The steps below read one file, or two when joining. Refuse rather than
+	// leave out a third.
+	if len(inputFiles) > 2 || len(inputFiles) == 2 && !opJoinHintRe.MatchString(joined) {
 		return nil, "", false
 	}
 

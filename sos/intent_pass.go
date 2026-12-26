@@ -64,7 +64,7 @@ var (
 	intentWaitDurRe          = mustCompileLazy(`^(?:pause|sleep|wait|hold on|delay(?:\s+execution)?)\s+(?:(?:for|by)\s+)?\$DUR0$`)
 	intentWaitUnitRe         = mustCompileLazy(`^(?:pause|sleep|wait|hold on|delay(?:\s+execution)?)\s+(?:(?:for|by)\s+)?\$NUM0\s+(seconds?|minutes?|milliseconds?|ms)$`)
 	intentRelocateFileRe     = mustCompileLazy(`^(move|copy|rename)\s+(?:the\s+)?(?:file\s+)?\$STR0\s+(?:over\s+)?(?:to|into|as)\s+\$STR1$`)
-	intentRelocateIntoRe     = mustCompileLazy(`(?i)^\s*(move|copy)\s+(?:the\s+)?(?:file\s+)?\$STR0\s+(?:into\s+(?:the\s+|a\s+)?([A-Za-z0-9_][A-Za-z0-9_/-]*)(?:\s+(?:folder|directory))?|to\s+(?:the\s+|a\s+)?([A-Za-z0-9_][A-Za-z0-9_/-]*)\s+(?:folder|directory))\s*\.?\s*$`)
+	intentRelocateIntoRe     = mustCompileLazy(`(?i)^\s*(move|copy)\s+(?:the\s+)?(?:file\s+)?\$STR0\s+(?:into\s+(?:the\s+|a\s+)?((?:[A-Za-z0-9_]|\$NUM\d)(?:[A-Za-z0-9_/-]|\$NUM\d)*)(?:\s+(?:folder|directory))?|to\s+(?:the\s+|a\s+)?((?:[A-Za-z0-9_]|\$NUM\d)(?:[A-Za-z0-9_/-]|\$NUM\d)*)\s+(?:folder|directory))\s*\.?\s*$`)
 	intentNotAFolderRe       = mustCompileLazy(`(?i)^(?:it|them|there|trash|bin|desktop|downloads|home|folder|directory|parent|current|same)$`)
 	intentRemoveFileRe       = mustCompileLazy(`^(?:delete|remove|get rid of|trash|unlink|erase)\s+(?:the\s+)?file\s+\$STR0$`)
 	intentStopRe             = mustCompileLazy(`^(?:abort|bail out|quit|exit|fail|halt)(?:\s+(?:immediately|execution|the script))?\s+with\s+(?:(?:error|message)\s+)?\$STR0$`)
@@ -1134,11 +1134,13 @@ func (st *intentPassState) matchStraightEnglish(stepID string, n *semNode, mask 
 		st.addEffect("time.sleep")
 		reason = "straight natural-unit pause"
 
-	case intentRelocateFileRe.MatchString(norm) || intentRelocateIntoRe.MatchString(mask.Masked):
+	case len(mask.Strings) > 1 && intentRelocateFileRe.MatchString(norm),
+		len(mask.Strings) > 0 && intentRelocateIntoRe.MatchString(mask.Masked):
 		verb, src, dst := "", mask.Strings[0], ""
 		if m := intentRelocateIntoRe.FindStringSubmatch(mask.Masked); m != nil {
-			folder := m[2] + m[3] // one of the two spellings, in the author's case
-			if intentNotAFolderRe.MatchString(folder) {
+			// One of the two spellings, in the author's case.
+			folder := mask.UnmaskText(m[2] + m[3])
+			if intentNotAFolderRe.MatchString(folder) || strings.Contains(folder, "$") {
 				return false
 			}
 			verb = strings.ToLower(m[1])

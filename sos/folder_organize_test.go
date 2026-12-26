@@ -105,3 +105,105 @@ func TestEnglishFolderOrganizeRefusesUnknownTypes(t *testing.T) {
 		t.Fatal("expected the unclear request to be refused")
 	}
 }
+
+// Each of these once moved files nobody asked for, or the opposite ones.
+func TestEnglishFolderOrganizeRefusesWhatItCannotExpress(t *testing.T) {
+	const (
+		create   = "Create a documents folder and a spreadsheets folder.\n"
+		copyCSV  = "Copy every CSV file into spreadsheets.\n"
+		manifest = "Save a manifest to documents/manifest.txt.\n"
+	)
+	for _, move := range []string{
+		"Move all non-PDF files into documents.\n",
+		"Move all files without a .pdf extension into documents.\n",
+		"Move every PDF file from inbox into documents.\n",
+		"Move every PDF file in the inbox folder into documents.\n",
+		"Move reports/a.pdf and reports/b.pdf into documents.\n",
+		"Move report*.pdf files into documents.\n",
+		"Move every PDF file into documents except a.pdf.\n",
+		"Move every PDF file into documents if it is signed.\n",
+		"Move every PDF file into documents, but leave a.pdf.\n",
+		"Move every PDF file into documents.old.\n",
+		"Do not move any PDF files into documents.\n",
+		"Never move PDF files into documents.\n",
+		"Move unsigned PDF files into documents.\n",
+		"Move every PDF file into documents.\nLeave a.pdf where it is.\n",
+		"Move every PDF file into documents.\nDo not touch a.pdf.\n",
+		"Move every PDF file in this folder and the inbox folder into documents.\n",
+		"Move every PDF file into documents.\nSave a manifest to list.csv.\n",
+		"Move every PDF file into documents, and keep the originals.\n",
+		"Move every PDF file into documents and keep a.pdf.\n",
+		"Move every PDF file into documents.\nSave a manifest and move c.txt into documents.\n",
+	} {
+		dir := t.TempDir()
+		for _, f := range []string{"a.pdf", "b.csv", "c.txt"} {
+			_ = os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o644)
+		}
+		if a, err := analyzeAssisted(create+move+copyCSV+manifest, dir); err == nil {
+			t.Errorf("%q compiled to:\n%s", move, a.Canonical)
+		}
+	}
+}
+
+func TestEnglishFolderOrganizeAcceptsOrdinaryPhrasing(t *testing.T) {
+	for _, src := range []string{
+		"Create a documents folder and a spreadsheets folder.\nMove statement.pdf into documents.\nCopy every CSV file into spreadsheets.\nSave a manifest of both folders to documents/manifest.txt.\n",
+		"Create a documents folder and a spreadsheets folder.\nMove all files with a .pdf extension from the current directory into the documents folder.\nThen copy all the CSV files to spreadsheets, without deleting the originals.\nSave a manifest to documents/manifest.txt.\n",
+		"Create a documents folder and a spreadsheets folder.\nMove all PDF files into documents and copy all CSV files into spreadsheets.\nSave a manifest to documents/manifest.txt.\n",
+	} {
+		dir, err := organizeFolder(t, src, "statement.pdf", "b.csv", "f.txt")
+		if err != nil {
+			t.Errorf("%v\n%s", err, src)
+			continue
+		}
+		for path, want := range map[string]bool{
+			"documents/statement.pdf": true, "statement.pdf": false, "spreadsheets/b.csv": true, "b.csv": true, "f.txt": true,
+		} {
+			if _, err := os.Stat(filepath.Join(dir, path)); (err == nil) != want {
+				t.Errorf("%s exists=%v, want %v\n%s", path, err == nil, want, src)
+			}
+		}
+	}
+}
+
+// The manifest once replaced the first text file the request named.
+func TestEnglishFolderOrganizeWritesTheManifestWhereAsked(t *testing.T) {
+	src := "Create backups/structured and backups/notes_archive folders if they don't exist yet.\n" +
+		"Copy sales.csv and orders.json into backups/structured without deleting the originals.\n" +
+		"Move notes.txt over to backups/notes_archive.\n" +
+		"Save a plain-text manifest listing each file handled to backups/summary.txt.\n"
+	dir, err := organizeFolder(t, src, "sales.csv", "orders.json", "notes.txt", "todo.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{
+		"backups/summary.txt": true, "backups/notes_archive/notes.txt": true, "notes.txt": false, "todo.txt": true,
+	} {
+		if _, err := os.Stat(filepath.Join(dir, path)); (err == nil) != want {
+			t.Errorf("%s exists=%v, want %v", path, err == nil, want)
+		}
+	}
+	if raw, _ := os.ReadFile(filepath.Join(dir, "backups/notes_archive/notes.txt")); string(raw) != "x" {
+		t.Errorf("notes.txt now holds %q", raw)
+	}
+}
+
+// These are the sentences tools/demo-box/english.sh types.
+func TestEnglishFolderOrganizeDemoSentences(t *testing.T) {
+	src := "Create a backup folder for my data and a papers folder for my notes.\n" +
+		"Copy every CSV and JSON file in this folder into backup, and keep the originals.\n" +
+		"Move every log and text file into papers.\n" +
+		"Save a manifest listing what is in both folders to papers/manifest.txt.\n"
+	dir, err := organizeFolder(t, src, "a.csv", "b.json", "c.log", "d.txt", "e.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{
+		"backup/a.csv": true, "a.csv": true, "backup/b.json": true, "b.json": true,
+		"papers/c.log": true, "c.log": false, "papers/d.txt": true, "d.txt": false, "e.pdf": true, "papers/manifest.txt": true,
+	} {
+		if _, err := os.Stat(filepath.Join(dir, path)); (err == nil) != want {
+			t.Errorf("%s exists=%v, want %v", path, err == nil, want)
+		}
+	}
+}

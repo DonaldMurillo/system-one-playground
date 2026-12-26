@@ -48,6 +48,10 @@ func (g *IntentGraph) Plan(scan *semanticScan, dir string) {
 		g.planGraphGaps(scan.nodes)
 		return
 	}
+	if g.planFolderOrganize(&scan.nodes) {
+		g.planGraphGaps(scan.nodes)
+		return
+	}
 	// Data planners only know reading and saving, so a file move handed to them
 	// comes out as a second save. Plan the lines around each one separately.
 	var planned []*semNode
@@ -68,6 +72,28 @@ func (g *IntentGraph) Plan(scan *semanticScan, dir string) {
 	}
 	scan.nodes = planned
 	g.planGraphGaps(scan.nodes)
+}
+
+// planFolderOrganize settles a folder tidy-up in which some step moves a single
+// file. Such a line is a complete request by itself, so it would otherwise split
+// the tidy-up in two.
+func (g *IntentGraph) planFolderOrganize(nodes *[]*semNode) bool {
+	single := false
+	for _, n := range *nodes {
+		nd := g.NodeAtLine(n.line.num)
+		moves := nd != nil && nd.Status == IntentSettled && (nd.Role == fileOpMoveRole || nd.Role == fileOpCopyRole)
+		if !moves && !isPlannableEnglishNode(n, nd) || len(n.children) > 0 || len(n.extraLines) > 0 {
+			return false
+		}
+		single = single || moves || g.isFileMoveNode(n)
+	}
+	if !single {
+		return false
+	}
+	joined := joinNodeTexts(*nodes)
+	mask := MaskEnglishLiterals(joined)
+	lines, reason, ok := buildMultilineFolderOrganize(*nodes, mask, normalizeEnglishClause(mask.Masked))
+	return ok && g.settleMultilineBlock(nodes, "files.organize_manifest", lines, reason)
 }
 
 func (g *IntentGraph) planSegment(nodes *[]*semNode, dir string) {
