@@ -683,36 +683,36 @@ func abovePDFNames(row []pdfDrawnCell, below [][]pdfDrawnCell, far bool) bool {
 	return far || (pdfHasDate(row, pdfMonthRe) || pdfHasDate(row, pdfTitleDateRe) && (len(row) > 2 || pastPDFTable(row, below))) && !oneOfPDFNames(row, below) || len(row) == len(names) && !abovePDFCells(row, names)
 }
 
-// pdfNamesByFont tells the names of the columns by their font, which most programs make
-// bold. Either a row holds them, or the row below it does and it is a title. It says
+// pdfNamesByFont tells the names of the columns by their bold font, above rows that are
+// not bold. Either a row holds them, or the row below it does and it is a title. It says
 // neither when the fonts do not show it.
 func pdfNamesByFont(row []pdfDrawnCell, below [][]pdfDrawnCell) (names, title bool) {
 	if len(below) < 2 || len(row) < 2 || len(below[1]) < 2 || pdfHoldsValues(below[:1]) {
 		return false, false
 	}
-	if row, below = row[:minInt(64, len(row))], below[:2]; len(below[0]) > 64 || len(below[1]) > 64 {
-		return false, false
-	}
 	next, after := below[0], below[1]
+	all, _ := boldPDFCells(row)
+	nextAll, nextAny := boldPDFCells(next[1:]) // the first cell of a row may be bold too
+	_, afterAny := boldPDFCells(after[1:])
 	switch {
-	case !samePDFFont(next[1:], after[1:]): // the first cell of a row may be bold too
-		return false, !samePDFFont(row, next) || len(row) != len(next) || !inPDFLine(row, next, false)
-	case len(row) >= len(next) && !samePDFFont(row, next[1:]):
+	case afterAny:
+		return false, false
+	case nextAll:
+		return false, !all || len(row) != len(next) || !inPDFLine(row, next, false)
+	case all && !nextAny && len(row) >= len(next):
 		return math.Abs(row[0].size-next[1].size) <= 0.05*next[1].size, false
 	}
 	return false, false
 }
 
-// samePDFFont reports whether a cell of one row is in the font and size of one of the other.
-func samePDFFont(a, b []pdfDrawnCell) bool {
-	for _, c := range a {
-		for _, other := range b {
-			if c.font == other.font && math.Abs(c.size-other.size) <= 0.05*c.size {
-				return true
-			}
-		}
+// boldPDFCells reports whether all cells are in a bold font, and whether any is.
+func boldPDFCells(cells []pdfDrawnCell) (all, some bool) {
+	all = true
+	for _, c := range cells {
+		bold := c.font != nil && c.font.bold
+		all, some = all && bold, some || bold
 	}
-	return false
+	return all, some
 }
 
 // pastPDFTable reports whether a row goes from the start of a table to past the end of
@@ -908,6 +908,7 @@ func pdfHasNumberIn(row []pdfDrawnCell, columns []pdfCell) bool {
 var (
 	pdfYearRe  = regexp.MustCompile(`^(?:19|20)\d\d$`)
 	pdfMonthRe = regexp.MustCompile(`(?i)\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(?: \d{1,2},?)? (?:19|20)\d\d\b`)
+	pdfBoldRe  = regexp.MustCompile(`(?i)bold|black|heavy|demi`)
 	// The dates that titles have: "December 2026", "Q4 2026", "2026-12-26", "12/26/2026".
 	pdfTitleDateRe = regexp.MustCompile(`\S (?:19|20)\d\d\b|\b(?:19|20)\d\d[/.-]\d{1,2}[/.-]\d{1,2}\b|\b\d{1,2}[/.-]\d{1,2}[/.-](?:19|20)\d\d\b`)
 	pdfInYearRe    = regexp.MustCompile(`\S (?:19|20)\d\d\b`)

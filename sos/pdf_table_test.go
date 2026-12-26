@@ -981,7 +981,8 @@ func TestPDFColumnNamesByFont(t *testing.T) {
 			}
 		}
 		return onePagePDF(strings.Join(lines, ""), "/Font << /F1 5 0 R /F2 6 0 R >>",
-			"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>")
+			"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
+			"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique >>")
 	}
 	rows := []placedText{{0, 180, "Acme"}, {200, 180, "Open"}, {452, 180, "$100.00"}, {0, 206, "Beta"}, {200, 206, "Paid"}, {452, 206, "$200.00"}, {0, 232, "Zeta"}, {200, 232, "Paid"}, {452, 232, "$300.00"}}
 	names := []placedText{{0, 154, "vendor"}, {200, 154, "status"}, {456, 154, "amount"}}
@@ -1006,6 +1007,13 @@ func TestPDFColumnNamesByFont(t *testing.T) {
 	bold = bytes.ReplaceAll(bold, []byte("/F1 14 Tf 1 0 0 -1 430 112"), []byte("/F2 14 Tf 1 0 0 -1 430 112"))
 	if got, err := decodePDFTables(bold); err != nil || len(got) != 3 || !strings.Contains(fmt.Sprint(got[0]), "vendor:Acme") {
 		t.Errorf("a bold title: %v %v", err, got)
+	}
+	// A first row in italics is not the names.
+	italic := bytes.ReplaceAll(page(100, []placedText{{0, 100, "Team"}, {200, 100, "Status"}, {400, 100, "Sales 2026"}, {0, 142, "North"}, {200, 142, "Open"}, {400, 142, "Pending"}, {0, 168, "West"}, {200, 168, "Paid"}, {400, 168, "$400"}, {0, 194, "South"}, {200, 194, "Paid"}, {400, 194, "$300"}}...),
+		[]byte(" 142 Tm"), []byte(" 142 Tm /F3 14 Tf"))
+	italic = bytes.Replace(italic, []byte("/F2 6 0 R"), []byte("/F2 6 0 R /F3 7 0 R"), 1)
+	if got, err := decodePDFTables(italic); err != nil || len(got) != 3 || !strings.Contains(fmt.Sprint(got[0]), "Team:North") {
+		t.Errorf("a first row in italics: %v %v", err, got)
 	}
 	// Names above cells that are set further in, all in one font.
 	inset := page(0, []placedText{{0, 100, "Team"}, {200, 100, "Status"}, {400, 100, "Dec 2026"}, {16, 142, "North"}, {200, 142, "Open"}, {400, 142, "Free"}, {16, 168, "South"}, {200, 168, "Paid"}, {400, 168, "$8.00"}, {16, 194, "West"}, {200, 194, "Paid"}, {400, 194, "$7.00"}}...)

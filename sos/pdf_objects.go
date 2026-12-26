@@ -47,6 +47,7 @@ type pdfFont struct {
 	macRoman bool            // codes past 127 are Mac OS Roman, as macOS writes them
 	windows  bool            // codes 128 to 159 are characters, as in Windows Latin-1
 	guess    bool            // the PDF does not say which font applies
+	bold     bool            // its name says so
 	budget   *pdfBudget
 }
 
@@ -385,6 +386,7 @@ func (d *pdfDoc) fonts(resources string) map[string]*pdfFont {
 
 func (d *pdfDoc) loadFont(dict string) *pdfFont {
 	f := &pdfFont{cmap: newPDFCMap(), codeLen: 1, widths: map[int]float64{}, spans: &pdfCodeRanges{}, defWidth: 0.5, budget: d.budget}
+	f.bold = pdfBoldRe.MatchString(d.value(dict, "BaseFont"))
 	// Fonts may share their tables, so each table is read once.
 	ref := d.value(dict, "ToUnicode")
 	if !d.lookup(ref) {
