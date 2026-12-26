@@ -427,7 +427,7 @@ func decodePDFTables(data []byte) ([]any, error) {
 	}
 	if len(rows) < 2 || len(rows) < countPipedPDFLines(lines) {
 		tagged = false
-		if rows, err = pdfTableRows(lines, newPDFBudget()); err != nil {
+		if rows, err = pdfTableRows(tags.drawn.withoutNotes(lines), newPDFBudget()); err != nil {
 			return nil, err
 		}
 	}

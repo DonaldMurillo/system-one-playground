@@ -136,7 +136,7 @@ var (
 	fileAndMoreRe  = mustCompileLazy(`(?i)[\w/-][\w./-]*\.[a-z0-9]{1,8}["']?(?:\s+file)?\s*(?:,\s*and\b|,|\band\b|\bor\b|\bplus\b|&)\s*(?:then\s+)?["']?([\w./-]+)`)
 	anotherThingRe = mustCompileLazy(`(?i)^(?:all\s+|both\s+)?(?:the|my|our|an?|another|this|that|these|those)\s`)
 	partOfTableRe  = mustCompileLazy(`(?i)^[^,]*\b(?:rows?|records?|entries|lines|columns?|data|values?|top|first|last|\w+(?:est|s)\s+(?:by|per|for\s+each))\b`)
-	tableWorkRe    = mustCompileLazy(`(?i)^(?:sort|order|rank|keep|filter|save|export|write|store|remove|drop|exclude|delete|discard|add|group|summari[sz]e|total|calculate|compute|count|sum|limit|take|select|choose|convert|join|merge|combine|change|turn|put|place|clean|dedupe|deduplicate|skip|show|only|with|without|where|when|but|in|by|on)(?:ed|ped|ing|d|s)?$`)
+	tableWorkRe    = mustCompileLazy(`(?i)^(?:sort|order|rank|keep|filter|save|export|write|store|remove|drop|exclude|delete|discard|add|group|summari[sz]e|total|calculate|compute|count|sum|limit|take|select|choose|convert|join|merge|combine|change|turn|put|place|clean|format|reformat|standardi[sz]e|normali[sz]e|find|extract|get|pull|pick|rename|replace|round|trim|strip|upper-?case|lower-?case|capitali[sz]e|split|fill|parse|mark|reverse|update|also|reorder|dedupe|deduplicate|skip|show|only|with|without|where|when|but|in|by|on)(?:ed|ped|ted|ing|ping|ting|d|s)?$`)
 )
 
 func movesFileSet(text string) bool {

@@ -460,6 +460,38 @@ func TestPDFPageNumbersBesideATable(t *testing.T) {
 	}
 }
 
+// A footer beside the table changes nothing about a cell drawn line by line.
+func TestPDFFooterBelowACellDrawnLineByLine(t *testing.T) {
+	names := []placedText{{0, 100, "vendor"}, {250, 100, "amount"}}
+	first := append(names[:2:2], []placedText{{0, 133, "Figment Design"}, {250, 133, "$9.00"}, {0, 149, "Tools"}, {0, 185, "Harbor"}, {250, 185, "$8.00"}, {0, 221, "North"}, {250, 221, "$6.00"}}...)
+	second := append(names[:2:2], []placedText{{0, 133, "Zeta"}, {250, 133, "$7.00"}}...)
+	for _, footer := range []bool{false, true} {
+		var pages []string
+		for i, cells := range [][]placedText{first, second} {
+			if footer {
+				cells = append(cells, placedText{0, 700, "Confidential"}, placedText{250, 700, fmt.Sprintf("Page %d of 2", i+1)})
+			}
+			pages = append(pages, pdfStream("", skiaPage(cells...)))
+		}
+		rows, err := decodePDFTables(pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 4 0 R] >>", "<< /Type /Page /Contents 5 0 R >>", "<< /Type /Page /Contents 6 0 R >>", pages[0], pages[1]))
+		if got := fmt.Sprint(rows); err != nil || got != "[map[amount:9 vendor:Figment Design Tools] map[amount:8 vendor:Harbor] map[amount:6 vendor:North] map[amount:7 vendor:Zeta]]" {
+			t.Errorf("footer %v: got %s, %v", footer, got, err)
+		}
+	}
+}
+
+// The last row of a table may name a page.
+func TestPDFTableOfContentsKeepsItsRows(t *testing.T) {
+	cells := []placedText{{0, 100, "section"}, {250, 100, "place"}}
+	for i, name := range []string{"Intro", "Costs", "Notes"} {
+		cells = append(cells, placedText{0, 133 + 33*i, name}, placedText{250, 133 + 33*i, fmt.Sprintf("Page %d", 3*i+1)})
+	}
+	rows, err := decodePDFTables(skiaTablePDF(cells...))
+	if got := fmt.Sprint(rows); err != nil || got != "[map[place:Page 1 section:Intro] map[place:Page 4 section:Costs] map[place:Page 7 section:Notes]]" {
+		t.Errorf("got %s, %v", got, err)
+	}
+}
+
 func TestPDFNameThatStartsWithADigitWraps(t *testing.T) {
 	rows, err := decodePDFTables(skiaTablePDF(
 		placedText{0, 100, "vendor"}, placedText{200, 100, "category"}, placedText{350, 100, "amount"},

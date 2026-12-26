@@ -401,19 +401,19 @@ func (t *pdfTags) read(table *pdfTagTable, budget *pdfBudget) (pdfTagRows, error
 			names = pdfTagNames{}
 		case named && (filled+carried >= 2 || out.top > titles && names.addsUnit(row)):
 			out.top++
-			out.names = names.list(row)
+			out.names = names.list(row, budget)
 		default:
 			atTop = false
 		}
 		out.rows = append(out.rows, row)
 		out.width = maxInt(out.width, len(row))
 		out.filled += filled
+		if len(out.rows)*out.width > pdfMaxTableCells {
+			return out, fmt.Errorf("pdf table is too large to read: over %d rows of %d columns", len(out.rows), out.width)
+		}
 	}
 	if out.top == titles || out.top == len(out.rows) { // no names, or nothing else
 		out.top, out.names = 0, nil
-	}
-	if len(out.rows)*out.width > pdfMaxTableCells {
-		return out, fmt.Errorf("pdf table is too large to read: %d rows of %d columns", len(out.rows), out.width)
 	}
 	if out.top > 0 {
 		out.names = names.widen(out.names, out.rows[out.top:], budget)
@@ -489,9 +489,9 @@ func (n *pdfTagNames) add(column int, c *pdfTagCell, text string, budget *pdfBud
 }
 
 // list returns the names, given the last row of headings.
-func (n *pdfTagNames) list(last []string) []string {
+func (n *pdfTagNames) list(last []string, budget *pdfBudget) []string {
 	out := append([]string(nil), last...)
-	for len(out) < len(n.parts) { // empty cells at the end may be missing
+	for len(out) < len(n.parts) && budget.spend(2*pdfCellCost) { // empty cells at the end may be missing
 		out = append(out, "")
 	}
 	stacked := n.grouped // every text goes on with one above it: "First" over "Name"
@@ -502,7 +502,7 @@ func (n *pdfTagNames) list(last []string) []string {
 		stacked = i == len(last)-1
 	}
 	for i, text := range n.parts {
-		if text != "" && (stacked || out[i] == "" || out[i][0] == '(') {
+		if text != "" && i < len(out) && (stacked || out[i] == "" || out[i][0] == '(') {
 			out[i] = text
 		}
 	}
@@ -744,6 +744,16 @@ func (t *pdfTags) tableRows(budget *pdfBudget) ([][]string, error) {
 	}
 	if main == nil {
 		return nil, nil
+	}
+	count, width := 0, len(main.names)
+	for _, rows := range main.tables {
+		count += len(rows)
+		for _, row := range rows {
+			width = maxInt(width, len(row))
+		}
+	}
+	if count*width > pdfMaxTableCells {
+		return nil, fmt.Errorf("pdf table is too large to read: %d rows of %d columns", count, width)
 	}
 	var out [][]string
 	if main.names != nil {

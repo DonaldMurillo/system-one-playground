@@ -396,6 +396,8 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 		"Read sales.csv, keep only rows where status is paid, and save a copy of the file to paid.csv.": `keep sales where status == "paid"`,
 		"Copy sales.csv to out.csv and sort it by amount.":                                              "sort sales by amount",
 		"Copy sales.csv, format dates as YYYY-MM-DD, and save to out.csv.":                              "iso_date",
+		"Copy sales.csv, format dates as YYYY-MM-DD. Save the result to out.csv.":                       "iso_date",
+		"Copy sales.csv, format dates as YYYY-MM-DD.\nSave the result to out.csv.":                      "iso_date",
 		"Copy sales.csv, find rows where status is paid, and save to out.csv.":                          "keep sales where status",
 		"Copy sales.csv, extract rows where status is paid, and save to out.csv.":                       "keep sales where status",
 		"Copy sales.csv, also keep only rows where status is paid, and save to out.csv.":                "keep sales where status",
@@ -434,6 +436,11 @@ func TestEnglishNeverSavesOverAListedTextFile(t *testing.T) {
 		"Copy the data in the sales.csv file and the notes.txt file to backup.",
 		"Copy the contents of sales.csv and notes.txt to backup.",
 		"Read sales.csv and notes.txt, and save to out.csv.",
+		"Read notes.txt and sales.csv, and save to out.csv.",
+		"Copy the contents of notes.txt and sales.csv to backup.",
+		"Combine sales.csv with notes.txt and save to out.csv.",
+		"Read sales.csv along with notes.txt, and save to out.csv.",
+		"Read notes.txt, then read sales.csv and save to out.csv.",
 	} {
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("name,status,amount\nA,paid,3\n"), 0o644)

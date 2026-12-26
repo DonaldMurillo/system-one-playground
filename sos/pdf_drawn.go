@@ -29,7 +29,8 @@ type pdfDrawnCell struct {
 // pdfDrawn gathers cells in the order they are drawn.
 type pdfDrawn struct {
 	cells []pdfDrawnCell
-	over  bool // there were too many to be worth it
+	over  bool             // there were too many to be worth it
+	notes [][]pdfDrawnCell // rows that belong to the pages, not to the table
 }
 
 func (d *pdfDrawn) collect(page int, runs []pdfRun) {
@@ -117,10 +118,10 @@ func (d *pdfDrawn) rows() [][]string {
 	if width < 2 {
 		return nil
 	}
-	return pdfDrawnTable(rows, width)
+	return d.table(rows, width)
 }
 
-func pdfDrawnTable(rows [][]pdfDrawnCell, width int) [][]string {
+func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 	start, end := -1, 0
 	columns := make([]pdfCell, width)
 	for at, row := range rows {
@@ -165,20 +166,9 @@ func pdfDrawnTable(rows [][]pdfDrawnCell, width int) [][]string {
 	if end-start < 2 || (end-start)*width > pdfMaxTableCells {
 		return nil
 	}
-	table := rows[start:end]
-	rows = trimPDFPageNotes(table, width)
-	wide := func(rows [][]pdfDrawnCell) (n int) {
-		for _, row := range rows {
-			if len(row) > 1 {
-				n++
-			}
-		}
-		return n
-	}
+	rows, d.notes = trimPDFPageNotes(rows[start:end], width)
 	var out [][]string
-	// Positions say as much, unless a cell was drawn whole before going back up to the
-	// next, or notes on the pages would pass for rows.
-	whole := wide(rows) < wide(table)
+	whole := false // a cell was drawn whole before going back up to the next
 	for at := range rows {
 		row := fits(rows[at])
 		if row == nil {
@@ -208,8 +198,9 @@ func pdfDrawnTable(rows [][]pdfDrawnCell, width int) [][]string {
 }
 
 // trimPDFPageNotes leaves out short rows at the top or bottom of a page that stand
-// further from the table than its rows do from each other, such as "Page 1".
-func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) [][]pdfDrawnCell {
+// further from the table than its rows do from each other, such as "Page 1". Of the
+// rows left out, notes are those that would pass for rows of the table.
+func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) (out, notes [][]pdfDrawnCell) {
 	var gaps []float64
 	for i := 1; i < len(rows); i++ {
 		if len(rows[i-1]) == width && len(rows[i]) == width && rows[i-1][0].page == rows[i][0].page {
@@ -239,18 +230,26 @@ func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) [][]pdfDrawnCell {
 		}
 		return false
 	}
-	var out [][]pdfDrawnCell
+	number := func(row, next []pdfDrawnCell) bool { // "Intro | Page 1" may be a row, among others
+		return isPDFPageNumber(row) && (len(row) == 1 || !isPDFPageNumber(next))
+	}
 	for from := 0; from < len(rows); {
 		to := from + 1
 		for to < len(rows) && rows[to][0].page == rows[from][0].page {
 			to++
 		}
 		page := rows[from:to]
-		for len(page) > 1 && (isPDFPageNumber(page[len(page)-1]) || far(page[len(page)-1], page[len(page)-2])) {
+		for len(page) > 1 {
+			last, above := page[len(page)-1], page[len(page)-2]
+			if number(last, above) {
+				notes = append(notes, last)
+			} else if !far(last, above) {
+				break
+			}
 			page = page[:len(page)-1]
 		}
-		if len(page) > 1 && isPDFPageNumber(page[0]) {
-			page = page[1:]
+		if len(page) > 1 && number(page[0], page[1]) {
+			notes, page = append(notes, page[0]), page[1:]
 		}
 		// Nothing of the table comes before its names on a page.
 		for i := 0; i < minInt(4, len(page)) && len(page[i]) < width; i++ {
@@ -260,12 +259,39 @@ func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) [][]pdfDrawnCell {
 			}
 		}
 		if from > 0 && len(page) > 1 && same(page[0], rows[0]) && same(page[1], rows[1]) {
-			page = page[1:] // what stands above the names is written again too
+			notes, page = append(notes, page[0]), page[1:] // what stands above the names is written again too
 		}
 		for len(page) > 1 && far(page[0], page[1]) {
 			page = page[1:]
 		}
 		out, from = append(out, page...), to
+	}
+	return out, notes
+}
+
+// withoutNotes leaves out the lines of rows that belong to the pages. Lines of text
+// alone never pass for rows of a table.
+func (d *pdfDrawn) withoutNotes(lines []pdfLine) []pdfLine {
+	type place struct {
+		page int
+		y    float64
+	}
+	noted := map[place]bool{}
+	for _, row := range d.notes {
+		for _, c := range row {
+			if len(row) > 1 {
+				noted[place{c.page, c.top}] = true
+			}
+		}
+	}
+	if len(noted) == 0 {
+		return lines
+	}
+	var out []pdfLine
+	for _, l := range lines {
+		if !noted[place{l.page, l.y}] {
+			out = append(out, l)
+		}
 	}
 	return out
 }
