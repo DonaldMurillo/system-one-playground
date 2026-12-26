@@ -1,0 +1,27 @@
+#!/bin/bash
+# Image build step, run as root: set up the demo user from the payload.
+set -euo pipefail
+# Login shells reset PATH, so link Go into a directory they keep.
+ln -sf /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
+rm -rf /home/demo/examples && cp -r /opt/examples /home/demo/examples
+mkdir -p /home/demo/.config/Code/User /home/demo/.config/xfce4
+cat >/home/demo/.config/Code/User/settings.json <<'JSON'
+{
+  "telemetry.telemetryLevel": "off",
+  "update.mode": "none",
+  "extensions.autoUpdate": false,
+  "extensions.autoCheckUpdates": false,
+  "workbench.startupEditor": "none",
+  "workbench.secondarySideBar.defaultVisibility": "hidden",
+  "security.workspace.trust.enabled": false,
+  "chat.disableAIFeatures": true,
+  "editor.fontFamily": "JetBrains Mono",
+  "editor.fontSize": 15
+}
+JSON
+echo WebBrowser=chromium >/home/demo/.config/xfce4/helpers.rc
+grep -q demo-prompt /home/demo/.bashrc || cat >>/home/demo/.bashrc <<'RC'
+PS1='\[\e[1;32m\]demo\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ ' # demo-prompt
+RC
+chown -R demo:demo /home/demo
+runuser -u demo -- env HOME=/home/demo code --no-sandbox --install-extension /opt/sysonescript.vsix --force

@@ -1,0 +1,52 @@
+#!/bin/bash
+# Build, run and record the demo desktop. Runs in local Docker by default.
+# DEMO_BOX_HOST=pi runs it over SSH instead. That host needs a fast disk: the
+# image is 4 GB, and loading it stalls everything else on a slow SD card.
+set -euo pipefail
+host="${DEMO_BOX_HOST:-local}" image=sysone-demo-box name=sysone-demo-box port=6080
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+on_host() {
+  if [ "$host" = local ]; then "$@"; else ssh -o BatchMode=yes "$host" "$(printf '%q ' "$@")"; fi
+}
+url="http://localhost:$port/vnc.html?autoconnect=1&resize=scale"
+
+case "${1:-}" in
+  build) docker build --platform linux/arm64 -t "$image" -f "$root/tools/demo-box/Dockerfile" "$root" ;;
+  push)
+    [ "$host" != local ] || { echo "push needs DEMO_BOX_HOST" >&2; exit 1; }
+    docker save "$image" | ssh -o BatchMode=yes -o Compression=no "$host" docker load ;;
+  update)
+    # Rebuild our binaries and send only those. Run down and up afterwards.
+    docker build --platform linux/arm64 --target payload --output type=tar,dest=- \
+      -f "$root/tools/demo-box/Dockerfile" "$root" |
+      on_host docker build --pull=false -t "$image" - ;;
+  up)
+    # The Pi has a hardware H.264 encoder; elsewhere ffmpeg uses the CPU.
+    device=(); on_host test -e /dev/video11 && device=(--device /dev/video11)
+    on_host docker run -d --name "$name" --memory 4g --memory-swap 4g --shm-size 512m \
+      --cpus 3.5 --security-opt no-new-privileges ${device[@]+"${device[@]}"} \
+      -e "SCREEN=${SCREEN:-1600x900}" -p "127.0.0.1:$port:6080" \
+      -v sysone-demo-recordings:/recordings "$image" ;;
+  down) on_host docker rm -f "$name" ;;
+  watch)
+    if [ "$host" = local ]; then open "$url"; exit; fi
+    echo "open $url  (Ctrl-C to close)"
+    exec ssh -N -o ExitOnForwardFailure=yes -L "127.0.0.1:$port:127.0.0.1:$port" "$host" ;;
+  shell)
+    if [ "$host" = local ]; then exec docker exec -it "$name" bash; fi
+    exec ssh -t "$host" docker exec -it "$name" bash ;;
+  play)
+    # Record a script that runs inside the box. Always stop the recording.
+    # NAME.setup.sh, if there is one, runs first and is not recorded.
+    script="${2:?usage: demo-box play script.sh [name]}" setup="${2%.sh}.setup.sh"
+    [ ! -f "$setup" ] || on_host docker exec -e DISPLAY=:1 "$name" bash -c "$(cat "$setup")"
+    on_host docker exec "$name" box start "${3:-$(basename "$script" .sh)-$(date +%H%M%S)}"
+    rc=0; on_host docker exec "$name" bash -c "$(cat "$script")" || rc=$?
+    on_host docker exec "$name" box stop; exit $rc ;;
+  pull)
+    out="${2:-$root/output/recordings}"; mkdir -p "$out"
+    on_host docker exec "$name" tar -C /recordings -cf - . | tar -C "$out" -xf -
+    ls -lh "$out" ;;
+  start|stop|status|shot|close|terminal|studio|studio-web|vscode) on_host docker exec "$name" box "$@" ;;
+  *) echo "usage: demo-box build | push | update | up | down | watch | shell | start [name] | stop | status | shot [name] | play script.sh [name] | pull [dir] | close | terminal|studio|studio-web|vscode [dir]" >&2; exit 2 ;;
+esac

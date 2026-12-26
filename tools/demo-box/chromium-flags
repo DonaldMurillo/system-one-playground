@@ -1,0 +1,2 @@
+# The container blocks Chromium's own sandbox; --test-type hides the warning bar.
+export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox --test-type --no-first-run --no-default-browser-check --password-store=basic --disable-gpu"

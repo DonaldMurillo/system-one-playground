@@ -1,0 +1,12 @@
+.git
+**/node_modules
+**/bin
+**/.env
+**/.env.*
+**/*.vsix
+desktop/build/bin
+docs-site
+ml/data
+ml/artifacts
+output
+data
