@@ -195,8 +195,12 @@ const (
 )
 
 // copyTargetWords may introduce the name of the file to copy to: "a new Excel workbook
-// called ".
-const copyTargetWords = `(?:(?:the|an?|another|our|my|both|two|three)\s+)?(?:(?:new|clean|fresh|separate|second|different|single|simple|plain|backup|archive|shared|final|short|extra|tab-separated|comma-separated|csv|json|text|pdf|excel|word|html|markdown)\s+){0,3}(?:(?:files?|spreadsheet|workbook|sheet|document|report|page|table|copy)\b,?\s+)?(?:(?:called|named|titled)\s+)?`
+// called ". The words are captured, because a folder or a second file takes no table.
+const copyTargetWords = `((?:[a-z][\w-]*\s+){0,8}(?:[a-z][\w-]*:\s+|` + tableFileWords + `,\s+)?)`
+
+const tableFileWords = `(?:files?|spreadsheet|workbook|sheet|document|doc|report|page|table|list|copy|deck|presentation|slides|summary|export|memo|note|log|feed|dashboard|dataset|csv|json|text|pdf|excel|word|html|markdown)`
+
+var notCopyTargetRe = mustCompileLazy(`(?i)\b(?:folders?|director(?:y|ies)|and|or|then|as|to|into|in|at|from|using|by)\b`)
 
 var fileMoveMentionRe = mustCompileLazy(`(?i)\b(move|rename|copy)\s+(?:(?:the\s+)?(?:file\s+)?["']?([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})["']?(?:\s+file)?|it|them|the\s+(?:file|original))\s+(?:over\s+)?(?:to|into|as)\s+` + copyTargetWords + `["']?([A-Za-z0-9_./-]*)`)
 
@@ -266,12 +270,12 @@ var (
 )
 
 func mentionsFileMove(text string) bool {
-	if m := copyThenWorkRe.FindStringIndex(text); m != nil && !copyThenSourceRe.MatchString(text[m[1]:]) {
+	if m := copyThenWorkRe.FindStringSubmatchIndex(text); m != nil && !notCopyTargetRe.MatchString(text[m[2]:m[3]]) && !copyThenSourceRe.MatchString(text[m[1]:]) {
 		text = text[m[1]:]
 	}
 	for _, m := range fileMoveMentionRe.FindAllStringSubmatch(text, -1) {
-		dst := strings.TrimRight(m[3], ".")
-		if !strings.EqualFold(m[1], "copy") || filepath.Ext(dst) == "" || m[2] != "" && sameFileExt(m[2], dst) {
+		dst := strings.TrimRight(m[4], ".")
+		if notCopyTargetRe.MatchString(m[3]) || !strings.EqualFold(m[1], "copy") || filepath.Ext(dst) == "" || m[2] != "" && sameFileExt(m[2], dst) {
 			return true
 		}
 	}
@@ -284,7 +288,7 @@ func convertsFile(a, b string) bool {
 	return !sameFileExt(a, b) && dataFileRe.MatchString(strings.Trim(a, `"`)) && (dataFileRe.MatchString(strings.Trim(b, `"`)) || strings.EqualFold(filepath.Ext(strings.Trim(b, `"`)), ".md"))
 }
 
-var dataFileRe = mustCompileLazy(`(?i)\.(?:csv|tsv|json|jsonl|xlsx|docx|pptx|pdf|html)$`)
+var dataFileRe = mustCompileLazy(`(?i)\.(?:csv|tsv|json|jsonl|xlsx|docx|pptx|pdf|html?)$`)
 
 func sameFileExt(a, b string) bool {
 	return strings.EqualFold(filepath.Ext(strings.Trim(a, `"`)), filepath.Ext(strings.Trim(b, `"`)))

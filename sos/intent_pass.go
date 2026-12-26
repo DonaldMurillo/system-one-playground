@@ -1146,7 +1146,11 @@ func (st *intentPassState) matchStraightEnglish(stepID string, n *semNode, mask 
 			verb = strings.ToLower(m[1])
 			dst = fmt.Sprintf("%q", folder+"/"+path.Base(strings.Trim(src, `"`)))
 		} else {
-			verb, dst = intentRelocateFileRe.FindStringSubmatch(norm)[1], mask.Strings[1]
+			m := intentRelocateFileRe.FindStringSubmatch(norm)
+			if notCopyTargetRe.MatchString(m[2]) {
+				return false
+			}
+			verb, dst = m[1], mask.Strings[1]
 			// Without an extension the destination may be a folder, and "copy
 			// a.csv to a.xlsx" asks for a conversion rather than a duplicate. Moved
 			// there, the file would not open.

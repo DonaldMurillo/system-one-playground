@@ -18,7 +18,7 @@ var (
 	opSaveTargetRe  = mustCompileLazy(`(?i)\b(sav(?:e|es|ed|ing)|export(?:s|ed|ing)?|writ(?:e|es|ing|ten)|output|convert|turn|put|stored?|dump(?:ed)?|send)\b((?:[^.!?\n]|\.\w)*?)\b(to|as|into|in)\s+(?:` + opNewFileWords + `["']?[\w./-]+\.\w+["']?\s*(?:,\s*(?:and\s+)?|and\s+(?:to\s+)?))*` + opNewFileWords + `["']?$`)
 	opSavedThingRe  = mustCompileLazy(`(?i)^\s*(?:(?:it|them|this|that|these|those|everything|(?:the\s+)?(?:results?|output))\s*)?$`)
 	opComparisonRe  = mustCompileLazy(`(?i)\b(?:compar\w*|against|versus|vs|match\w*|join\w*|merg\w*|link\w*|relat\w*|map\w*|add\w*|append\w*|next)\b`)
-	opLaterTargetRe = mustCompileLazy(`(?i)\b(?:(?:to|as|into|in|called|named)\s+|(?:to|as|into)\s+` + copyTargetWords + `)["']?[\w./-]+\.\w+`)
+	opLaterTargetRe = mustCompileLazy(`(?i)\b(?:(?:to|as|into|in|called|named)\s+|(?:to|as|into)\s+(?:(?:[a-z][\w-]*\s+){0,6}(?:called|named|titled)|(?:[a-z][\w-]*\s+){0,4}` + tableFileWords + `[,:]?|both)\s+)["']?[\w./-]+\.\w+`)
 	opThenTargetRe  = mustCompileLazy(`(?i)^["']?\s+(?:to|as|into)\s`)
 	opThenFileRe    = mustCompileLazy(`(?i)^["']?\s+(?:to|as|into)\s+(?:[\w-]+\s+){0,6}?["']?[\w./-]+\.\w+`)
 	opAndTargetRe   = mustCompileLazy(`(?i)^["']?\s*,?\s+and\s+(?:also\s+)?(?:(?:(?:save|export|write|output|store|put|send)\s+(?:[a-z]+\s+){0,4}?)?(?:to|as|into)\s|(?:an?|another)\s+(?:[a-z]+\s+){0,3}(?:called|named|titled)\s)`)

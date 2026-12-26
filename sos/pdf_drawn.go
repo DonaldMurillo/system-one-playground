@@ -178,17 +178,22 @@ func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 		return nil
 	}
 	// Names above an empty corner are one short of a full row.
-	var corner [][]pdfDrawnCell
-	if start > 0 && width > 2 && start+1 < len(rows) {
+	var corner []string
+	if start > 0 && width > 2 {
 		if names := rows[start-1]; len(names) == width-1 && names[0].page == rows[start][0].page && names[0].x0 >= columns[0].x1 &&
-			namesPDFColumns(names, rows[start:]) && fits(names) != nil {
-			corner = rows[start-1 : start]
+			!pdfHoldsValues(rows[start-1:start]) && abovePDFCells(names, rows[start][1:]) && pdfDrawnBelow(names, rows[start]) {
+			corner = []string{""}
+			for _, c := range names {
+				corner = append(corner, c.text)
+			}
 		}
 	}
 	rows, notes := trimPDFPageNotes(rows[start:end], rows[maxInt(0, start-8):start], width)
 	d.notes = append(d.notes, notes...)
-	rows = append(corner[:len(corner):len(corner)], rows...)
 	var out [][]string
+	if corner != nil {
+		out = append(out, corner)
+	}
 	whole := false // a cell was drawn whole before going back up to the next
 	for at := range rows {
 		row := fits(rows[at])
@@ -328,7 +333,7 @@ func (p *pdfPageNotes) note(rows [][]pdfDrawnCell) {
 // numbered reports whether a row says which page it stands on: "Page 1 of 2", or the
 // "1/2" that browsers write beside the address. Without either, "1/2" may be a date.
 func (p *pdfPageNotes) numbered(row []pdfDrawnCell, gap float64) bool {
-	address := pdfHasAddress(row)
+	address := len(row) == 2 && pdfHasAddress(row)
 	for _, c := range row {
 		if len(c.text) >= 32 {
 			continue
@@ -360,7 +365,8 @@ func (p *pdfPageNotes) withoutFooters(page [][]pdfDrawnCell) (rest [][]pdfDrawnC
 		}
 		row, gap := page[at], pdfDrawnGap(page[at-1], page[at])
 		value := pdfHasNumberIn(row, p.numbers)
-		numbered := (!value || pdfHasAddress(row)) && p.numbered(row, gap) && !p.numbered(page[at-1], gap) || pdfCountsPages(row) && p.counted[pdfCountPlace(row)]
+		printedAddress := len(row) == 2 && pdfHasAddress(row) && !pdfHasAddress(page[at-1])
+		numbered := (!value && !pdfHasAddress(row) || printedAddress) && p.numbered(row, gap) && !p.numbered(page[at-1], gap) || pdfCountsPages(row) && p.counted[pdfCountPlace(row)]
 		apart := len(p.numbers) > 0 && gap > 2.5*p.usual || gap > 4*p.usual
 		place := pdfRowPlace(row, 1)
 		known := p.repeated[place] || p.before[place]
@@ -369,7 +375,7 @@ func (p *pdfPageNotes) withoutFooters(page [][]pdfDrawnCell) (rest [][]pdfDrawnC
 		if !numbered && (value || !apart && !above && !(known && (gap > 1.2*p.usual || pdfPrintedAt(row)))) {
 			break
 		}
-		printed = printed || numbered && pdfHasAddress(row)
+		printed = printed || numbered && printedAddress
 		p.note(page[at:])
 		page = page[:at]
 	}
@@ -403,7 +409,7 @@ func (p *pdfPageNotes) titleRows(page [][]pdfDrawnCell, printed, first bool) int
 			break // the names of the columns, with room below them
 		}
 		if first && len(below) > 1 && abovePDFNames(row, below, gap > 2.5*p.usual) ||
-			first && len(below) > 1 && gap > 1.7*p.usual && !pdfHoldsValues(below) && (pdfHasDate(row) && !pdfHasDate(below[0]) || narrowerPDFRow(row, below)) ||
+			first && len(below) > 1 && gap > 1.7*p.usual && !pdfHoldsValues(below) && (pdfHasDate(row, pdfMonthRe) || gap > 2.5*p.usual && pdfHasDate(row, pdfInYearRe) || narrowerPDFRow(row, below)) ||
 			p.repeated[pdfRowPlace(row, 0)] && gap > 2.5*p.usual {
 			n = i + 1
 		}
@@ -514,7 +520,7 @@ func namesPDFColumns(row []pdfDrawnCell, below [][]pdfDrawnCell) bool {
 
 // abovePDFNames reports whether the names of the columns are below a row, and not
 // the row itself. The first row of a table may lack its amount, and then looks like
-// names too, unless what is above it differs from it or stands far away.
+// names too, unless what is above it says when it was made or stands far away.
 func abovePDFNames(row []pdfDrawnCell, below [][]pdfDrawnCell, far bool) bool {
 	names := below[0]
 	if !namesPDFColumns(names, below[1:]) {
@@ -525,15 +531,21 @@ func abovePDFNames(row []pdfDrawnCell, below [][]pdfDrawnCell, far bool) bool {
 			return false
 		}
 	}
-	if far || pdfHasDate(row) || len(row) != len(names) {
-		return far || pdfHasDate(row) || len(row) < len(names)
+	if len(row) < len(names) {
+		return far || row[0].x0 <= names[0].x1 // or else the names above an empty corner
 	}
+	return far || pdfHasDate(row, pdfMonthRe) || len(row) == len(names) && !abovePDFCells(row, names)
+}
+
+// abovePDFCells reports whether each cell of a row stands above the cell of the same
+// column, or beside it but clear of the next ones, as centred names do.
+func abovePDFCells(row, cells []pdfDrawnCell) bool {
 	for i, c := range row {
-		if math.Abs(c.x0-names[i].x0) > 1 {
-			return true
+		if i > 0 && c.x0 < cells[i-1].x1 || i+1 < len(cells) && c.x1 > cells[i+1].x0 {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // narrowerPDFRow reports whether a row has fewer cells than each of the next ones, and
@@ -560,16 +572,19 @@ func pdfHoldsValues(rows [][]pdfDrawnCell) bool {
 	return false
 }
 
-// pdfHasDate reports whether one cell of a row, and not all, names a year in words
-// such as "December 2026".
-func pdfHasDate(row []pdfDrawnCell) bool {
-	n := 0
+// pdfHasDate reports whether one cell of a row, and no other, names a year in words
+// such as "December 2026". Columns may be named "Q1 2026" and "Q2 2026".
+func pdfHasDate(row []pdfDrawnCell, date *regexp.Regexp) bool {
+	dates, years := 0, 0
 	for _, c := range row {
-		if pdfInYearRe.MatchString(c.text) {
-			n++
+		if date.MatchString(c.text) {
+			dates++
+		}
+		if pdfInYearRe.MatchString(c.text) || pdfYearRe.MatchString(c.text) {
+			years++
 		}
 	}
-	return n > 0 && n < len(row)
+	return dates == 1 && years == 1
 }
 
 // pdfPrintedAt reports whether a row has the time in it that browsers print at the
@@ -635,6 +650,7 @@ func pdfHasNumberIn(row []pdfDrawnCell, columns []pdfCell) bool {
 
 var (
 	pdfYearRe      = regexp.MustCompile(`^(?:19|20)\d\d$`)
+	pdfMonthRe     = regexp.MustCompile(`(?i)\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(?: \d{1,2},?)? (?:19|20)\d\d\b`)
 	pdfInYearRe    = regexp.MustCompile(`\S (?:19|20)\d\d\b`)
 	pdfDigitsRe    = regexp.MustCompile(`\d+`)
 	pdfNoValueRe   = regexp.MustCompile(`(?i)^(?:tbd|tba|n/?a|-+|–|—)$`)

@@ -632,6 +632,18 @@ func TestPDFRowsThatLookLikePageNotes(t *testing.T) {
 			"[map[status:Open vendor:Acme] map[status:Pending vendor:Beta] map[status:Paid vendor:Zeta]]"},
 		"room below the names, and a blank": {[][]placedText{append(page(80, "vendor|status|amount"), page(names+33, "Acme|Open|due", "Beta|Paid|$8.00", "Zeta|Paid|$7.00")...)},
 			"[map[amount:due status:Open vendor:Acme] map[amount:8 status:Paid vendor:Beta] map[amount:7 status:Paid vendor:Zeta]]"},
+		"centred names": {[][]placedText{{{15, 86, "feature"}, {185, 86, "starter"}, {355, 86, "pro"}, {0, 133, "SSO"}, {170, 133, "None"}, {340, 133, "Included"}, {0, 166, "Users"}, {170, 166, "5"}, {340, 166, "50"},
+			{0, 199, "Storage"}, {170, 199, "10GB"}, {340, 199, "100GB"}}}, "[map[feature:SSO pro:Included starter:None] map[feature:Users pro:50 starter:5] map[feature:Storage pro:100GB starter:10GB]]"},
+		"names over amounts on the right": {[][]placedText{{{0, 86, "vendor"}, {170, 86, "status"}, {340, 86, "amount"}, {0, 133, "Acme"}, {170, 133, "Open"}, {352, 133, "due"}, {0, 166, "Beta"}, {170, 166, "Paid"}, {346, 166, "$8.00"},
+			{0, 199, "Zeta"}, {170, 199, "Paid"}, {346, 199, "$7.00"}}}, "[map[amount:due status:Open vendor:Acme] map[amount:8 status:Paid vendor:Beta] map[amount:7 status:Paid vendor:Zeta]]"},
+		"quarters as names": {[][]placedText{append(page(75, "region|Q1 2026|Q2 2026"), page(133, "North|Strong|Weak", "South|Flat|Growing", "West|Steady|Up")...)},
+			"[map[Q1 2026:Strong Q2 2026:Weak region:North] map[Q1 2026:Flat Q2 2026:Growing region:South] map[Q1 2026:Steady Q2 2026:Up region:West]]"},
+		"addresses and short dates": {[][]placedText{page(names, "date|link|latency", "12/31|https://example.com/b|15", "1/1|https://example.com/c|18")},
+			"[map[date:12/31 latency:15 link:https://example.com/b] map[date:1/1 latency:18 link:https://example.com/c]]"},
+		"words under an empty corner": {[][]placedText{{{120, 100, "Q1"}, {350, 100, "Q2"}, {0, 125, "North"}, {0, 141, "America"}, {120, 133, "Strong"}, {350, 133, "Weak"}, {0, 175, "South"}, {120, 175, "Flat"}, {350, 175, "Up"}}},
+			"[map[Q1:Strong Q2:Weak] map[Q1:Flat Q2:Up]]"},
+		"numbers beside their names": {[][]placedText{{{120, 100, "January"}, {350, 100, "February"}, {0, 125, "North"}, {0, 141, "America"}, {210, 133, "2"}, {440, 133, "3"}, {0, 175, "South"}, {210, 175, "4"}, {440, 175, "5"}}},
+			"[map[February:3 January:2] map[February:5 January:4]]"},
 		"a total far below keeps its place": {[][]placedText{append(page(names, "vendor|amount", "Acme|$9.00", "Beta|$8.00"), page(250, "Total|$17.00")...)}, "[map[amount:9 vendor:Acme] map[amount:8 vendor:Beta] map[amount:17 vendor:Total]]"},
 	} {
 		raw := []byte(nil)

@@ -426,6 +426,12 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 		"Copy sales.csv to a new Excel file out.xlsx.":                                                  `in "out.xlsx"`,
 		"Copy sales.csv to a Word report called out.docx.":                                              `in "out.docx"`,
 		"Copy sales.csv to an HTML report called out.html.":                                             `in "out.html"`,
+		"Copy sales.csv to a PowerPoint deck called out.pptx.":                                          `in "out.pptx"`,
+		"Copy sales.csv to a nicely formatted quarterly summary called out.docx.":                       `in "out.docx"`,
+		"Copy sales.csv to a web page called out.html.":                                                 `in "out.html"`,
+		"Copy sales.csv to a JSON export called out.json.":                                              `in "out.json"`,
+		"Copy sales.csv to a memo called out.docx.":                                                     `in "out.docx"`,
+		"Copy sales.csv to a filtered file called out.csv.":                                             `copy file "sales.csv" to "out.csv"`,
 		"Copy sales.csv to a new spreadsheet, out.xlsx.":                                                `in "out.xlsx"`,
 		"Copy sales.csv to two files, out.csv and out.json.":                                            `in "out.json"`,
 		"Write sales.csv, sort by amount, to a new spreadsheet, out.xlsx.":                              "sort sales by amount",
@@ -447,7 +453,7 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 			t.Errorf("%s: not taken for a move of files", src)
 		}
 	}
-	for _, src := range []string{"Copy sales.csv to out.csv and delete the original.", "Copy sales.csv to out.csv and remove it.", "Copy sales.csv to out.csv, deleting the original.", "Copy sales.csv to out.csv, zipping the original.", "Copy sales.csv to out.csv, archiving sales.csv.", "Copy sales.csv to out.csv, renaming the original to old.csv.", "Copy sales.csv to out.csv, moving it to archive.", "Copy sales.csv to out.csv, then rename it to old.csv.", "Copy sales.csv to out.csv and copy notes.txt to backup.", "Copy sales.csv to a folder called backup.", "Copy sales.csv to the backup folder.", "Copy sales.csv to backup and the file notes.csv."} {
+	for _, src := range []string{"Copy sales.csv to out.csv and delete the original.", "Copy sales.csv to out.csv and remove it.", "Copy sales.csv to out.csv, deleting the original.", "Copy sales.csv to out.csv, zipping the original.", "Copy sales.csv to out.csv, archiving sales.csv.", "Copy sales.csv to out.csv, renaming the original to old.csv.", "Copy sales.csv to out.csv, moving it to archive.", "Copy sales.csv to out.csv, then rename it to old.csv.", "Copy sales.csv to out.csv and copy notes.txt to backup.", "Copy sales.csv to a folder called backup.", "Copy sales.csv to the backup folder.", "Copy sales.csv to backup and the file notes.csv.", "Copy sales.csv to backup and a report called out.docx.", "Copy sales.csv to a folder called my.stuff."} {
 		if !mentionsFileMove(src) {
 			t.Errorf("%s: the rest is about files", src)
 		}
@@ -456,7 +462,7 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 
 // A file moved to a name for another format would not open under it.
 func TestEnglishMoveDoesNotChangeTheFormat(t *testing.T) {
-	for _, dst := range []string{"out.xlsx", "an Excel workbook called out.xlsx", "a PDF report called out.pdf", "the Excel file out.xlsx", "a Markdown file called out.md"} {
+	for _, dst := range []string{"out.xlsx", "an Excel workbook called out.xlsx", "a PDF report called out.pdf", "the Excel file out.xlsx", "a Markdown file called out.md", "out.htm"} {
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("name,status\nA,paid\n"), 0o644)
 		if a, err := analyzeAssisted("Move sales.csv to "+dst+".\n", dir); err == nil {
