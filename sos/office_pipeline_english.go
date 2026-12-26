@@ -36,9 +36,11 @@ var (
 	opRefreshRe   = mustCompileLazy(`(?i)(?:^|[.,!?\n]\s*)(?:please\s+)?(?:to\s+)?(?:refresh|update|rebuild|regenerate|recreate|replace|redo|renew|create|build|generate|make|produce|prepare|get|fill|populate|overwrite|write)\s+((?:[\w-]+\s+){0,7}?)["']?$`)
 	opReadsNextRe = mustCompileLazy(`(?i)^["']?[^\n]*?\b(?:read|reading|open|opening|load|loading|take|taking|filter|filtering|use|using|from)\s+(?:[\w-]+\s+){0,5}?["']?[\w./-]+\.\w+`)
 	// "to refresh a.csv, merge b.csv and c.csv" and "to rebuild a.csv, sort b.csv".
-	opPurposeRe     = mustCompileLazy(`(?i)(?:^|[.!?\n]\s*)(?:please\s+)?to\s+[a-z]+\s+(?:[\w-]+\s+){0,7}?["']?$`)
-	opWorksNextRe   = mustCompileLazy(`(?i)^["']?\s*,\s*(?:please\s+)?(?:sort|filter|clean|deduplicate|remove|summari[sz]e|group|total|keep)\s`)
-	opJoinsNextRe   = mustCompileLazy(`(?i)^["']?\s*,\s*(?:please\s+)?(?:join|merge|combine|match|compare|reconcile)\s`)
+	opPurposeRe   = mustCompileLazy(`(?i)(?:^|[.!?\n]\s*)(?:please\s+)?to\s+[a-z]+\s+(?:[\w-]+\s+){0,7}?["']?$`)
+	opWorksNextRe = mustCompileLazy(`(?i)^["']?\s*,\s*(?:please\s+)?(?:sort|filter|clean|deduplicate|remove|summari[sz]e|group|total|keep)\s`)
+	opJoinsNextRe = mustCompileLazy(`(?i)^["']?\s*,\s*(?:please\s+)?(?:join|merge|combine|match|compare|reconcile)\s`)
+	// "merge a.csv and b.csv on sku into ", with both files before it.
+	opMergedIntoRe  = mustCompileLazy(`(?i)\b(?:merge|join|combine|match)\b((?:[^.!?\n]|\.\w)*?)\s(?:into|to|as)\s+` + opNewFileWords + `["']?$`)
 	opListedNextRe  = mustCompileLazy(`(?i)^["']?\s*(?:,\s*and|,|and)\s+(?:(?:also\s+)?to\s+)?` + opNewFileWords + `["']?$`)
 	opSaveVerbRe    = mustCompileLazy(`(?i)\b(?:save|export|write|output|store|dump|put|send|create|make|build|generate|produce|(?:sav|export|writ|outputt|stor|dump|putt|send|creat|mak|build|generat|produc)ing|keep\s+(?:it|them|(?:an?|the|another)\s+(?:[a-z]+\s+)?(?:copy|results?|output)))\b`)
 	opReadingWordRe = mustCompileLazy(`(?i)\b(?:from|in|of|by|using|with|against|and\s+(?:the|its)|read\w*|open\w*|compar\w*|join\w*|match\w*|merg\w*|combin\w*)\b`)
@@ -150,6 +152,15 @@ func isOfficeSaveTarget(before, name, after string) bool {
 func namesOfficeOutput(text, name string, start, end int) bool {
 	if isOfficeSaveTarget(text[:start], name, text[end:]) {
 		return true
+	}
+	if m := opMergedIntoRe.FindStringSubmatch(text[:start]); m != nil {
+		merged := map[string]bool{}
+		for _, other := range opFileMentionRe.FindAllString(m[1], -1) {
+			merged[other] = true
+		}
+		if len(merged) > 1 && !merged[name] {
+			return true
+		}
 	}
 	// "create a report called a.docx and a JSON file called b.json"
 	if at := opFileMentionRe.FindAllStringIndex(text[:start], -1); len(at) > 0 {

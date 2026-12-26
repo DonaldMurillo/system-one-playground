@@ -275,6 +275,13 @@ func (d *pdfDrawn) withoutPageNotes(rows [][]pdfDrawnCell) [][]pdfDrawnCell {
 				left--
 			}
 		}
+		// A last page may hold nothing but its footer.
+		if several := severalPDFCells(page); len(several) == 1 && len(notes) > 0 {
+			if row := several[0]; isPDFPageNumber(row) || pdfCountsPages(row) || before[pdfRowPlace(row, 1)] {
+				note(page)
+				page = nil
+			}
+		}
 		out, from = append(out, page...), to
 	}
 	for _, row := range out {
@@ -286,6 +293,15 @@ func (d *pdfDrawn) withoutPageNotes(rows [][]pdfDrawnCell) [][]pdfDrawnCell {
 		return rows
 	}
 	d.notes = notes
+	return out
+}
+
+func severalPDFCells(rows [][]pdfDrawnCell) (out [][]pdfDrawnCell) {
+	for _, row := range rows {
+		if len(row) > 1 {
+			out = append(out, row)
+		}
+	}
 	return out
 }
 

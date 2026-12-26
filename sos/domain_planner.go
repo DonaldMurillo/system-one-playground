@@ -367,7 +367,7 @@ func planMultiFileMerge(text string, mask NeuralMask, norm, dir string) ([]strin
 			dstFile, dstFmt = lit, f
 		}
 	}
-	if len(sources) < 2 {
+	if len(sources) != 2 { // it merges two, and would leave out the rest
 		return nil, nil, "", false
 	}
 	left, right := sources[0], sources[1]

@@ -575,6 +575,12 @@ func TestPDFPlainHeadersAndFooters(t *testing.T) {
 			}
 		}
 	}
+	spill := pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 4 0 R] >>", "<< /Type /Page /Contents 5 0 R >>", "<< /Type /Page /Contents 6 0 R >>",
+		pdfStream("", skiaPage(append(append(append(append([]placedText(nil), two[0]...), two[1]...), two[2]...), pair(700, 140, "Confidential", "Page 1 of 2")...)...)),
+		pdfStream("", skiaPage(pair(700, 140, "Confidential", "Page 2 of 2")...)))
+	if rows, err := decodePDFTables(spill); err != nil || fmt.Sprint(rows) != "["+wants[2]+"]" {
+		t.Errorf("a last page with a footer alone: got %v, %v", rows, err)
+	}
 	// Rows of the table that stand apart, and names with an empty corner.
 	for want, cells := range map[string][]placedText{
 		"[map[amount:9 vendor:Figment] map[amount:8 vendor:Harbor] map[amount:17 vendor:Total]]": {{0, 100, "vendor"}, {350, 100, "amount"}, {0, 120, "Figment"}, {350, 120, "$9.00"},

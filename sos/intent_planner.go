@@ -62,7 +62,9 @@ func (g *IntentGraph) Plan(scan *semanticScan, dir string) {
 			end++
 		}
 		segment := rest[:end:end]
+		before := g.unplanned(segment)
 		g.planSegment(&segment, dir)
+		segment = g.undoPartialPlans(segment, before, dir)
 		planned = append(planned, segment...)
 		if end < len(rest) {
 			planned = append(planned, rest[end])
@@ -72,6 +74,77 @@ func (g *IntentGraph) Plan(scan *semanticScan, dir string) {
 	}
 	scan.nodes = planned
 	g.planGraphGaps(scan.nodes)
+}
+
+type unplannedLine struct {
+	node *semNode
+	was  IntentNode
+}
+
+// unplanned remembers the lines that no planner has read yet.
+func (g *IntentGraph) unplanned(nodes []*semNode) map[int]unplannedLine {
+	lines := map[int]unplannedLine{}
+	for _, n := range nodes {
+		if nd := g.NodeAtLine(n.line.num); isPlannableEnglishNode(n, nd) && len(n.children) == 0 && len(n.extraLines) == 0 {
+			lines[n.line.num] = unplannedLine{n, *nd}
+		}
+	}
+	return lines
+}
+
+// undoPartialPlans takes back plans that leave out a file the request names, or save
+// over one that it does not call its output. Each planner looks for files in its own
+// way, and one that finds the output of the last run may take it for a source.
+func (g *IntentGraph) undoPartialPlans(nodes []*semNode, before map[int]unplannedLine, dir string) []*semNode {
+	if dir == "" {
+		return nodes
+	}
+	var out []*semNode
+	for _, n := range nodes {
+		nd := g.NodeAtLine(n.line.num)
+		lines := append([]int{n.line.num}, n.extraLines...)
+		var texts []string
+		for _, line := range lines {
+			if was, ok := before[line]; ok {
+				texts = append(texts, was.node.text)
+			}
+		}
+		if nd == nil || nd.Status != IntentSettled || len(nd.Lowering) == 0 || len(texts) != len(lines) ||
+			!planIsPartial(strings.Join(texts, "\n"), strings.Join(nd.Lowering, "\n"), dir) {
+			out = append(out, n)
+			continue
+		}
+		n.extraLines = nil
+		for _, line := range lines {
+			*g.NodeAtLine(line) = before[line].was
+			out = append(out, before[line].node)
+		}
+	}
+	return out
+}
+
+func planIsPartial(text, plan, dir string) bool {
+	known := map[string]bool{}
+	for _, m := range opFileMentionRe.FindAllStringSubmatch(text, -1) {
+		if st, err := os.Stat(filepath.Join(dir, m[1])); err == nil && st.Mode().IsRegular() {
+			known[m[1]] = true
+		}
+	}
+	if len(known) < 2 {
+		return false
+	}
+	lower := strings.ToLower(plan)
+	for name := range known {
+		if !strings.Contains(lower, strings.ToLower(strings.TrimPrefix(name, "./"))) {
+			return true
+		}
+		for _, line := range strings.Split(plan, "\n") {
+			if line = strings.TrimSpace(line); strings.HasPrefix(line, "save ") && strings.HasSuffix(line, ` in "`+name+`"`) && !namesOutput(text, name) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // planFolderOrganize settles a folder tidy-up in which some step moves a single
@@ -129,7 +202,7 @@ var fileMoveMentionRe = mustCompileLazy(`(?i)\b(move|rename|copy)\s+(?:(?:the\s+
 var (
 	moveObjectRe   = mustCompileLazy(`(?i)\b(?:copy|move)\s+((?:[^.!?;\n]|\.\w)*?)\s(?:to|into|as)\s`)
 	moveDataRe     = mustCompileLazy(`(?i)^(?:over\s+)?(?:of\s+)?(?:[\w-]+\s+){0,6}?(?:rows?|records?|entries|lines|columns?|data|contents?|everything)\b[\s,]*(\w*)`)
-	severalFilesRe = mustCompileLazy(`(?i)\b(?:files|both|(?:every|each)\s+(?:[\w-]+\s+){0,3}?file)\b`)
+	severalFilesRe = mustCompileLazy(`(?i)(?:^\s*(?:over\s+)?both\b|\bboth\s+(?:of\s+)?(?:them|these|those|the\s+(?:csv|json|text|pdf)s?|csvs|pdfs)\b)|\b(?:files|(?:every|each)\s+(?:[\w-]+\s+){0,3}?file)\b`)
 	anyFileRe      = mustCompileLazy(`(?i)\bfiles?\b`)
 	namedFileRe    = mustCompileLazy(`(?i)[\w/-][\w./-]*\.[a-z0-9]{1,8}\b`)
 	sentenceEndRe  = mustCompileLazy(`[.!?;](?:\s|$)|\n`)
@@ -609,6 +682,9 @@ func (g *IntentGraph) planCompoundDataPipelines(nodes *[]*semNode, dir string) {
 			if fileLits[0].format != "text" {
 				srcFile, srcFmt, srcStem = fileLits[0].lit, fileLits[0].format, fileLits[0].stem
 				dstFile, dstFmt = fileLits[1].lit, fileLits[1].format
+				if srcFmt == "text" || namesOutput(n.text, srcFile) || len(peekLocalFileSchema(dir, dstFile)) > 0 && !namesOutput(n.text, dstFile) {
+					continue // the output comes first, or both hold rows to read
+				}
 			}
 		} else if len(fileLits) == 1 && dir != "" {
 			// Single destination file (e.g. q4_exports/paid.csv or reports/summary.txt):

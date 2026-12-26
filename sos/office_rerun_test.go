@@ -394,6 +394,7 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 		"Copy all rows inside the file sales.csv to out.csv.":                                           `in "out.csv"`,
 		"Copy every row in the file sales.csv to out.csv.":                                              `in "out.csv"`,
 		"Read sales.csv, keep only rows where status is paid, and save a copy of the file to paid.csv.": `keep sales where status == "paid"`,
+		"Copy sales.csv, keep rows where both status is paid and amount > 10, and save to out.csv.":     `status == "paid" and amount > 10`,
 		"Copy sales.csv, just filter to rows where status is paid. Save to out.csv.":                    "keep sales where status",
 		"Copy sales.csv, first narrow to rows where status is paid. Save to out.csv.":                   "keep sales where status",
 		"Copy sales.csv, please filter to rows where status is paid. Save to out.csv.":                  "keep sales where status",
@@ -476,6 +477,8 @@ func TestEnglishMergeOnALowercaseKey(t *testing.T) {
 		"To refresh joined.csv, merge invoices.csv and accounts.csv on sku, and save to joined.csv.",
 		"To refresh joined.csv, merge invoices.csv and accounts.csv on sku.",
 		"To refresh joined.csv, join invoices.csv and accounts.csv on sku.",
+		"Merge invoices.csv and accounts.csv on sku into joined.csv.",
+		"To refresh a list of paid sales in joined.csv, read sales.csv and keep only rows where status is paid.\nSave the result to joined.csv.",
 		"Merge invoices.csv and accounts.csv on sku and save to ./joined.csv.",
 		"To refresh joined.csv, read sales.csv, keep only rows where status is paid, and save to joined.csv.",
 		"To refresh ./joined.csv, read sales.csv, keep only rows where status is paid, and save to ./joined.csv.",
@@ -484,6 +487,9 @@ func TestEnglishMergeOnALowercaseKey(t *testing.T) {
 		first, err := compile(src)
 		if err != nil || !strings.Contains(first, `joined.csv"`) {
 			t.Fatalf("%s: %v\n%s", src, err, first)
+		}
+		if strings.Count(first, "save ") != 1 {
+			t.Errorf("%s: saves more than once\n%s", src, first)
 		}
 		if again, err := compile(src, "joined.csv"); err != nil || again != first {
 			t.Errorf("%s: a second run is %v\n%s", src, err, again)
@@ -495,7 +501,7 @@ func TestEnglishMergeOnALowercaseKey(t *testing.T) {
 		"Read the paid sales in sales.csv and notes.txt, and save to backup.",
 		"Combine the paid sales in sales.csv with notes.txt and save to backup.",
 	} {
-		for _, name := range []string{"notes.txt", "notes.pdf"} {
+		for _, name := range []string{"notes.txt", "notes.pdf", "archive.csv"} {
 			src := strings.ReplaceAll(src, "notes.txt", name)
 			if got, err := compile(src, name); err == nil && strings.Contains(got, `in "`+name+`"`) {
 				t.Errorf("%s:\n%s", src, got)
