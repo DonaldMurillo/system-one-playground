@@ -195,9 +195,9 @@ const (
 )
 
 // copyTargetWords may introduce the name of the file to copy to: "a new Excel workbook
-// for the team, called ". Numbers among them may be masked. The words are captured,
-// because they may say more than what file it is.
-const copyTargetWords = `((?:(?:\(?[\w$'’&%-]+(?:/[\w-]+)*\)?[,:]?|"[^"\n]+",?|[<>=!]{1,2}|(?:mr|mrs|ms|dr|st|inc|ltd|co|vs|no|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.)\s+){0,24})`
+// for the team, called ". Any words may, up to the end of the sentence or a name with an
+// extension. They are captured, because they may say more than what file it is.
+const copyTargetWords = `((?:(?:"(?:[^"\n.]|\.[^"\nA-Za-z])*\.?"[,:]?|(?:mr|mrs|ms|dr|st|inc|ltd|co|vs|no|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|(?:[a-z]\.)*[a-z])\.,?|(?:[^\s.;]|\.[^\sA-Za-z])*(?:[^\s.;!?]|\.\d))\s+){0,40})`
 
 const placeWords = `(?:reports|backups?|archives?|exports|documents|docs|outputs|te?mp|shared|public|storage|dropbox|cloud|s3|server|usb)`
 
@@ -266,7 +266,7 @@ var (
 	sentenceEndRe  = mustCompileLazy(`[.!?;](?:\s|$)|\n`)
 	fileAndMoreRe  = mustCompileLazy(`(?i)[\w/-][\w./-]*\.[a-z0-9]{1,8}["']?(?:\s+file)?\s*(?:,\s*and\b|,|\band\b|\bor\b|\bplus\b|&)\s*(?:(?:then|just|first|please|next|now|maybe|simply|\w{2,}[a-oq-z]ly),?\s+)*["']?([\w./-]+)`)
 	anotherThingRe = mustCompileLazy(`(?i)^(?:all\s+|both\s+)?(?:the|my|our|an?|another|this|that|these|those)\s`)
-	partOfTableRe  = mustCompileLazy(`(?i)^[^,]*\b(?:rows?|records?|entries|lines|columns?|data|values?|top|first|last|\w+(?:est|s)\s+(?:by|per|for\s+each))\b`)
+	partOfTableRe  = mustCompileLazy(`(?i)^[^,]*\b(?:rows?|records?|entries|lines|columns?|data|values?|items?|only|top|first|last|\w+(?:est|s)\s+(?:by|per|for\s+each))\b`)
 	tableWorkRe    = mustCompileLazy(`(?i)^(?:(?:sort|order|rank|keep|filter|sav|export|writ|stor|remov|drop|exclud|delet|discard|add|group|summari[sz]|total|calculat|comput|count|sum|limit|tak|select|choos|convert|join|merg|combin|chang|turn|put|plac|clean|format|reformat|standardi[sz]|normali[sz]|find|extract|get|pull|pick|renam|replac|round|trim|strip|upper-?cas|lower-?cas|capitali[sz]|split|fill|pars|mark|revers|updat|reorder|dedup|deduplicat|skip|show|fix|set|mak|us|appl|correct|adjust|cast|mov|translat|multipl|divid|subtract|compar|label|tag|flag|highlight|leav|shorten|tidy|narrow|reduc|restrict)[bdglmnprt]?(?:e|es|ed|ing|s|y|ies|ied)?|also|only|with|without|where|when|but|in|by|on|\w{3,}ing)$`)
 	// "dates as YYYY-MM-DD" and "from highest to lowest" name no place.
 	noPlaceRe = mustCompileLazy(`(?i)^["']?(?:[ymd]{2,4}[-/. ]|(?:the\s+)?iso\b|\d+\s+(?:decimal|digit|place)|(?:lowest|highest|smallest|largest|biggest|oldest|newest|latest|earliest|upper|lower|title)\b|(?:the\s+)?(?:nearest|same)\s|numbers?\b|dates?\b|text\b|currency\b|usd\b)`)

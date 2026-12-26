@@ -721,6 +721,12 @@ func TestPDFRowsThatLookLikePageNotes(t *testing.T) {
 			"[map[amount:1 role:Free vendor:Acme] map[amount:2 role:North America vendor:Beta] map[amount:3 role:Paid vendor:Zeta] map[amount:5 role:Paid vendor:Figment] map[amount:4 role: vendor:Harbor]]"},
 		"numbers set to the right of their name, and no full row": {[][]placedText{{{0, 100, "no"}, {110, 100, "team"}, {200, 100, "launch"}, {320, 100, "note"}, {70, 133, "101"}, {200, 133, "May 2027"}, {320, 133, "Open"}, {70, 166, "102"}, {110, 166, "North"}, {200, 166, "June 2027"}, {70, 199, "103"}, {110, 199, "South"}, {320, 199, "Paid"}, {70, 232, "104"}, {110, 232, "West"}, {320, 232, "Free"}}},
 			"[map[launch:May 2027 no:101 note:Open team:] map[launch:June 2027 no:102 note: team:North] map[launch: no:103 note:Paid team:South] map[launch: no:104 note:Free team:West]]"},
+		"a title with a quarter, in line with two columns": {[][]placedText{{{0, 50, "Acme Corp"}, {330, 50, "Q4 2026"}, {0, 100, "vendor"}, {170, 100, "amount"}, {0, 133, "Acme"}, {170, 133, "$9.00"}, {0, 166, "Beta"}, {170, 166, "$8.00"}}},
+			"[map[amount:9 vendor:Acme] map[amount:8 vendor:Beta]]"},
+		"a month over amounts set to the right, with room and an empty cell below": {[][]placedText{{{0, 70, "vendor"}, {170, 70, "status"}, {340, 70, "December 2026"}, {0, 130, "Acme"}, {170, 130, "Open"}, {0, 163, "Beta"}, {170, 163, "Paid"}, {460, 163, "$8.00"}, {0, 196, "Zeta"}, {170, 196, "Paid"}, {460, 196, "$7.00"}}},
+			"[map[December 2026: status:Open vendor:Acme] map[December 2026:8 status:Paid vendor:Beta] map[December 2026:7 status:Paid vendor:Zeta]]"},
+		"an amount alone on the next page": {[][]placedText{{{0, 100, "vendor"}, {170, 100, "amount"}, {0, 133, "Acme"}, {170, 133, "$1.00"}, {0, 166, "Beta"}, {170, 166, "$2.00"}}, {{0, 60, "vendor"}, {170, 60, "amount"}, {170, 93, "$5.00"}, {0, 126, "Harbor"}, {170, 126, "$3.00"}}},
+			"[map[amount:1 vendor:Acme] map[amount:2 vendor:Beta] map[amount:5 vendor:] map[amount:3 vendor:Harbor]]"},
 		"a total far below keeps its place": {[][]placedText{append(page(names, "vendor|amount", "Acme|$9.00", "Beta|$8.00"), page(250, "Total|$17.00")...)}, "[map[amount:9 vendor:Acme] map[amount:8 vendor:Beta] map[amount:17 vendor:Total]]"},
 	} {
 		raw := []byte(nil)

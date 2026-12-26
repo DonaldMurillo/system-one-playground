@@ -486,6 +486,15 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 		"Copy sales.csv to the data in Q4 called out.csv.":                                                                                         `in "out.csv"`,
 		"Copy sales.csv to my output as out.xlsx.":                                                                                                 `in "out.xlsx"`,
 		"Copy sales.csv to a clean report, to Alice, called out.docx.":                                                                             `in "out.docx"`,
+		"Copy sales.csv to a report for deals above $40,000 called out.docx.":                                                                      `keep sales where amount > 40000`,
+		"Copy sales.csv to a CSV where amount > 1.5 called out.csv.":                                                                               `keep sales where amount > 1.5`,
+		"Copy sales.csv to a [Q4 2026] report called out.docx.":                                                                                    `in "out.docx"`,
+		"Copy sales.csv to a 2025–2026 report called out.docx.":                                                                                    `in "out.docx"`,
+		"Copy sales.csv to a “Q4 Sales” report — final — called out.docx.":                                                                         `in "out.docx"`,
+		"Copy sales.csv to a report for José and J. Smith in the U.S. called out.docx.":                                                            `in "out.docx"`,
+		"Copy sales.csv to the output in JSON called out.json.":                                                                                    `in "out.json"`,
+		"Copy sales.csv to my documents in PDF called out.pdf.":                                                                                    `in "out.pdf"`,
+		"Copy sales.csv, the paid items only, to out.csv.":                                                                                         `keep sales where status == "paid"`,
 		"To prepare sales.csv, deduplicate by name and save to clean.csv.":                                                                         "unique",
 		"To update sales.csv, deduplicate by name and save to clean.csv.":                                                                          "unique",
 		"To prepare sales.csv, filter rows by --status option and save to out.csv.":                                                                "keep sales where",
@@ -502,7 +511,7 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 			t.Errorf("%s: not taken for a move of files", src)
 		}
 	}
-	for _, src := range []string{"Copy sales.csv to out.csv and delete the original.", "Copy sales.csv to out.csv and remove it.", "Copy sales.csv to out.csv, deleting the original.", "Copy sales.csv to out.csv, zipping the original.", "Copy sales.csv to out.csv, archiving sales.csv.", "Copy sales.csv to out.csv, renaming the original to old.csv.", "Copy sales.csv to out.csv, moving it to archive.", "Copy sales.csv to out.csv, then rename it to old.csv.", "Copy sales.csv to out.csv and copy notes.txt to backup.", "Copy sales.csv to a folder called backup.", "Copy sales.csv to the backup folder.", "Copy sales.csv to backup and the file notes.csv.", "Copy sales.csv to backup and a report called out.docx.", "Copy sales.csv to a folder called my.stuff.", "Copy sales.csv to a CSV and delete the original called out.csv.", "Copy sales.csv to a CSV and open it as out.csv.", "Copy sales.csv to backup, then to out.json.", "Copy sales.csv to backup, then save a summary to summary.docx."} {
+	for _, src := range []string{"Copy sales.csv to out.csv and delete the original.", "Copy sales.csv to out.csv and remove it.", "Copy sales.csv to out.csv, deleting the original.", "Copy sales.csv to out.csv, zipping the original.", "Copy sales.csv to out.csv, archiving sales.csv.", "Copy sales.csv to out.csv, renaming the original to old.csv.", "Copy sales.csv to out.csv, moving it to archive.", "Copy sales.csv to out.csv, then rename it to old.csv.", "Copy sales.csv to out.csv and copy notes.txt to backup.", "Copy sales.csv to a folder called backup.", "Copy sales.csv to the backup folder.", "Copy sales.csv to backup and the file notes.csv.", "Copy sales.csv to backup and a report called out.docx.", "Copy sales.csv to a folder called my.stuff.", "Copy sales.csv to backup. Save to out.csv.", "Copy sales.csv to ./backup and out.json.", "Copy sales.csv to a CSV and delete the original called out.csv.", "Copy sales.csv to a CSV and open it as out.csv.", "Copy sales.csv to backup, then to out.json.", "Copy sales.csv to backup, then save a summary to summary.docx."} {
 		if !mentionsFileMove(src) {
 			t.Errorf("%s: the rest is about files", src)
 		}

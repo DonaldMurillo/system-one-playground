@@ -250,6 +250,9 @@ func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 				return nil
 			}
 			for i, text := range row {
+				if isPDFValue(text) && isPDFValue(out[last][i]) {
+					return nil // an amount of its own
+				}
 				if text != "" {
 					out[last][i] = joinWrappedPDFText(out[last][i], text)
 				}
@@ -666,11 +669,11 @@ func abovePDFNames(row []pdfDrawnCell, below [][]pdfDrawnCell, far bool) bool {
 	if len(row) < len(names) {
 		return far || row[0].x0 <= names[0].x1 // or else the names above an empty corner
 	}
-	return far || pdfHasDate(row, pdfMonthRe) && !oneOfPDFNames(row, below) || len(row) == len(names) && !abovePDFCells(row, names)
+	return far || pdfHasDate(row, pdfTitleDateRe) && !oneOfPDFNames(row, below) || len(row) == len(names) && !abovePDFCells(row, names)
 }
 
-// oneOfPDFNames reports whether a row has three cells or more, each starting or ending
-// where its own in the next full row does, so that a date in it names a column.
+// oneOfPDFNames reports whether a row has three cells or more, each but one starting or
+// ending where its own in the next full row does, so that a date in it names a column.
 func oneOfPDFNames(row []pdfDrawnCell, below [][]pdfDrawnCell) bool {
 	for len(below) > 0 && len(below[0]) < len(row) {
 		below = below[1:]
@@ -678,9 +681,12 @@ func oneOfPDFNames(row []pdfDrawnCell, below [][]pdfDrawnCell) bool {
 	if len(row) < 3 || len(below) == 0 || len(row) != len(below[0]) {
 		return false
 	}
-	next := below[0]
+	next, off := below[0], 0
 	for i, c := range row {
 		if math.Abs(c.x0-next[i].x0) > 1 && math.Abs(c.x1-next[i].x1) > 1 {
+			off++
+		}
+		if off > 1 || i > 0 && c.x0 <= next[i-1].x1 || i+1 < len(row) && c.x1 >= next[i+1].x0 {
 			return false
 		}
 	}
