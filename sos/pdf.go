@@ -350,7 +350,7 @@ func splitDelimitedPDFLine(line string) []string {
 		for _, part := range strings.Split(strings.Trim(line, "|"), "|") {
 			cells = append(cells, strings.TrimSpace(part))
 		}
-	} else if pdfMultiSpaceSplitRe.MatchString(line) {
+	} else if delimitedPDFCells(line) > 1 {
 		for _, part := range pdfMultiSpaceSplitRe.Split(line, -1) {
 			if p := strings.TrimSpace(part); p != "" {
 				cells = append(cells, p)

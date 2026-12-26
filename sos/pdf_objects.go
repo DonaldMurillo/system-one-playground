@@ -57,7 +57,6 @@ type pdfPage struct {
 }
 
 var (
-	pdfRefRe  = mustCompileLazy(`^\s*(\d{1,10})\s+\d{1,5}\s+R\b`)
 	pdfRefsRe = mustCompileLazy(`(\d{1,10})\s+\d{1,5}\s+R\b`)
 )
 
@@ -248,25 +247,56 @@ func (d *pdfDoc) expandObjectStream(o pdfObj) {
 	}
 }
 
+// pdfRef reads the reference to an object that v starts with, such as "12 0 R". It
+// returns the object's number and where the reference ends, which is 0 for none.
+func pdfRef(v string) (num, end int) {
+	i := 0
+	space := func() bool {
+		start := i
+		for i < len(v) && strings.IndexByte("\t\n\f\r ", v[i]) >= 0 {
+			i++
+		}
+		return i > start
+	}
+	digits := func(most int) bool {
+		start := i
+		for i < len(v) && v[i] >= '0' && v[i] <= '9' {
+			i++
+		}
+		return i > start && i-start <= most
+	}
+	space()
+	start := i
+	if !digits(10) {
+		return 0, 0
+	}
+	num, _ = strconv.Atoi(v[start:i])
+	if !space() || !digits(5) || !space() || i >= len(v) || v[i] != 'R' {
+		return 0, 0
+	}
+	if i++; i < len(v) && !isPDFDelim(v[i]) {
+		return 0, 0
+	}
+	return num, i
+}
+
 // resolve follows an indirect reference to the text of the object it names.
 func (d *pdfDoc) resolve(v string) string {
 	for i := 0; i < pdfMaxDepth; i++ {
-		m := pdfRefRe.FindStringSubmatch(v)
-		if m == nil {
+		num, end := pdfRef(v)
+		if end == 0 {
 			return v
 		}
-		num, _ := strconv.Atoi(m[1])
 		v = d.objs[num].body
 	}
 	return ""
 }
 
 func (d *pdfDoc) object(v string) (pdfObj, bool) {
-	m := pdfRefRe.FindStringSubmatch(v)
-	if m == nil {
+	num, end := pdfRef(v)
+	if end == 0 {
 		return pdfObj{}, false
 	}
-	num, _ := strconv.Atoi(m[1])
 	o, ok := d.objs[num]
 	return o, ok
 }
@@ -308,8 +338,7 @@ func (d *pdfDoc) pages() []pdfPage {
 		if pdfName(d.value(o.body, "Type")) != "Catalog" {
 			continue
 		}
-		if m := pdfRefRe.FindStringSubmatch(d.value(o.body, "Pages")); m != nil {
-			root, _ := strconv.Atoi(m[1])
+		if root, end := pdfRef(d.value(o.body, "Pages")); end > 0 {
 			walk(root, "", 0)
 		}
 	}

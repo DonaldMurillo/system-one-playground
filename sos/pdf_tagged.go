@@ -3,7 +3,6 @@ package sos
 import (
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 )
 
@@ -82,8 +81,7 @@ func (r *pdfTagReader) kids(v string, at pdfTagPlace) {
 	if at.depth++; at.depth > pdfMaxTagDepth || !r.doc.budget.spend(pdfTagCost+len(v)) {
 		return
 	}
-	if m := pdfRefRe.FindStringSubmatch(v); m != nil {
-		num, _ := strconv.Atoi(m[1])
+	if num, end := pdfRef(v); end > 0 {
 		if r.seen[num] {
 			return // an element has one parent
 		}
@@ -105,8 +103,8 @@ func (r *pdfTagReader) kids(v string, at pdfTagPlace) {
 
 func (r *pdfTagReader) element(body string, at pdfTagPlace) {
 	d := r.doc
-	if m := pdfRefRe.FindStringSubmatch(d.value(body, "Pg")); m != nil {
-		at.page, _ = strconv.Atoi(m[1])
+	if page, end := pdfRef(d.value(body, "Pg")); end > 0 {
+		at.page = page
 	}
 	if id := d.value(body, "MCID"); id != "" {
 		if at.cell != nil && d.value(body, "Stm") == "" { // else the text of a form
@@ -165,8 +163,8 @@ func pdfArrayEach(array string, fn func(item string)) {
 			return
 		case c >= '0' && c <= '9':
 			end := i
-			if loc := pdfRefRe.FindStringIndex(array[i:minInt(len(array), i+pdfMaxNumber)]); loc != nil {
-				end += loc[1]
+			if _, size := pdfRef(array[i:minInt(len(array), i+pdfMaxNumber)]); size > 0 {
+				end += size
 			} else {
 				for end < len(array) && !isPDFDelim(array[end]) {
 					end++
