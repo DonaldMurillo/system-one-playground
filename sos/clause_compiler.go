@@ -1293,12 +1293,8 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 	// 15. Save / write / export ("save raw JSON to cache/users.json", "save CSV to exports/taxed_sales.csv")
 	if _, hasSave := matchLexiconConcept(norm, "io.save"); hasSave {
 		dstLit, dstFmt := findAnyOutputFileInMask(mask, ctx.seenFiles)
-		if name := strings.Trim(dstLit, `"`); name != "" && ctx.activeCol != "" {
-			if at := strings.Index(clause, name); at > 0 && readsNamedFile(clause[:at]) {
-				if _, err := os.Stat(filepath.Join(ctx.dir, name)); err == nil {
-					return nil, false // "write a summary of the rows in a.csv" reads that file
-				}
-			}
+		if dstLit != "" && ctx.activeCol != "" && readsExistingFile(ctx.dir, clause, dstLit) {
+			return nil, false // "write a summary of the rows in a.csv" reads that file
 		}
 		if dstLit != "" && ctx.activeCol != "" {
 			if dstFmt == "lines of json" {
@@ -2126,6 +2122,18 @@ func findOutputFileByFmt(mask NeuralMask, wantFmt, wantSuffix string) string {
 		}
 	}
 	return ""
+}
+
+// readsExistingFile reports whether a save says that it reads the file in lit, and
+// that file is there to be read.
+func readsExistingFile(dir, text, lit string) bool {
+	name := strings.Trim(lit, `"`)
+	at := strings.Index(text, name)
+	if name == "" || at <= 0 || !readsNamedFile(text[:at]) {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, name))
+	return err == nil
 }
 
 // readsNamedFile reports whether before, the words of a save up to a file's name,

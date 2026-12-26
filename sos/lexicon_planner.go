@@ -288,6 +288,9 @@ func (ctx *lexiconPlanCtx) tryLexiconSave(text string, mask NeuralMask, norm str
 		return "", nil, nil, "", false
 	}
 	dst := mask.Strings[idx]
+	if readsExistingFile(ctx.dir, text, dst) {
+		return "", nil, nil, "", false
+	}
 	fmtName := strings.ToLower(strings.TrimSpace(sub[1]))
 	inferredFmt, _ := inferFileFormatAndStem(dst)
 	if fmtName == "" {

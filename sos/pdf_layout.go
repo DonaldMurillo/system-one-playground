@@ -442,6 +442,9 @@ func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 			continue
 		}
 		text := l.text()
+		if isPDFSeparator(text) {
+			continue
+		}
 		if split+delimitedPDFCells(text) > pdfMaxTableCells { // before making them
 			return nil, fmt.Errorf("pdf table is too large to read: over %d cells", pdfMaxTableCells)
 		}
@@ -549,9 +552,12 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 				if !startsWithPDFValue(band[i].cells) {
 					continue
 				}
-				if body, _ := pdfRowPitch(lines[from+i:], width); body < 1.25*math.Abs(band[i].y-band[header].y) {
+				// Rows two line heights apart are never taken for one, so only
+				// closer ones can be as tight as this.
+				if body, _ := pdfRowPitch(lines[from+i:], width); body < 1.25*math.Abs(band[i].y-band[header].y) && body < 2*band[i].size {
 					return lines // every row is this close
 				}
+				i = topOfPDFRow(band, header, i)
 				bands = append(bands[:at:at], append([][]pdfLine{band[:i:i], band[i:]}, bands[at+1:]...)...)
 				apart = true
 				break
@@ -620,6 +626,34 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 		out = append(out, merged)
 	}
 	return out
+}
+
+// topOfPDFRow finds where the first row starts in a band that opens with the
+// heading, given the row's line of values. Lines of a cell centred beside the
+// values are as far above them as below. Otherwise the widest gap divides the
+// heading from the row.
+func topOfPDFRow(band []pdfLine, header, values int) int {
+	top := values
+	for k, below := values-1, values+1; k > header; k-- {
+		up := math.Abs(band[values].y - band[k].y)
+		for below < len(band) && math.Abs(band[below].y-band[values].y) < up-0.2*band[k].size {
+			below++
+		}
+		if below == len(band) || math.Abs(band[below].y-band[values].y) > up+0.2*band[k].size {
+			break
+		}
+		top = k
+	}
+	if top < values {
+		return top
+	}
+	widest := 0.0
+	for k := header + 1; k <= values; k++ {
+		if gap := math.Abs(band[k].y - band[k-1].y); gap >= widest {
+			top, widest = k, gap
+		}
+	}
+	return top
 }
 
 // rowUnderPDFHeading reports whether the heading's band also holds a row. That
@@ -758,6 +792,7 @@ func pdfRowPitch(lines []pdfLine, width int) (least, usual float64) {
 // close together.
 func rowsStandApart(bands [][]pdfLine, width int) bool {
 	alone, packed := 0, 0
+	table := false // past the band that holds the heading
 	for _, band := range bands {
 		full, values := 0, 0
 		for _, l := range band {
@@ -768,9 +803,13 @@ func rowsStandApart(bands [][]pdfLine, width int) bool {
 				}
 			}
 		}
+		heading := !table && full > 0
+		table = table || full > 0
 		switch {
 		case full > 1 && values > 1:
 			return false
+		case heading && full == 2 && values == 1:
+			// The heading and the row under it, which are told apart later.
 		case full > 1:
 			packed++
 		case full == 1 && len(band) == 1:

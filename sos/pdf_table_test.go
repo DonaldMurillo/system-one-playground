@@ -228,6 +228,29 @@ func TestPDFWrappedRowBelowACloseFirstRow(t *testing.T) {
 	}
 }
 
+// The first row may itself wrap, with its cells centred or set at the top.
+func TestPDFWrappedFirstRowBelowACloseHeading(t *testing.T) {
+	for _, heading := range [][]placedText{nil, {{300, 113, "of expense"}}} {
+		for _, first := range [][3]int{{127, 135, 143}, {127, 127, 143}} {
+			cells := append([]placedText{{0, 100, "date"}, {100, 100, "vendor"}, {300, 100, "category"}, {420, 100, "amount"}}, heading...)
+			cells = append(cells, placedText{100, first[0], "Figment Design Tools"}, placedText{100, first[2], "Greater Boston Ltd"},
+				placedText{100, 175, "Harbor"}, placedText{100, 207, "Northwind Cloud"}, placedText{100, 223, "Services Inc"}, placedText{100, 255, "Zeta"})
+			for i, y := range []int{first[1], 175, 207, 255} {
+				cells = append(cells, placedText{0, y, fmt.Sprintf("2026-12-%02d", i+2)}, placedText{300, y, "Office"}, placedText{420, y, "$9.00"})
+			}
+			rows, err := decodePDFTables(skiaTablePDF(cells...))
+			want := []string{"Figment Design Tools Greater Boston Ltd", "Harbor", "Northwind Cloud Services Inc", "Zeta"}
+			var got []string
+			for _, row := range rows {
+				got = append(got, fmt.Sprint(row.(map[string]any)["vendor"]))
+			}
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("heading %v, first row %v: got %q, %v", heading, first, got, err)
+			}
+		}
+	}
+}
+
 func TestPDFNameThatStartsWithADigitWraps(t *testing.T) {
 	rows, err := decodePDFTables(skiaTablePDF(
 		placedText{0, 100, "vendor"}, placedText{200, 100, "category"}, placedText{350, 100, "amount"},

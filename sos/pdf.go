@@ -8,6 +8,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 var (
@@ -322,6 +323,9 @@ var pdfMultiSpaceSplitRe = mustCompileLazy(`\s{2,}|\t+`)
 // splitDelimitedPDFLine splits a text row on pipes, tabs, or runs of spaces.
 // It returns nil for prose and for decorative separators like "--- | ---".
 func splitDelimitedPDFLine(line string) []string {
+	if isPDFSeparator(line) {
+		return nil
+	}
 	var cells []string
 	if strings.Contains(line, "|") {
 		for _, part := range strings.Split(strings.Trim(line, "|"), "|") {
@@ -340,6 +344,14 @@ func splitDelimitedPDFLine(line string) []string {
 		}
 	}
 	return nil
+}
+
+// isPDFSeparator reports whether line only draws a rule, such as "----+----" or
+// "|----|----|", and holds no cells.
+func isPDFSeparator(line string) bool {
+	return strings.IndexFunc(line, func(r rune) bool {
+		return !strings.ContainsRune("|-=_", r) && !unicode.IsSpace(r)
+	}) < 0
 }
 
 // delimitedPDFCells returns the most cells splitDelimitedPDFLine could make of

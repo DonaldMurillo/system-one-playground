@@ -2,7 +2,6 @@ package sos
 
 import (
 	"bytes"
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,9 +21,16 @@ type pdfDoc struct {
 	// Tables that fonts may share: character maps by reference, widths by text.
 	cmaps        map[string]*pdfCMap
 	widths       map[string]*pdfFont
-	simpleWidths map[string]map[int]float64
+	simpleWidths map[pdfWidthsKey]map[int]float64
 	descendants  map[string]string
 	helvetica    map[int]float64
+}
+
+// pdfWidthsKey is what the widths of a simple font are made from.
+type pdfWidthsKey struct {
+	first int
+	scale float64
+	list  string // the value of /Widths, a reference or the numbers
 }
 
 type pdfObj struct {
@@ -63,7 +69,7 @@ func parsePDFDoc(data []byte, budget *pdfBudget) *pdfDoc {
 	d := &pdfDoc{
 		objs: map[int]pdfObj{}, budget: budget,
 		fontSets: map[string]map[string]*pdfFont{}, fontsBy: map[string]*pdfFont{},
-		cmaps: map[string]*pdfCMap{}, widths: map[string]*pdfFont{}, simpleWidths: map[string]map[int]float64{}, helvetica: pdfHelveticaWidths(), descendants: map[string]string{},
+		cmaps: map[string]*pdfCMap{}, widths: map[string]*pdfFont{}, simpleWidths: map[pdfWidthsKey]map[int]float64{}, helvetica: pdfHelveticaWidths(), descendants: map[string]string{},
 		dicts: map[string]map[string]string{}, arrays: map[string][]int{},
 	}
 	lastEnd := bytes.LastIndex(data, []byte("endstream"))
@@ -309,15 +315,21 @@ func (d *pdfDoc) content(p pdfPage) []byte {
 
 // fonts loads the fonts a resource dictionary names.
 func (d *pdfDoc) fonts(resources string) map[string]*pdfFont {
+	out := map[string]*pdfFont{}
+	if !d.lookup(resources) {
+		return out
+	}
 	if set, ok := d.fontSets[resources]; ok {
 		return set
 	}
-	out := map[string]*pdfFont{}
 	named := d.entries(d.resolve(d.value(resources, "Font")))
 	if !d.budget.spend(pdfStreamCost * len(named)) {
 		return out
 	}
 	for name, val := range named {
+		if !d.lookup(val) {
+			return out
+		}
 		f, ok := d.fontsBy[val]
 		if !ok {
 			f = d.loadFont(d.resolve(val))
@@ -333,6 +345,9 @@ func (d *pdfDoc) loadFont(dict string) *pdfFont {
 	f := &pdfFont{cmap: newPDFCMap(), codeLen: 1, widths: map[int]float64{}, spans: &pdfCodeRanges{}, defWidth: 0.5, budget: d.budget}
 	// Fonts may share their tables, so each table is read once.
 	ref := d.value(dict, "ToUnicode")
+	if !d.lookup(ref) {
+		return f
+	}
 	if m, ok := d.cmaps[ref]; ok {
 		f.cmap = m
 	} else if o, ok := d.object(ref); ok && o.stream != nil {
@@ -343,6 +358,9 @@ func (d *pdfDoc) loadFont(dict string) *pdfFont {
 		f.codeLen = 2
 		f.defWidth = 1
 		list := d.value(dict, "DescendantFonts")
+		if !d.lookup(list) {
+			return f
+		}
 		cid, ok := d.descendants[list]
 		if !ok {
 			cid = d.resolve(strings.TrimSpace(strings.Trim(strings.TrimSpace(d.resolve(list)), "[]")))
@@ -352,6 +370,9 @@ func (d *pdfDoc) loadFont(dict string) *pdfFont {
 			f.defWidth = dw[0] / 1000
 		}
 		ref := d.value(cid, "W")
+		if !d.lookup(ref) {
+			return f
+		}
 		table, ok := d.widths[ref]
 		if !ok {
 			w := d.resolve(ref)
@@ -372,7 +393,10 @@ func (d *pdfDoc) loadFont(dict string) *pdfFont {
 	}
 	first := pdfInt(d.resolve(d.value(dict, "FirstChar")))
 	list := d.value(dict, "Widths")
-	key := fmt.Sprint(first, scale, list)
+	if !d.lookup(list) {
+		return f
+	}
+	key := pdfWidthsKey{first, scale, list}
 	table, ok := d.simpleWidths[key]
 	if !ok {
 		src := d.resolve(list)

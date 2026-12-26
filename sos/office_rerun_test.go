@@ -289,6 +289,29 @@ func TestEnglishPipelineNeverReadsWhatItUpdates(t *testing.T) {
 	}
 }
 
+// A later line of a script may name another file to read. Saving over it is wrong.
+func TestEnglishScriptNeverSavesOverAFileItNames(t *testing.T) {
+	const start, end = "Read sales.csv and keep only the rows where status is paid.\n", "Save the result to summary.csv.\n"
+	for _, line := range []string{
+		"Export the rows in expenses.csv.", "Write a summary of the expenses in expenses.csv.", "Export expenses.csv.",
+		"Save the rows exported last week to expenses.csv.", "Write a report from expenses.csv.",
+	} {
+		for _, src := range []string{start + line + "\n" + end, start + line + "\n"} {
+			dir := t.TempDir()
+			_ = os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("name,status,amount\nA,paid,3\nB,open,4\n"), 0o644)
+			_ = os.WriteFile(filepath.Join(dir, "expenses.csv"), []byte(rerunExpenses), 0o644)
+			if a, err := analyzeAssisted(src, dir); err == nil && strings.Contains(a.Canonical, `in "expenses.csv"`) {
+				t.Errorf("%q saves over expenses.csv:\n%s", src, a.Canonical)
+			}
+		}
+	}
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("name,status,amount\nA,paid,3\nB,open,4\n"), 0o644)
+	if a, err := analyzeAssisted(start+end, dir); err != nil || !strings.Contains(a.Canonical, `in "summary.csv"`) {
+		t.Errorf("the ordinary script no longer compiles: %v", err)
+	}
+}
+
 func TestEnglishPipelineStillJoinsTwoSources(t *testing.T) {
 	for _, src := range []string{
 		"Join invoices.csv with accounts.csv using AccountID and save to joined.csv.",

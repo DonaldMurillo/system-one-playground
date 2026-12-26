@@ -21,6 +21,7 @@ const (
 	pdfTableCost   = 4   // charged per byte of a font's width or character table
 	pdfWidthCost   = 32  // charged per character width kept
 	pdfMaxNumber   = 64  // longest text of one number
+	pdfLookupBytes = 64  // bytes of a table's key charged as one
 	pdfLargeObject = 1 << 10
 
 	pdfMaxTableCells = 2 << 20 // rows times columns
@@ -146,8 +147,17 @@ func (m *pdfCMap) add(code, text string) {
 // Objects can be shared by any number of pages, fonts, and forms. Large ones are
 // parsed once and remembered; the rest are cheap enough to parse again.
 
+// lookup charges for finding text in one of the tables kept by text, which reads
+// all of it. It costs little, but objects can share huge text any number of times.
+func (d *pdfDoc) lookup(text string) bool {
+	return d.budget.spend(len(text) / pdfLookupBytes)
+}
+
 // entries returns the top-level entries of a dictionary.
 func (d *pdfDoc) entries(dict string) map[string]string {
+	if !d.lookup(dict) {
+		return nil
+	}
 	if out, ok := d.dicts[dict]; ok {
 		return out
 	}
@@ -176,6 +186,9 @@ func (d *pdfDoc) value(dict, key string) string {
 
 // refs returns the object numbers an array refers to.
 func (d *pdfDoc) refs(array string) []int {
+	if !d.lookup(array) {
+		return nil
+	}
 	if out, ok := d.arrays[array]; ok {
 		return out
 	}
