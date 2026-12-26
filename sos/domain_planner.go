@@ -349,7 +349,10 @@ func planMultiFileMerge(text string, mask NeuralMask, norm, dir string) ([]strin
 			continue
 		}
 		sc := peekLocalFileSchema(dir, lit)
-		if len(sc) > 0 && f != "text" {
+		if namesTextSource(text, lit, dir) {
+			return nil, nil, "", false
+		}
+		if len(sc) > 0 && f != "text" && !namesOutput(text, lit) {
 			dup := false
 			for _, ex := range sources {
 				if ex.lit == lit {
@@ -1140,7 +1143,10 @@ func planCrossFileAmountReconcile(text string, mask NeuralMask, norm, dir string
 			continue
 		}
 		sc := peekLocalFileSchema(dir, lit)
-		if len(sc) > 0 && f != "text" {
+		if namesTextSource(text, lit, dir) {
+			return nil, nil, "", false
+		}
+		if len(sc) > 0 && f != "text" && !namesOutput(text, lit) {
 			dup := false
 			for _, ex := range sources {
 				if ex.lit == lit {

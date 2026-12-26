@@ -623,7 +623,7 @@ func (g *IntentGraph) planCompoundDataPipelines(nodes *[]*semNode, dir string) {
 				}
 			}
 		}
-		if srcFile == "" || dstFile == "" || srcFile == dstFile {
+		if srcFile == "" || dstFile == "" || srcFile == dstFile || namesTextSource(n.text, dstFile, dir) {
 			continue
 		}
 

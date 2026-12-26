@@ -471,7 +471,10 @@ func TestPDFPageNotesAwayFromTheColumns(t *testing.T) {
 		page([]placedText{{0, 100, "Zeta"}, {250, 100, "$7.00"}, {0, 700, "Confidential"}, {250, 700, "Page 2 of 2"}}...))
 	one := skiaTablePDF(append(top[:3:3], []placedText{{0, 100, "date"}, {120, 100, "vendor"}, {350, 100, "amount"}, {0, 133, "2026-12-01"}, {120, 133, "Figment"}, {350, 133, "$9.00"},
 		{0, 166, "2026-12-02"}, {120, 166, "Harbor"}, {350, 166, "$8.00"}, {0, 700, "Confidential"}, {250, 700, "Page 1 of 1"}}...)...)
+	centred := skiaTablePDF([]placedText{{0, 100, "vendor"}, {350, 100, "amount"}, {0, 133, "Figment Design Tools Ltd"}, {350, 133, "$9.00"}, {0, 166, "Harbor"}, {350, 166, "$8.00"},
+		{0, 700, "Confidential"}, {140, 700, "Page 1 of 1"}}...)
 	for want, raw := range map[string][]byte{
+		"[map[amount:9 vendor:Figment Design Tools Ltd] map[amount:8 vendor:Harbor]]":                centred,
 		"[map[amount:9 vendor:Figment] map[amount:8 vendor:Harbor] map[amount:7 vendor:Zeta]]":       two,
 		"[map[amount:9 date:2026-12-01 vendor:Figment] map[amount:8 date:2026-12-02 vendor:Harbor]]": one,
 	} {

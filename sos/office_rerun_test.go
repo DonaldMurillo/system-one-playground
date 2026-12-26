@@ -455,6 +455,43 @@ func TestEnglishNeverSavesOverAListedTextFile(t *testing.T) {
 	}
 }
 
+// The planners before the office one tell sources from outputs as well.
+func TestEnglishMergeOnALowercaseKey(t *testing.T) {
+	compile := func(src string, more ...string) (string, error) {
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "invoices.csv"), []byte("invoice_id,sku,amount\n1,A1,100\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "accounts.csv"), []byte("sku,company\nA1,Acme\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("name,status,amount\nA,paid,3\n"), 0o644)
+		for _, name := range more {
+			_ = os.WriteFile(filepath.Join(dir, name), []byte("invoice_id,sku,amount,company\n1,A1,100,Acme\n"), 0o644)
+		}
+		a, err := analyzeAssisted(src+"\n", dir)
+		return a.Canonical, err
+	}
+	for _, src := range []string{
+		"Merge invoices.csv and accounts.csv on sku and save to joined.csv.",
+		"To refresh joined.csv, merge invoices.csv and accounts.csv on sku, and save to joined.csv.",
+	} {
+		first, err := compile(src)
+		if err != nil || !strings.Contains(first, `in "joined.csv"`) {
+			t.Fatalf("%s: %v\n%s", src, err, first)
+		}
+		if again, err := compile(src, "joined.csv"); err != nil || again != first {
+			t.Errorf("%s: a second run is %v\n%s", src, err, again)
+		}
+	}
+	for _, src := range []string{
+		"Merge invoices.csv and accounts.csv with notes.txt on sku and save to out.csv.",
+		"Merge notes.txt, invoices.csv, and accounts.csv on sku and save to out.csv.",
+		"Read the paid sales in sales.csv and notes.txt, and save to backup.",
+		"Combine the paid sales in sales.csv with notes.txt and save to backup.",
+	} {
+		if got, err := compile(src, "notes.txt"); err == nil && strings.Contains(got, `in "notes.txt"`) {
+			t.Errorf("%s:\n%s", src, got)
+		}
+	}
+}
+
 func TestEnglishPipelineStillJoinsTwoSources(t *testing.T) {
 	for _, src := range []string{
 		"Join invoices.csv with accounts.csv using AccountID and save to joined.csv.",

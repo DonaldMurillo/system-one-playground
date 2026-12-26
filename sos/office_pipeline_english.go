@@ -195,6 +195,32 @@ func namesOutputFirst(text string) bool {
 	return m != nil && !opJoiningWordRe.MatchString(m[1]) && opReadsNextRe.MatchString(text[end:])
 }
 
+// namesOutput reports whether a request says somewhere that it saves to a file,
+// given as written or in quotes.
+func namesOutput(text, name string) bool {
+	name = strings.Trim(name, `"'`)
+	mentions := opFileMentionRe.FindAllStringIndex(text, -1)
+	for i, loc := range mentions {
+		if text[loc[0]:loc[1]] == name && (namesOfficeOutput(text, name, loc[0], loc[1]) || i == 0 && namesOutputFirst(text)) {
+			return true
+		}
+	}
+	return false
+}
+
+// namesTextSource reports whether a request names a file that exists and holds no
+// table, without saying that it saves to it.
+func namesTextSource(text, name, dir string) bool {
+	name = strings.Trim(name, `"'`)
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".txt", ".md", ".html", ".htm", ".pptx":
+	default:
+		return false
+	}
+	st, err := os.Stat(filepath.Join(dir, name))
+	return dir != "" && err == nil && !st.IsDir() && !namesOutput(text, name)
+}
+
 // joinsWithOutput reports whether one of the two files a request would join may
 // be its own output, left by the last run. Two files listed together are both
 // sources. When only one of them follows a save verb, as in "read a.csv ... save to

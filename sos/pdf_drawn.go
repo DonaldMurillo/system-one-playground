@@ -122,6 +122,7 @@ func (d *pdfDrawn) rows() [][]string {
 }
 
 func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
+	rows = d.withoutFooters(rows)
 	start, end := -1, 0
 	columns := make([]pdfCell, width)
 	for at, row := range rows {
@@ -166,13 +167,8 @@ func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 	if end-start < 2 || (end-start)*width > pdfMaxTableCells {
 		return nil
 	}
-	after := rows[end:]
-	rows, d.notes = trimPDFPageNotes(rows[start:end], rows[maxInt(0, start-8):start], width)
-	for _, row := range after {
-		if isPDFPageNumber(row) && len(rows) > 0 && !isPDFPageNumber(rows[len(rows)-1]) {
-			d.notes = append(d.notes, row)
-		}
-	}
+	rows, notes := trimPDFPageNotes(rows[start:end], rows[maxInt(0, start-8):start], width)
+	d.notes = append(d.notes, notes...)
 	var out [][]string
 	whole := false // a cell was drawn whole before going back up to the next
 	for at := range rows {
@@ -200,6 +196,39 @@ func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 	if !whole {
 		return nil
 	}
+	return out
+}
+
+// withoutFooters leaves out a page number beside other text at the end of each page,
+// and what is below it, wherever they stand. In a table where other rows name pages
+// too, such as a table of contents, it is a row.
+func (d *pdfDrawn) withoutFooters(rows [][]pdfDrawnCell) [][]pdfDrawnCell {
+	var out, notes [][]pdfDrawnCell
+	for from := 0; from < len(rows); {
+		to := from + 1
+		for to < len(rows) && rows[to][0].page == rows[from][0].page {
+			to++
+		}
+		end := to
+		for at := to - 1; at > from && at >= to-3; at-- {
+			if len(rows[at]) > 1 {
+				if isPDFPageNumber(rows[at]) {
+					notes, end = append(notes, rows[at]), at
+				}
+				break
+			}
+		}
+		out, from = append(out, rows[from:end]...), to
+	}
+	for _, row := range out {
+		if len(row) > 1 && isPDFPageNumber(row) {
+			return rows
+		}
+	}
+	if len(out) < 2 {
+		return rows
+	}
+	d.notes = notes
 	return out
 }
 
