@@ -18,6 +18,10 @@ type pdfDoc struct {
 	fontsBy  map[string]*pdfFont            // by reference or dictionary
 	dicts    map[string]map[string]string   // parsed dictionaries, by text
 	arrays   map[string][]int               // parsed reference arrays, by text
+	// Tables that fonts may share: character maps by reference, widths by text.
+	cmaps        map[string]*pdfCMap
+	widths       map[string]*pdfFont
+	simpleWidths map[string][]float64
 }
 
 type pdfObj struct {
@@ -29,7 +33,7 @@ type pdfFont struct {
 	cmap     *pdfCMap        // code -> text, from ToUnicode
 	codeLen  int             // bytes per character code
 	widths   map[int]float64 // code -> advance in ems
-	spans    pdfCodeRanges   // advances given for a whole range of codes
+	spans    *pdfCodeRanges  // advances given for a whole range of codes
 	defWidth float64         // advance in ems for codes with no listed width
 	guess    bool            // the PDF does not say which font applies
 	budget   *pdfBudget
@@ -56,6 +60,7 @@ func parsePDFDoc(data []byte, budget *pdfBudget) *pdfDoc {
 	d := &pdfDoc{
 		objs: map[int]pdfObj{}, budget: budget,
 		fontSets: map[string]map[string]*pdfFont{}, fontsBy: map[string]*pdfFont{},
+		cmaps: map[string]*pdfCMap{}, widths: map[string]*pdfFont{}, simpleWidths: map[string][]float64{},
 		dicts: map[string]map[string]string{}, arrays: map[string][]int{},
 	}
 	lastEnd := bytes.LastIndex(data, []byte("endstream"))
@@ -320,9 +325,14 @@ func (d *pdfDoc) fonts(resources string) map[string]*pdfFont {
 }
 
 func (d *pdfDoc) loadFont(dict string) *pdfFont {
-	f := &pdfFont{cmap: newPDFCMap(), codeLen: 1, widths: map[int]float64{}, defWidth: 0.5, budget: d.budget}
-	if o, ok := d.object(d.value(dict, "ToUnicode")); ok && o.stream != nil {
+	f := &pdfFont{cmap: newPDFCMap(), codeLen: 1, widths: map[int]float64{}, spans: &pdfCodeRanges{}, defWidth: 0.5, budget: d.budget}
+	// Fonts may share their tables, so each table is read once.
+	ref := d.value(dict, "ToUnicode")
+	if m, ok := d.cmaps[ref]; ok {
+		f.cmap = m
+	} else if o, ok := d.object(ref); ok && o.stream != nil {
 		parsePDFToUnicodeCMap(string(d.decoded(o)), f.cmap, d.budget)
+		d.cmaps[ref] = f.cmap
 	}
 	if pdfName(d.value(dict, "Subtype")) == "Type0" {
 		f.codeLen = 2
@@ -332,9 +342,16 @@ func (d *pdfDoc) loadFont(dict string) *pdfFont {
 		if dw, err := strconv.ParseFloat(strings.TrimSpace(d.resolve(d.value(cid, "DW"))), 64); err == nil {
 			f.defWidth = dw / 1000
 		}
-		if w := d.resolve(d.value(cid, "W")); d.budget.spend(len(w)) {
-			parsePDFCIDWidths(w, f)
+		w := d.resolve(d.value(cid, "W"))
+		table, ok := d.widths[w]
+		if !ok {
+			table = &pdfFont{widths: f.widths, spans: f.spans, budget: d.budget}
+			if d.budget.spend(pdfTableCost * len(w)) {
+				parsePDFCIDWidths(w, table)
+			}
+			d.widths[w] = table
 		}
+		f.widths, f.spans = table.widths, table.spans
 		return f
 	}
 	scale := 0.001
@@ -344,10 +361,14 @@ func (d *pdfDoc) loadFont(dict string) *pdfFont {
 		}
 	}
 	widths := d.resolve(d.value(dict, "Widths"))
-	if !d.budget.spend(len(widths)) {
-		return f
+	ws, ok := d.simpleWidths[widths]
+	if !ok {
+		if !d.budget.spend(pdfTableCost * len(widths)) {
+			return f
+		}
+		ws = pdfNumbers(widths)
+		d.simpleWidths[widths] = ws
 	}
-	ws := pdfNumbers(widths)
 	if len(ws) == 0 {
 		if strings.Contains(d.value(dict, "BaseFont"), "Courier") {
 			f.defWidth = 0.6
@@ -357,8 +378,8 @@ func (d *pdfDoc) loadFont(dict string) *pdfFont {
 		return f
 	}
 	first, _ := strconv.Atoi(strings.TrimSpace(d.resolve(d.value(dict, "FirstChar"))))
-	for i, w := range ws {
-		f.widths[first+i] = w * scale
+	for code := maxInt(0, first); code < 256 && code-first < len(ws); code++ {
+		f.widths[code] = ws[code-first] * scale
 	}
 	return f
 }
@@ -385,7 +406,9 @@ func parsePDFCIDWidths(src string, f *pdfFont) {
 				return
 			}
 			if inList {
-				f.widths[code] = v / 1000
+				if code >= 0 && code <= 0xFFFF { // codes are two bytes
+					f.widths[code] = v / 1000
+				}
 				code++
 				continue
 			}

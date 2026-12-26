@@ -19,7 +19,8 @@ var (
 	mlRelocateLinkRe  = mustCompileLazy(`(?i)^(?:[\s,;:]|\b(?:and|then|also|next|please|first|finally|after\s+that|afterwards)\b)*$`)
 	mlFolderClauseRe  = mustCompileLazy(`(?i)^[\s,]*(?:please\s+|first,?\s+)?(?:create|make)\b.*?\bfolders?\b(?:\s+if\s+(?:they|it)\s+(?:don't|do\s+not|doesn't|does\s+not)\s+(?:already\s+)?exist(?:\s+yet)?\b)?`)
 	mlFolderRestRe    = mustCompileLazy(`(?i)^(?:\s+(?:for|to\s+(?:hold|store|keep)|with)\s[\w' -]+?)?(?:\s*,?\s+and\s+(?:an?\s+|the\s+|another\s+)?[\w/-]+\s+folder(?:\s+(?:for|to\s+(?:hold|store|keep)|with)\s[\w' -]+)?)?(?:\s+if\s+(?:they|it)\s+(?:don't|do\s+not|doesn't|does\s+not)\s+(?:already\s+)?exist(?:\s+yet)?)?\s*$`)
-	mlFolderListRe    = mustCompileLazy(`(?i),[^.!?\n]*\bfolders\b`)
+	mlFolderPairRe    = mustCompileLazy(`(?i)^[\s,]*(?:please\s+|first,?\s+)?(?:create|make)\s+(?:(?:an?|the|new|two)\s+)*[\w/-]+\s*,?\s+and\s+(?:(?:an?|the|new)\s+)*[\w/-]+\s+folders\b`)
+	mlFolderWordRe    = mustCompileLazy(`(?i)\bfolders?\b`)
 	mlManifestStartRe = mustCompileLazy(`(?i)^(?:[\s,;:]|\b(?:and|then|also|next|please|finally|after\s+that|afterwards)\b)*(?:save|write|generate|create|make|produce|build|output|list|record)\b.*\bmanifest\b`)
 	mlOtherActionRe   = mustCompileLazy(`(?i)\b(?:copy|move|rename|delete|remove|zip|compress|email|send|upload)\b`)
 	mlExceptionRe     = mustCompileLazy(`(?i)\b(?:not|never|except|excluding|but|skip|leave|ignore|keep|unless)\b|n't\b`)
@@ -402,11 +403,15 @@ func parseFolderRelocations(text, dir1, dir2 string) (steps []folderRelocation, 
 		if clause := mlFolderClauseRe.FindString(rest); clause != "" {
 			rest = rest[len(clause):]
 			// Only the two folders are created, so a third must not go missing.
-			if folders || mlFolderListRe.MatchString(clause) {
+			plural := strings.Contains(strings.ToLower(clause), "folders")
+			if folders || plural && !mlFolderPairRe.MatchString(clause) {
 				return nil, "", false
 			}
 			folders = true
 			if !mlRelocateVerbRe.MatchString(rest) {
+				if more := len(mlFolderWordRe.FindAllString(rest, -1)); more > 1 || plural && more > 0 {
+					return nil, "", false
+				}
 				if !mlFolderRestRe.MatchString(rest) || mlOtherActionRe.MatchString(rest) || mlExceptionRe.MatchString(rest) {
 					return nil, "", false
 				}

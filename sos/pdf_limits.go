@@ -18,9 +18,10 @@ const (
 	pdfFormCost    = 256 // charged per form or page drawn, on top of its bytes
 	pdfStreamCost  = 64  // charged per stream opened, on top of its bytes
 	pdfRangeCost   = 24  // charged per range of character codes
+	pdfTableCost   = 4   // charged per byte of a font's width or character table
 	pdfLargeObject = 1 << 10
 
-	pdfMaxTableCells = 20 << 20 // rows times columns
+	pdfMaxTableCells = 4 << 20 // rows times columns
 )
 
 type pdfBudget struct {

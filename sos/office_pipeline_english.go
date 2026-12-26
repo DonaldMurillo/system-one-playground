@@ -12,19 +12,27 @@ var (
 	opFileMentionRe = mustCompileLazy(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|tsv|xlsx|json|jsonl|html|htm|docx|pptx|pdf|eml|mbox|ics|txt|md))\b`)
 	// Text leading up to a save destination: "save it to ", "export as a.csv and ".
 	// The groups are the verb, its object, and the preposition.
-	opSaveTargetRe  = mustCompileLazy(`(?i)\b(sav(?:e|es|ed|ing)|export(?:s|ed|ing)?|writ(?:e|es|ing|ten)|output|convert|turn|put)\b((?:[^.!?\n]|\.\w)*?)\b(to|as|into|in)\s+(?:(?:an?|the)\s+)?(?:new\s+)?(?:(?:[a-z]+\s+){0,2}(?:file|spreadsheet|workbook|document|report|deck|presentation)\s+)?(?:(?:called|named)\s+)?(?:["']?[\w./-]+\.\w+["']?\s*(?:,\s*(?:and\s+)?|and\s+(?:to\s+)?))*["']?$`)
+	opSaveTargetRe  = mustCompileLazy(`(?i)\b(sav(?:e|es|ed|ing)|export(?:s|ed|ing)?|writ(?:e|es|ing|ten)|output|convert|turn|put)\b((?:[^.!?\n]|\.\w)*?)\b(to|as|into|in)\s+(?:(?:an?|the)\s+)?(?:new\s+)?(?:(?:[a-z]+\s+){0,2}(?:file|spreadsheet|workbook|sheet|document|report|deck|presentation|copy|csv|json|excel|pdf|word|html|markdown)\s+)?(?:(?:called|named)\s+)?(?:["']?[\w./-]+\.\w+["']?\s*(?:,\s*(?:and\s+)?|and\s+(?:to\s+)?))*["']?$`)
 	opSavedThingRe  = mustCompileLazy(`(?i)^\s*(?:(?:it|them|this|that|these|those|everything|(?:the\s+)?(?:results?|output))\s*)?$`)
 	opComparisonRe  = mustCompileLazy(`(?i)\b(?:compar\w*|against|versus|vs|match\w*|join\w*|merg\w*|link\w*|relat\w*|map\w*|add\w*|append\w*|next)\b`)
 	opLaterTargetRe = mustCompileLazy(`(?i)\b(?:to|as|into|in|called|named)\s+["']?[\w./-]+\.\w+`)
 	opThenTargetRe  = mustCompileLazy(`(?i)^["']?\s+(?:to|as|into)\s`)
 	opThenFileRe    = mustCompileLazy(`(?i)^["']?\s+(?:to|as|into)\s+(?:[\w-]+\s+){0,6}?["']?[\w./-]+\.\w+`)
 	opAndTargetRe   = mustCompileLazy(`(?i)^["']?\s*,?\s+and\s+(?:also\s+)?(?:(?:save|export|write|output)\s+(?:(?:it|them)\s+)?)?(?:to|as|into)\s`)
-	opSentenceEndRe = mustCompileLazy(`^["']?\s*(?:[.!?](?:\s|$)|$)`)
+	// "the filtered rows": what earlier steps left, not rows a file holds.
+	opKeptRowsRe    = mustCompileLazy(`(?i)^\s*(?:(?:all|the|these|those)\s+)*(?:filtered|sorted|remaining|kept|cleaned|resulting|combined|merged|updated|final|grouped)\s+[a-z]+(?:\s+[a-z]+)?\s*$`)
+	opSentenceEndRe = mustCompileLazy(`^["']?(?:\s*(?:,\s*and|,|and)\s+["']?[\w./-]+\.\w+["']?)*\s*(?:[.!?](?:\s|$)|$)`)
+	// "write a.csv" and "create a.csv from ...", with nowhere else to write to.
+	opDirectTargetRe = mustCompileLazy(`(?i)\b(?:create|write|build|generate|produce)\s+(?:(?:an?|the|new)\s+)*["']?$`)
+	opDirectAfterRe  = mustCompileLazy(`(?i)^["']?\s*(?:$|[.;!?](?:\s|$)|,\s|and\s|from\s|with\s|containing\s)`)
+	opAndCreateRe    = mustCompileLazy(`(?i)^["']?\s*,?\s+and\s+(?:also\s+)?(?:create|save|export|write|build|generate|produce)\b`)
+	opSentenceRe     = mustCompileLazy(`^(?:[^.!?\n]|\.\w)*`)
+	opFileNounRe     = mustCompileLazy(`(?i)\b(?:files?|spreadsheets?|workbooks?|sheets?|documents?|reports?|decks?|presentations?|lists?|tables?|exports?|data|csv|json|excel)\b`)
 	// "create a Word report called " or "build a deck saved as ". The object must
 	// not name where data comes from, or "make totals from a file called " would
 	// match.
 	opNewFileRe      = mustCompileLazy(`(?i)\b(?:create|make|build|generate|produce|prepare|draft|save|write|export|output)\s+((?:an?|another|new)(?:\s+[\w-]+){1,8}?)\s+(?:called|named|titled|(?:saved|exported|written)\s+(?:to|as|in|into))\s+["']?$`)
-	opSourceWordRe   = mustCompileLazy(`(?i)\b(?:from|in|on|using|with|by|for|at|to|into|and)\b`)
+	opSourceWordRe   = mustCompileLazy(`(?i)\b(?:from|in|on|of|about|using|with|by|for|at|to|into|and)\b`)
 	opParenFormulaRe = mustCompileLazy(`(?i)(?:([A-Za-z_][A-Za-z0-9_ ]{1,36}?)\s+)?\(\s*([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s+(times|multiplied\s+by|\*|plus|\+|minus|-|divided\s+by|\/)\s+([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s*\)`)
 	opJoinHintRe     = mustCompileLazy(`(?i)\b(?:match\s+up|join|combine|merge)\b`)
 	opJoinKeyRe      = mustCompileLazy(`(?i)\b(?:using|on|by)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
@@ -43,9 +51,13 @@ var (
 // "the rows in a.csv", "the list exported to a.csv", "comparing a.csv to b.csv".
 // Taking an output for a source stops the request, but the reverse would write
 // over the source.
-func isOfficeSaveTarget(before, after string) bool {
-	if m := opNewFileRe.FindStringSubmatch(before); m != nil && !opSourceWordRe.MatchString(m[1]) {
+func isOfficeSaveTarget(before, name, after string) bool {
+	if m := opNewFileRe.FindStringSubmatch(before); m != nil && namesNewOfficeFile(m[1], name) {
 		return !opThenTargetRe.MatchString(after) // "export a file called a.csv to b.csv"
+	}
+	if opDirectTargetRe.MatchString(before) && opDirectAfterRe.MatchString(after) &&
+		(opAndCreateRe.MatchString(after) || !opLaterTargetRe.MatchString(opSentenceRe.FindString(after))) {
+		return true
 	}
 	// The closest verb decides, so "the list exported to a.csv, save it to b.csv"
 	// is read as two clauses.
@@ -70,14 +82,34 @@ func isOfficeSaveTarget(before, after string) bool {
 		return false // "save the list exported last week to a.csv to b.csv"
 	}
 	if strings.EqualFold(preposition, "in") {
-		// "save the rows in a.csv" on its own could be either, so it takes an
-		// earlier source and nothing after it.
-		return opSavedThingRe.MatchString(object) || opFileMentionRe.MatchString(before) && !opFileMentionRe.MatchString(object) && opSentenceEndRe.MatchString(after)
+		// "save the rows in a.csv" could be either, so it takes an earlier
+		// source, rows that earlier steps left, and nothing after it.
+		return opSavedThingRe.MatchString(object) || opFileMentionRe.MatchString(before) && opKeptRowsRe.MatchString(object) && opSentenceEndRe.MatchString(after)
 	}
 	if opFileMentionRe.MatchString(object) {
 		return !opComparisonRe.MatchString(object) && (!opLaterTargetRe.MatchString(after) || opAndTargetRe.MatchString(after)) && !opFanOutFolderRe.MatchString(before+after)
 	}
 	return true
+}
+
+// namesNewOfficeFile reports whether the words between "create" and "called"
+// describe the file called name. In "a Word report for Q4" they do; in "totals
+// from a file" the name belongs to where the data comes from.
+func namesNewOfficeFile(object, name string) bool {
+	loc := opSourceWordRe.FindStringIndex(object)
+	if loc == nil {
+		return true
+	}
+	kinds := `file|copy`
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".docx", ".pdf", ".html", ".htm", ".md", ".txt":
+		kinds += `|report|document|summary|memo|letter|brief|page|word|pdf|html|markdown`
+	case ".pptx":
+		kinds += `|deck|presentation|powerpoint|slides|slideshow`
+	default:
+		kinds += `|spreadsheet|workbook|sheet|table|list|excel|csv|tsv|json|report`
+	}
+	return cachedMustCompile(`(?i)\b(?:`+kinds+`)\b`).MatchString(object[:loc[0]]) && !opFileNounRe.MatchString(object[loc[1]:])
 }
 
 // planOfficePipelines lowers rich multi-sentence natural-English office
@@ -201,7 +233,7 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 		full := filepath.Join(dir, f)
 		// A file named as the place to save stays an output on the next run,
 		// when it exists because this script wrote it.
-		if st, err := os.Stat(full); err == nil && !st.IsDir() && !isOfficeSaveTarget(joined[:loc[2]], joined[loc[3]:]) {
+		if st, err := os.Stat(full); err == nil && !st.IsDir() && !isOfficeSaveTarget(joined[:loc[2]], joined[loc[2]:loc[3]], joined[loc[3]:]) {
 			ext := strings.ToLower(filepath.Ext(f))
 			if ext == ".csv" || ext == ".tsv" || ext == ".xlsx" || ext == ".json" || ext == ".jsonl" || ext == ".docx" || ext == ".pdf" || ext == ".mbox" || ext == ".ics" || ext == ".eml" {
 				if !seenIn[f] {

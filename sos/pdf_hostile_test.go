@@ -102,6 +102,15 @@ func sharedObjectPDF(shared string, page func(i int) string) []byte {
 	}, append(objs, pdfDeflated("/Type /ObjStm /N 1 /First 4", "4 0 "+shared))...)...)
 }
 
+// manyFontsPDF shows text on one page whose 200 fonts all use object 6.
+func manyFontsPDF(font, shared string) []byte {
+	var names strings.Builder
+	for i := 0; i < 200; i++ {
+		fmt.Fprintf(&names, "/F%d << /X %d %s >> ", i, i, font)
+	}
+	return onePagePDF("BT /F1 12 Tf (A) Tj ET", "/Font << "+names.String()+">>", pdfStream("", ""), shared)
+}
+
 func TestPDFHostileFilesStayBounded(t *testing.T) {
 	const bigSize = 1 << 20
 	spaces := strings.Repeat(" ", bigSize)
@@ -138,7 +147,13 @@ func TestPDFHostileFilesStayBounded(t *testing.T) {
 		{"width list shared by many fonts", sharedObjectPDF("["+many("0 1 500 ", 50000)+"]",
 			func(i int) string {
 				return fmt.Sprintf("<< /Type /Page /Contents 5 0 R /Resources << /Font << /F1 << /X %d /Subtype /Type0 /DescendantFonts [<< /W 4 0 R >>] >> >> >> >>", i)
-			}), true},
+			}), false},
+		{"simple width list shared by many fonts", sharedObjectPDF("["+many("1 ", 500000)+"]",
+			func(i int) string {
+				return fmt.Sprintf("<< /Type /Page /Contents 5 0 R /Resources << /Font << /F1 << /X %d /Subtype /TrueType /Widths 4 0 R >> >> >> >>", i)
+			}), false},
+		{"character table shared by many fonts", manyFontsPDF("/Subtype /TrueType /ToUnicode 6 0 R",
+			pdfDeflated("", "beginbfchar\n"+many("<41> <0042>\n", 60000)+"endbfchar")), false},
 		{"matrix shared by many forms", sharedObjectPDF("["+many("1 ", 500000)+"]",
 			func(int) string {
 				return "<< /Type /Page /Contents 6 0 R /Resources << /XObject << /F 7 0 R >> >> >>"

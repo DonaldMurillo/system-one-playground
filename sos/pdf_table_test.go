@@ -139,6 +139,46 @@ func TestPDFWrappedRowWhereEveryColumnWraps(t *testing.T) {
 	}
 }
 
+// The first column wraps around a middle line that holds only the other columns.
+func TestPDFFirstColumnWrapsToAnEvenCount(t *testing.T) {
+	for _, value := range []string{"3", "2026-12-09"} {
+		cells := []placedText{{0, 100, "item"}, {200, 100, "when"}, {350, 100, "price"},
+			{0, 133, "Harbor"}, {200, 133, "2"}, {350, 133, "$84.20"},
+			{200, 236, value}, {350, 236, "$312.75"},
+			{0, 340, "Zeta"}, {200, 340, "1"}, {350, 340, "$9.00"}}
+		for i, text := range []string{"Figment Design", "Tools and Type", "Foundry of Greater", "Boston Ltd"} {
+			cells = append(cells, placedText{0, 205 + 21*i, text})
+		}
+		rows, err := decodePDFTables(skiaTablePDF(cells...))
+		if err != nil || len(rows) != 3 || rows[1].(map[string]any)["item"] != "Figment Design Tools and Type Foundry of Greater Boston Ltd" {
+			t.Errorf("beside %s: got %#v, %v", value, rows, err)
+		}
+	}
+}
+
+// A heading may sit closer to the first row than the rows do to each other.
+func TestPDFRowNearTheHeadingStaysARow(t *testing.T) {
+	for _, gap := range []int{16, 24} {
+		for _, first := range [][]string{{"Alice", "Engineering", "London"}, {"Alice", "", "London"}} {
+			if gap == 16 && first[1] == "" {
+				continue // looks the same as a heading that wraps
+			}
+			cells := []placedText{{0, 100, "name"}, {150, 100, "department"}, {300, 100, "office"}}
+			for i, row := range [][]string{first, {"Bob", "Sales", "NYC"}, {"Carol", "Ops", "Berlin"}, {"Dave", "HR", "Paris"}} {
+				for k, text := range row {
+					if text != "" {
+						cells = append(cells, placedText{150 * k, 100 + gap + 33*i, text})
+					}
+				}
+			}
+			rows, err := decodePDFTables(skiaTablePDF(cells...))
+			if err != nil || len(rows) != 4 || rows[0].(map[string]any)["name"] != "Alice" {
+				t.Errorf("gap %d, first row %q: got %#v, %v", gap, first, rows, err)
+			}
+		}
+	}
+}
+
 func TestPDFFirstColumnWrapsAfterADigit(t *testing.T) {
 	rows, err := decodePDFTables(skiaTablePDF(
 		placedText{0, 100, "vendor"}, placedText{200, 100, "amount"},

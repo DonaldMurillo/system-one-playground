@@ -216,6 +216,10 @@ func TestEnglishFolderOrganizeRefusesExtraWorkBesideTheFolders(t *testing.T) {
 		"Create a documents folder for papers and delete everything old and a spreadsheets folder.\n",
 		"Create a documents folder and a spreadsheets folder.\nCreate a logs folder for logs.\n",
 		"Create documents, logs, and spreadsheets folders.\n",
+		"Create documents and logs and spreadsheets folders.\n",
+		"Create documents plus logs and spreadsheets folders.\n",
+		"Create a documents folder and a logs folder and a spreadsheets folder.\n",
+		"Create a documents folder for papers and logs folder and a spreadsheets folder.\n",
 		"Create a documents folder, a logs folder, and a spreadsheets folder.\n",
 	} {
 		dir := t.TempDir()

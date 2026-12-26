@@ -410,6 +410,7 @@ type pdfTableLine struct {
 // columns by position, so an empty cell never shifts the ones after it.
 func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 	var rows []pdfTableLine
+	split := 0       // cells made from delimited text
 	placedWidth := 0 // most cells on a line that owes nothing to pipes
 	for _, l := range lines {
 		if !strings.Contains(l.text(), "|") {
@@ -426,6 +427,9 @@ func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 			continue
 		}
 		if cells := splitDelimitedPDFLine(l.text()); len(cells) >= 2 {
+			if split += len(cells); split > pdfMaxTableCells {
+				return nil, fmt.Errorf("pdf table is too large to read: over %d cells", pdfMaxTableCells)
+			}
 			rows = append(rows, pdfTableLine{texts: cells})
 		}
 	}
@@ -508,7 +512,8 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 			return lines
 		}
 	}
-	for _, band := range bands {
+	heading := -1 // the band that holds the first full line
+	for at, band := range bands {
 		header := 0
 		for header < len(band) && len(band[header].cells) < width {
 			header++
@@ -516,6 +521,7 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 		if header == len(band) {
 			continue
 		}
+		heading = at
 		// The first full line is the header. Values this close to it belong to
 		// rows of their own, not to a wrapped heading.
 		if !startsWithPDFValue(band[header].cells) {
@@ -541,7 +547,7 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 		}
 	}
 	var out []pdfLine
-	for _, band := range bands {
+	for at, band := range bands {
 		widest, cells := 0, 0
 		for i, l := range band {
 			cells += len(l.cells)
@@ -557,6 +563,7 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 		merged.cells = append([]pdfCell(nil), merged.cells...)
 		var columns []pdfCell // stacked lines share a column when they overlap
 		alike, distinct := comparePDFRows(band)
+		distinct = distinct || at == heading && rowUnderPDFHeading(band, width)
 		for _, l := range band {
 			for _, c := range l.cells {
 				k := -1
@@ -587,6 +594,26 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 		out = append(out, merged)
 	}
 	return out
+}
+
+// rowUnderPDFHeading reports whether the heading's band also holds a row. That
+// row must not end up in the column names, so only cells a normal line height
+// apart, on lines that do not both fill every column, count as a wrapped heading.
+func rowUnderPDFHeading(band []pdfLine, width int) bool {
+	last := -1
+	for i, l := range band {
+		if len(l.cells) < 2 {
+			continue
+		}
+		if last >= 0 {
+			above := band[last]
+			if len(l.cells) == width && len(above.cells) == width || math.Abs(l.y-above.y) >= 1.3*math.Min(l.size, above.size) {
+				return true
+			}
+		}
+		last = i
+	}
+	return false
 }
 
 // comparePDFRows looks for signs that lines close together are separate rows.
@@ -732,6 +759,9 @@ func sharePDFRow(a, b pdfLine, second float64) bool {
 	}
 	if len(a.cells) == 1 {
 		return a.cells[0].x0 < b.cells[0].x1 && b.cells[0].x0 < a.cells[0].x1
+	}
+	if a.cells[0].x0 >= second {
+		return true // the first column is empty beside b
 	}
 	second = math.Min(second, a.cells[1].x0)
 	if first := b.cells[0]; len(b.cells) == 1 && first.x0 < second {

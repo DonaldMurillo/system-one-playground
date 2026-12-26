@@ -156,6 +156,13 @@ func TestEnglishPipelineRerunsWithSeveralOutputs(t *testing.T) {
 		{"Save all Software entries in expenses.csv to software.csv and to software.json.", []string{"software.csv", "software.json"}},
 		{read + ", and save it to a CSV file called software.csv.", []string{"software.csv"}},
 		{read + ". Create a CSV report called software.csv, and combine and save a JSON copy to software.json.", []string{"software.csv", "software.json"}},
+		{read + ", and save it to a CSV called software.csv.", []string{"software.csv"}},
+		{read + ", and write software.csv.", []string{"software.csv"}},
+		{read + ", and create software.csv.", []string{"software.csv"}},
+		{read + ", create software.csv and save a JSON copy to software.json.", []string{"software.csv", "software.json"}},
+		{read + ", and create a Word report for Q4 called report.docx.", []string{"report.docx"}},
+		{read + ", and create a Word report with the results called report.docx.", []string{"report.docx"}},
+		{read + ", and save the filtered rows in software.csv and software.json.", []string{"software.csv", "software.json"}},
 		{"Convert expenses.csv to software.xlsx.", []string{"software.xlsx"}},
 		{"Turn expenses.csv into software.xlsx.", []string{"software.xlsx"}},
 	} {
@@ -191,6 +198,12 @@ func TestEnglishPipelineNeverSwapsSourceAndOutput(t *testing.T) {
 		"Join software.csv with the list exported to expenses.csv using vendor and save to joined.csv.",
 		"Write a report comparing software.csv to expenses.csv and save to joined.docx.",
 		"Write a report comparing software.csv to expenses.csv.",
+		"Read software.csv. Write a summary of the rows in expenses.csv. Save the result to summary.docx.",
+		"Read software.csv and write a summary of the rows in expenses.csv.",
+		"Read software.csv and write expenses.csv to summary.docx.",
+		"Write expenses.csv and software.csv to joined.xlsx.",
+		"Read software.csv and create a Word report from a file called expenses.csv.",
+		"Read software.csv and create a summary of the report called expenses.csv.",
 		"Save the Software rows to software.csv and expenses.csv.",
 	} {
 		dir := t.TempDir()

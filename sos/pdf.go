@@ -100,7 +100,7 @@ func decodePDFLines(data []byte, budget *pdfBudget) ([]pdfLine, error) {
 		return nil, fmt.Errorf("invalid pdf: missing %%PDF- header")
 	}
 	identity := pdfMatrix{1, 0, 0, 1, 0, 0}
-	fallback := &pdfFont{guess: true, cmap: newPDFCMap(), codeLen: 1, widths: pdfHelveticaWidths(), defWidth: 0.5, budget: budget}
+	fallback := &pdfFont{guess: true, spans: &pdfCodeRanges{}, cmap: newPDFCMap(), codeLen: 1, widths: pdfHelveticaWidths(), defWidth: 0.5, budget: budget}
 	doc := parsePDFDoc(data, budget)
 	var lines []pdfLine
 	for i, page := range doc.pages() {
@@ -185,6 +185,9 @@ func inflatePDFStream(raw []byte, limit int) ([]byte, error) {
 }
 
 func parsePDFToUnicodeCMap(src string, out *pdfCMap, budget *pdfBudget) {
+	if !budget.spend(pdfTableCost * len(src)) {
+		return
+	}
 	text := func(h string) string {
 		raw, _ := hex.DecodeString(h)
 		if len(raw) == 1 {
