@@ -78,8 +78,11 @@ var (
 	mlListRe          = mustCompileLazy(`(?i)\s*,\s*(?:(?:and|or|plus|as\s+well\s+as)\s+)?|\s+(?:and|or|plus|as\s+well\s+as|&)\s+`)
 	mlManifestPlaceRe = mustCompileLazy(`(?i)([\w'-]+)[,;)]?\s+(to|into|in|inside|under|within)\s+((?:(?:the|an?|my|our)\s+)*)(current\s+working|[\w/-]+)(\s+(?:folders?|director(?:y|ies))\b)?`)
 	mlPlaceThenRe     = mustCompileLazy(`(?i)^\s*(?:$|[,;(]|(?:as|called|named|with|listing|showing|of|that|and)\b)`)
-	mlToDoRe          = mustCompileLazy(`(?i)^\s+(?:the|an?|me|us|you|my|our|it|them|what|which|where|who|all|each|every|both|how|if)\b`)
+	mlToDoRe          = mustCompileLazy(`(?i)^\s+(?:the|an?|me|us|you|my|our|it|them|what|which|where|who|all|each|every|both|how)\b`)
 	mlAfterFileRe     = mustCompileLazy(`(?i)^[\x22\x60']?\s+(?:to|into|in|inside|under|within)\s+(?:(?:the|my|our)\s+)*[\x22\x60']?(?:\./)?(?:current\s+working|[\w/-]+)[\x22\x60']?(?:\s+(?:folder|directory)\b)?`)
+	mlNotFolderRe     = mustCompileLazy(`(?i)^\s+(?:files?|documents?|images?|photos?|spreadsheets?|data|format|order|form|style|extensions?)\b`)
+	mlThenFolderRe    = mustCompileLazy(`(?i)^["'\x60]?\s+(?:folder|directory)\b`)
+	mlLongerNameRe    = mustCompileLazy(`^(?:[-.]?\w|-|/\w)`)
 	mlManifestHere    = mustCompileLazy(`(?i)\b(?:manifest|file|it|folders)\s+here\b`)
 	mlManifestNameRe  = mustCompileLazy(`(?i)\b(?:(?:called|named|titled)|(?:manifest|file|it)\s+as)\s+(?:(?:an?|the)\s+)?["']?([\w-]+)`)
 	mlHereRe          = mustCompileLazy(`(?i)(?:\b(?:that\s+are\s+|which\s+are\s+)?(?:(?:found|located|sitting|stored)\s+)?(?:in|from)\s+(?:(?:(?:the|my|our)\s+)?current(?:\s+working)?\s+(?:folder|directory)|this\s+(?:folder|directory|project|workspace|location|place)|(?:the|my)\s+(?:(?:working|root|main|top|project)\s+)?(?:folder|directory)|here)|\bat\s+the\s+top\s+level|\bhere)\b`)
@@ -720,10 +723,7 @@ func wordSet(words string) map[string]bool {
 // manifestPath finds where the words about the manifest say it goes, as a quoted path.
 // It is "" when they do not say, and ok is false when they name a place that is not
 // one of the two folders or a file that is not text.
-func manifestPath(clause, dir1, dir2 string) (file string, ok bool) {
-	if homeFileRe.MatchString(clause) {
-		return "", false
-	}
+func manifestPath(clause, dir1, dir2 string, names *strings.Replacer) (file string, ok bool) {
 	// Of several files there, the one called a manifest wins, then the last.
 	for _, lit := range maskEnglishLiterals(clause, true).Strings {
 		f, _ := inferFileFormatAndStem(lit)
@@ -737,6 +737,7 @@ func manifestPath(clause, dir1, dir2 string) (file string, ok bool) {
 			file = lit
 		}
 	}
+	file = names.Replace(file)
 	name := strings.Trim(file, `"`)
 	if strings.Contains(name, "/") {
 		return file, true
@@ -782,9 +783,10 @@ func manifestPath(clause, dir1, dir2 string) (file string, ok bool) {
 		case mlManifestHereRe.MatchString(article + place + folder):
 			return in(""), true
 		}
+		place = names.Replace(place)
 		for i, dir := range []string{dir1, dir2} {
 			if strings.EqualFold(place, dir) || len(dir) > len(place) && dir[len(place)] == '/' && strings.EqualFold(place, dir[:len(place)]) {
-				if next := strings.Fields(rest); len(next) > 1 && next[0] == "and" && strings.EqualFold(next[1], []string{dir2, dir1}[i]) {
+				if next := strings.Fields(rest); len(next) > 1 && next[0] == "and" && strings.EqualFold(names.Replace(next[1]), []string{dir2, dir1}[i]) {
 					return "", false // "in documents and backups": in which?
 				}
 				return in(dir[:len(place)] + "/"), true
@@ -803,18 +805,72 @@ func manifestPath(clause, dir1, dir2 string) (file string, ok bool) {
 	return "", true
 }
 
+// hideFolderNames writes other names for the files and the two folders of a tidy-up, so
+// that "available.csv" or a folder called "text" is not read as one of the words around
+// it. The replacer puts the names back. The folders were found at the given places.
+func hideFolderNames(text string, at []int) (string, *strings.Replacer) {
+	dir1, dir2 := text[at[2]:at[3]], text[at[4]:at[5]]
+	names := []string{hiddenFolder1, dir1, hiddenFolder2, dir2}
+	files := func(text string) string {
+		return mlAnyFileRe.ReplaceAllStringFunc(text, func(name string) string {
+			hidden := fmt.Sprintf("qfile%dq%s", len(names), filepath.Ext(name))
+			if strings.Contains(strings.ToLower(filepath.Base(name)), "manifest") {
+				hidden = "manifest-" + hidden
+			}
+			if strings.Contains(name, "/") {
+				hidden = "qpathq/" + hidden
+			}
+			names = append(names, hidden, name)
+			return hidden
+		})
+	}
+	after := files(text[at[1]:])
+	for _, dir := range [][2]string{{dir1, hiddenFolder1}, {dir2, hiddenFolder2}, {dir1, hiddenFolder1}} { // the second may show where the first is
+		re, err := regexp.Compile(`(?i)(\b(into|onto|to|in|inside|within|under|from|of|` + hiddenFolder1 + `\s+(?:and|or)|` + hiddenFolder2 + `\s+(?:and|or))\s+(?:(?:the|my|our|an?|new|both)\s+)*(?:(?:folder|directory)\s+(?:(?:called|named)\s+)?)?["'\x60]?(?:\./)?|\b)` + regexp.QuoteMeta(dir[0]) + `\b`)
+		if err != nil {
+			continue
+		}
+		var out strings.Builder
+		from := 0
+		for _, m := range re.FindAllStringSubmatchIndex(after, -1) {
+			rest := after[m[1]:]
+			placed := m[4] >= 0 && !mlNotFolderRe.MatchString(rest)
+			if placed && strings.EqualFold(after[m[4]:m[5]], "to") && mlToDoRe.MatchString(rest) {
+				// "to archive them" and "to show where they went", but "to archive where they belong"
+				placed = !manifestVerbs[strings.ToLower(dir[0])] && strings.EqualFold(strings.Fields(rest)[0], "where")
+			}
+			if !placed && !mlThenFolderRe.MatchString(rest) || mlLongerNameRe.MatchString(rest) {
+				continue
+			}
+			out.WriteString(after[from:m[3]] + dir[1])
+			from = m[1]
+		}
+		after = out.String() + after[from:]
+	}
+	return text[:at[2]] + hiddenFolder1 + text[at[3]:at[4]] + hiddenFolder2 + text[at[5]:at[1]] + after, strings.NewReplacer(names...)
+}
+
+const hiddenFolder1, hiddenFolder2 = "qfolderq", "qfoldersq"
+
 func buildMultilineFolderOrganize(list []*semNode, mask NeuralMask, norm string) ([]string, string, bool) {
 	rawJoined := joinNodeTexts(list)
-	fSub := mlFolderCreateRe.FindStringSubmatch(rawJoined)
-	if len(fSub) != 3 || !strings.Contains(strings.ToLower(rawJoined), "manifest") {
+	at := mlFolderCreateRe.FindStringSubmatchIndex(rawJoined)
+	if len(at) != 6 || !strings.Contains(strings.ToLower(rawJoined), "manifest") || homeFileRe.MatchString(rawJoined) {
 		return nil, "", false
 	}
-	dir1, dir2 := fSub[1], fSub[2]
-	steps, manifestClause, ok := parseFolderRelocations(rawJoined, dir1, dir2)
+	dir1, dir2 := rawJoined[at[2]:at[3]], rawJoined[at[4]:at[5]]
+	text, names := hideFolderNames(rawJoined, at)
+	steps, manifestClause, ok := parseFolderRelocations(text, hiddenFolder1, hiddenFolder2)
 	if !ok {
 		return nil, "", false
 	}
-	manifestFile, ok := manifestPath(manifestClause, dir1, dir2)
+	for i := range steps {
+		steps[i].folder = names.Replace(steps[i].folder)
+		for j := range steps[i].patterns {
+			steps[i].patterns[j] = names.Replace(steps[i].patterns[j])
+		}
+	}
+	manifestFile, ok := manifestPath(manifestClause, dir1, dir2, names)
 	if !ok {
 		return nil, "", false
 	}

@@ -371,6 +371,38 @@ func TestEnglishFolderOrganizeManifestPlace(t *testing.T) {
 	}
 }
 
+// A file or folder called by one of the words around it is still that file or folder.
+func TestEnglishFolderOrganizeNamesThatAreWords(t *testing.T) {
+	for _, name := range []string{"available.csv", "present.csv", "here.csv", "duplicate.csv", "put.csv", "manifest.csv", "text.csv", "everything.csv", "all.csv"} {
+		dir, err := organizeFolder(t, "Create a papers folder and a backups folder.\nMove "+name+" into papers.\nCopy all JSON files into backups.\nSave a manifest to manifest.txt.\n", name, "other.csv", "b.json")
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		for _, path := range []string{"papers/" + name, "other.csv", "backups/b.json", "manifest.txt"} {
+			if _, err := os.Stat(filepath.Join(dir, path)); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+	}
+	for _, folder := range []string{"text", "markdown", "lists", "show", "archive", "files", "existing"} {
+		for _, manifest := range []string{"in " + folder, "in ./" + folder, "to " + folder, "in the " + folder + " folder", "in \"" + folder + "\"", "to " + folder + "/manifest.txt"} {
+			dir, err := organizeFolder(t, "Create a "+folder+" folder and a backups folder.\nMove all PDF files to "+folder+" where they belong.\nCopy all JSON files into backups.\nSave a manifest "+manifest+".\n", "a.pdf", "b.json")
+			if err != nil {
+				if folder != "show" { // "to show where they belong"
+					t.Errorf("%s: %v", manifest, err)
+				}
+				continue
+			}
+			for _, path := range []string{folder + "/a.pdf", "backups/b.json", folder + "/manifest.txt"} {
+				if _, err := os.Stat(filepath.Join(dir, path)); err != nil {
+					t.Errorf("%s: %v", manifest, err)
+				}
+			}
+		}
+	}
+}
+
 // Saying that a copy leaves the originals alone changes nothing. A move does not.
 func TestEnglishFolderOrganizeKeepsTheOriginals(t *testing.T) {
 	for _, tail := range []string{
