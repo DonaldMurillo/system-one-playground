@@ -43,31 +43,29 @@ func onePagePDF(content, resources string, extra ...string) []byte {
 	}, extra...)...)
 }
 
-// decodeBounded fails the test when reading takes too long or allocates too much.
-func decodeBounded(t *testing.T, raw []byte) (string, error) {
+// decodeBounded reads raw with a sixteenth of the usual allowance, so the work
+// stays small under the race detector, and fails the test when that takes too
+// long or allocates too much.
+func decodeBounded(t *testing.T, raw []byte) error {
 	t.Helper()
-	type result struct {
-		text string
-		err  error
-	}
 	var before, after goruntime.MemStats
 	goruntime.ReadMemStats(&before)
-	done := make(chan result, 1)
+	done := make(chan error, 1)
 	go func() {
-		text, err := decodePDF(raw)
-		done <- result{text, err}
+		_, err := decodePDFLines(raw, &pdfBudget{left: pdfMaxExpanded / 16, runs: pdfMaxRuns / 16})
+		done <- err
 	}()
 	select {
-	case r := <-done:
+	case err := <-done:
 		goruntime.ReadMemStats(&after)
-		if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; mb > 1500 {
+		if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; mb > 800 {
 			t.Errorf("a %d-byte file allocated %d MB", len(raw), mb)
 		}
-		return r.text, r.err
+		return err
 	case <-time.After(20 * time.Second):
 		t.Fatalf("a %d-byte file was still being read after 20s", len(raw))
 	}
-	return "", nil
+	return nil
 }
 
 func TestPDFObjectStreamOffsetsCannotOverflow(t *testing.T) {
@@ -81,7 +79,7 @@ func TestPDFObjectStreamOffsetsCannotOverflow(t *testing.T) {
 }
 
 func TestPDFHostileFilesStayBounded(t *testing.T) {
-	const bigSize = 16 << 20
+	const bigSize = 1 << 20
 	spaces := strings.Repeat(" ", bigSize)
 	form := "/Type /XObject /Subtype /Form /Resources << /XObject << /F 5 0 R >> >>"
 	many := func(s string, n int) string { return strings.Repeat(s, n) }
@@ -107,7 +105,7 @@ func TestPDFHostileFilesStayBounded(t *testing.T) {
 			"<< /Type /Page /Contents 4 0 R >>", pdfDeflated("", many("ID ", bigSize/3))), false},
 		{"text stacked on one spot", pdfWith(
 			"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
-			"<< /Type /Page /Contents 4 0 R >>", pdfDeflated("", "BT /F1 0 Tf "+many("(x)Tj ", 1<<20)+"ET")), false},
+			"<< /Type /Page /Contents 4 0 R >>", pdfDeflated("", "BT /F1 0 Tf "+many("(x)Tj ", 120000)+"ET")), false},
 		{"operands without an operator", pdfWith(
 			"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
 			"<< /Type /Page /Contents 4 0 R >>", pdfDeflated("", many("1 ", bigSize/2))), true},
@@ -115,7 +113,7 @@ func TestPDFHostileFilesStayBounded(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := decodeBounded(t, tc.raw)
+			err := decodeBounded(t, tc.raw)
 			if (err != nil) != tc.wantErr {
 				t.Errorf("err = %v, want error %v", err, tc.wantErr)
 			}

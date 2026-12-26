@@ -78,7 +78,7 @@ func scanPDFStreams(data []byte) []pdfRawStream {
 // it, using each font's own character map and widths, so words and lines come
 // out whole however the producer split them.
 func decodePDF(data []byte) (string, error) {
-	lines, err := decodePDFLines(data)
+	lines, err := decodePDFLines(data, newPDFBudget())
 	if err != nil {
 		return "", err
 	}
@@ -95,12 +95,11 @@ func decodePDF(data []byte) (string, error) {
 	return strings.TrimSpace(b.String()), nil
 }
 
-func decodePDFLines(data []byte) ([]pdfLine, error) {
+func decodePDFLines(data []byte, budget *pdfBudget) ([]pdfLine, error) {
 	if !bytes.Contains(data[:minInt(len(data), 1024)], []byte("%PDF-")) {
 		return nil, fmt.Errorf("invalid pdf: missing %%PDF- header")
 	}
 	identity := pdfMatrix{1, 0, 0, 1, 0, 0}
-	budget := newPDFBudget()
 	fallback := &pdfFont{guess: true, cmap: newPDFCMap(), codeLen: 1, widths: pdfHelveticaWidths(), defWidth: 0.5, budget: budget}
 	doc := parsePDFDoc(data, budget)
 	var lines []pdfLine
@@ -341,7 +340,7 @@ func splitDelimitedPDFLine(line string) []string {
 // skips repeated page headers on pages 2+, and coerces currency, accounting,
 // and percentage numbers.
 func decodePDFTables(data []byte) ([]any, error) {
-	lines, err := decodePDFLines(data)
+	lines, err := decodePDFLines(data, newPDFBudget())
 	if err != nil {
 		return nil, err
 	}
