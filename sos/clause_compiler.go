@@ -88,7 +88,7 @@ var (
 	// "of a.csv", "from the file a.csv", and "the rows in a.csv", up to the name.
 	ccReadsFileRe = mustCompileLazy(`(?i)\b(?:(?:of|from|about|using|with|on|for|by|against|comparing)|(?:of|from|about|using|with|for)\s[^,;]*?\s(?:in|on|from)|(?:rows?|entries|records|lines|items|data|contents|table|list)\s+(?:in|exported\s[^,;]*?(?:to|as)))\s+(?:(?:an?|the|this|that|all|my|our)\s+)?(?:(?:[a-z]+\s+){0,2}(?:file|source|dataset|spreadsheet|workbook|sheet|table|list|data|csv|json|excel)\s+)?(?:(?:called|named)\s+)?["']?$`)
 	// "the rows saved last week to a.csv", but not "sorted and saved to a.csv".
-	ccStoredInRe        = mustCompileLazy(`(?i)\b(?:the|all|any|every|of|from)\s+(?:[a-z]+\s+){1,3}(?:saved|exported|written|stored|dumped)\s+(?:[a-z]+\s+){0,3}(?:to|as|in|into)\s+["']?$`)
+	ccStoredInRe        = mustCompileLazy(`(?i)\w\s+(?:saved|exported|written|stored|dumped)\s+(?:\w+\s+){0,3}(?:to|as|in|into)\s+["']?$`)
 	ccExportFileRe      = mustCompileLazy(`(?i)\b(?:export|convert|send)\s+(?:the\s+)?(?:file\s+)?["']?$`)
 	ccSaveInRe          = mustCompileLazy(`(?i)\b(?:save|export|write|output|dump|store|put)\b([^,;]*?)\s+in\s+(?:the\s+)?(?:file\s+)?["']?$`)
 	ccDateBeforeTodayRe = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:before\s+today|in\s+the\s+past|overdue)\b`)

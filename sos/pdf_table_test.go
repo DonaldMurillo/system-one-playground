@@ -230,7 +230,7 @@ func TestPDFWrappedRowBelowACloseFirstRow(t *testing.T) {
 
 // The first row may itself wrap, with its cells centred or set at the top.
 func TestPDFWrappedFirstRowBelowACloseHeading(t *testing.T) {
-	for _, heading := range [][]placedText{nil, {{300, 113, "of expense"}}} {
+	for _, heading := range [][]placedText{nil, {{300, 113, "of expense"}}, {{100, 113, "or payee"}}} {
 		for _, first := range [][3]int{{127, 135, 143}, {127, 127, 143}} {
 			cells := append([]placedText{{0, 100, "date"}, {100, 100, "vendor"}, {300, 100, "category"}, {420, 100, "amount"}}, heading...)
 			cells = append(cells, placedText{100, first[0], "Figment Design Tools"}, placedText{100, first[2], "Greater Boston Ltd"},
@@ -242,7 +242,11 @@ func TestPDFWrappedFirstRowBelowACloseHeading(t *testing.T) {
 			want := []string{"Figment Design Tools Greater Boston Ltd", "Harbor", "Northwind Cloud Services Inc", "Zeta"}
 			var got []string
 			for _, row := range rows {
-				got = append(got, fmt.Sprint(row.(map[string]any)["vendor"]))
+				cells := row.(map[string]any)
+				got = append(got, fmt.Sprint(cells["vendor"]))
+				if cells["category"] != "Office" {
+					t.Errorf("heading %v, first row %v: category is %q", heading, first, cells["category"])
+				}
 			}
 			if err != nil || !reflect.DeepEqual(got, want) {
 				t.Errorf("heading %v, first row %v: got %q, %v", heading, first, got, err)

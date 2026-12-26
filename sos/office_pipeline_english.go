@@ -21,7 +21,7 @@ var (
 	opLaterTargetRe = mustCompileLazy(`(?i)\b(?:to|as|into|in|called|named)\s+["']?[\w./-]+\.\w+`)
 	opThenTargetRe  = mustCompileLazy(`(?i)^["']?\s+(?:to|as|into)\s`)
 	opThenFileRe    = mustCompileLazy(`(?i)^["']?\s+(?:to|as|into)\s+(?:[\w-]+\s+){0,6}?["']?[\w./-]+\.\w+`)
-	opAndTargetRe   = mustCompileLazy(`(?i)^["']?\s*,?\s+and\s+(?:also\s+)?(?:(?:(?:save|export|write|output)\s+(?:(?:it|them)\s+)?)?(?:to|as|into)\s|(?:an?|another)\s+(?:[a-z]+\s+){0,3}(?:called|named|titled)\s)`)
+	opAndTargetRe   = mustCompileLazy(`(?i)^["']?\s*,?\s+and\s+(?:also\s+)?(?:(?:(?:save|export|write|output|store|put|send)\s+(?:[a-z]+\s+){0,4}?)?(?:to|as|into)\s|(?:an?|another)\s+(?:[a-z]+\s+){0,3}(?:called|named|titled)\s)`)
 	// "the filtered rows" or "a summary": what earlier steps left, not rows a
 	// file holds.
 	opKeptRowsRe    = mustCompileLazy(`(?i)^\s*(?:(?:(?:all|the|these|those)\s+)*(?:filtered|sorted|remaining|kept|cleaned|resulting|combined|merged|updated|final|grouped)\s+[a-z]+(?:\s+[a-z]+)?|an?\s+(?:(?:short|brief|quick|clean|new)\s+)?(?:copy|summary|report))\s*$`)
@@ -34,7 +34,7 @@ var (
 	opAndCreateRe    = mustCompileLazy(`(?i)^["']?\s*,?\s+and\s+(?:also\s+)?(?:create|save|export|write|build|generate|produce|to|as|into)\b`)
 	opRefreshRe      = mustCompileLazy(`(?i)(?:^|[.,!?\n]\s*)to\s+(?:refresh|update|rebuild|regenerate|recreate|replace|redo)\s+(?:the\s+)?["']?$`)
 	opListedNextRe   = mustCompileLazy(`(?i)^["']?\s*(?:,\s*and|,|and)\s+(?:(?:also\s+)?to\s+)?` + opNewFileWords + `["']?$`)
-	opSaveVerbRe     = mustCompileLazy(`(?i)\b(?:save|export|write|output|store|dump|put|send|create|make|build|generate|produce)\b`)
+	opSaveVerbRe     = mustCompileLazy(`(?i)\b(?:save|export|write|output|store|dump|put|send|create|make|build|generate|produce|keep\s+(?:it|them|(?:an?|the|another)\s+(?:[a-z]+\s+)?(?:copy|results?|output)))\b`)
 	opReadingWordRe  = mustCompileLazy(`(?i)\b(?:from|in|of|by|using|with|against|and\s+(?:the|its)|read\w*|open\w*|compar\w*|join\w*|match\w*|merg\w*|combin\w*)\b`)
 	opSentenceRe     = mustCompileLazy(`^(?:[^.!?\n]|\.\w)*`)
 	opFileNounRe     = mustCompileLazy(`(?i)\b(?:files?|sources?|datasets?|inputs?|spreadsheets?|workbooks?|sheets?|documents?|reports?|decks?|presentations?|lists?|tables?|exports?|data|csv|json|excel)\b`)
@@ -46,8 +46,18 @@ var (
 	opFromSourceRe  = mustCompileLazy(`(?i)\b(?:(?:from|using)|(?:of|in|on)\s+(?:an?|the|this|that|these|those|my|our|your|their|its))\b`)
 	opJoiningWordRe = mustCompileLazy(`(?i)\b(?:from|using|against|read\w*|open\w*|compar\w*|join\w*|match\w*|merg\w*|combin\w*)\b`)
 	// "a.csv and b.csv", "a.csv with the rows in b.csv", and what is no such list.
-	opListedWithRe   = mustCompileLazy(`(?i)^["']?\s*(?:,|(?:,\s*)?(?:and|with|plus|against|to|&)\s)\s*(?:[a-z]+\s+){0,5}["']?$`)
-	opNotListedRe    = mustCompileLazy(`(?i)\b(?:it|them|also|an?|cop(?:y|ies)|along|as|into|save\w*|export\w*|writ\w+|output|put|store|dump|send|convert|turn|create|make|build|generate|produce|keep|sort|filter|take|then|update|refresh)\b`)
+	opListedWithRe = mustCompileLazy(`(?i)^["']?\s*(?:,|(?:,\s*)?(?:and|with|plus|against|to|&)\s)\s*(?:[a-z]+\s+){0,5}["']?$`)
+	opNotListedRe  = mustCompileLazy(`(?i)\b(?:it|them|also|an?|cop(?:y|ies)|along|as|into|save\w*|export\w*|writ\w+|output|put|store|dump|send|convert|turn|create|make|build|generate|produce|keep|sort|filter|take|then|update|refresh)\b`)
+	// "save a.csv along with b.csv ... to c.csv" reads both.
+	opSaveFileRe  = mustCompileLazy(`(?i)\b(?:save|export|write|output|store|dump|put|send)\s+(?:the\s+)?(?:files?\s+)?["']?$`)
+	opLooseListRe = mustCompileLazy(`(?i)^["']?\s*,?\s*(?:(?:and|plus|with|&|also|along\s+with|together\s+with|as\s+well\s+as|alongside|then)\s+){1,2}(?:(?:an?|the|another)\s+)?(?:[a-z]+\s+){0,3}["']?$`)
+	opLooseStopRe = mustCompileLazy(`(?i)\b(?:cop(?:y|ies)|to|into|save\w*|export\w*|writ\w+|output|put|store|dump|send|convert|turn|create|make|build|generate|produce|keep|report|summary)\b`)
+	opOneTargetRe = mustCompileLazy(`(?i)^["']?(?:[^.!?\n;]|\.\w)*?\s(?:to|as|into)\s+` + opNewFileWords + `["']?[\w./-]+\.\w+`)
+	// "place it in a.csv" and "leave a copy in a.csv", but not "join it to a.csv".
+	opPlacedRe       = mustCompileLazy(`(?i)\b([a-z]+)\s+(?:it|them|everything|(?:an?|the|another)\s+(?:[a-z]+\s+)?(?:copy|results?|output))\s+(?:to|as|in|into)\s+` + opNewFileWords + `["']?$`)
+	opLooksInRe      = mustCompileLazy(`(?i)^(?:find|look|search|check|see|get|use|take|open|read)$`)
+	opNextSaveRe     = mustCompileLazy(`(?i)^["']?\s*,?\s*(?:and|then)\s+(?:(?:then|also)\s+)?(?:save|export|write|output|store|dump|put|send|create|make|build|generate|produce)\b`)
+	opNextStepRe     = mustCompileLazy(`(?i)\b(?:and|then|plus|also)\b`)
 	opDescribingRe   = mustCompileLazy(`(?i)\b(?:an?|the|all|any|each|every|these|those|this|that|my|our|your|their|its|newly|previously)\s+$`)
 	opNamedAsRe      = mustCompileLazy(`(?i)\b(?:called|named|titled)\s+["']?$`)
 	opLastInRe       = mustCompileLazy(`(?i)\bin\s+` + opNewFileWords + `["']?$`)
@@ -171,11 +181,20 @@ func joinsWithOutput(text, one, two string) bool {
 	if b[0] < a[0] {
 		a, b = b, a
 	}
-	if between := text[a[1]:b[0]]; opListedWithRe.MatchString(between) && !opNotListedRe.MatchString(between) {
+	between := text[a[1]:b[0]]
+	if opListedWithRe.MatchString(between) && !opNotListedRe.MatchString(between) {
 		return false
+	}
+	if (opSaveFileRe.MatchString(text[:a[0]]) || readsNamedFile(text[:a[0]])) && opLooseListRe.MatchString(between) && !opLooseStopRe.MatchString(between) {
+		if to := opOneTargetRe.FindString(text[b[1]:]); to != "" && !opNextStepRe.MatchString(to) {
+			return false
+		}
 	}
 	for _, loc := range [][]int{a, b} {
 		before := text[:loc[0]]
+		if m := opPlacedRe.FindStringSubmatch(before); m != nil && !opComparisonRe.MatchString(m[1]) && !opLooksInRe.MatchString(m[1]) && !opJoiningWordRe.MatchString(m[1]) {
+			return true
+		}
 		verbs := opSaveVerbRe.FindAllStringIndex(before, -1)
 		if len(verbs) == 0 {
 			continue
@@ -188,7 +207,7 @@ func joinsWithOutput(text, one, two string) bool {
 		// "save to a.csv with a copy in b.csv" do not say so.
 		after := opSentenceRe.FindString(text[loc[1]:])
 		if opFileMentionRe.MatchString(between) || !opReadingWordRe.MatchString(between) ||
-			opLastInRe.MatchString(between) && (!opLaterTargetRe.MatchString(after) || opAndTargetRe.MatchString(after)) {
+			opLastInRe.MatchString(between) && (!opLaterTargetRe.MatchString(after) || opAndTargetRe.MatchString(after) || opNextSaveRe.MatchString(after)) {
 			return true
 		}
 	}

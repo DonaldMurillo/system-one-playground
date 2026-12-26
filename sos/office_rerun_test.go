@@ -266,6 +266,13 @@ func TestEnglishPipelineNeverJoinsWithAnOutput(t *testing.T) {
 		"combine and save to software.csv and a copy of it in software.json.",
 		"combine and store the results in software.csv and in software.json.",
 		"combine and save to report.docx, plus software.csv.",
+		"combine and keep a copy in software.json and save to software.csv.",
+		"combine them and save the rows in software.json, and save a report to report.docx.",
+		"combine and put the rows in software.json, and save a summary to report.docx.",
+		"combine and save software.csv along with software.json and save to report.docx.",
+		"combine and place it in software.json, then save to software.csv.",
+		"combine and leave a copy in software.json, and save a report to report.docx.",
+		"combine them and save the rows in software.json, then write a report called report.docx.",
 	} {
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "expenses.csv"), []byte(rerunExpenses), 0o644)
@@ -295,6 +302,7 @@ func TestEnglishScriptNeverSavesOverAFileItNames(t *testing.T) {
 	for _, line := range []string{
 		"Export the rows in expenses.csv.", "Write a summary of the expenses in expenses.csv.", "Export expenses.csv.",
 		"Save the rows exported last week to expenses.csv.", "Write a report from expenses.csv.",
+		"Write a summary of the Q4 expenses saved to expenses.csv.", "Export rows saved to expenses.csv.",
 	} {
 		for _, src := range []string{start + line + "\n" + end, start + line + "\n"} {
 			dir := t.TempDir()
@@ -319,6 +327,14 @@ func TestEnglishPipelineStillJoinsTwoSources(t *testing.T) {
 		"Merge and save invoices.csv with accounts.csv on AccountID to joined.csv.",
 		"Save the rows in invoices.csv and accounts.csv, join on AccountID, to joined.csv.",
 		"Export invoices.csv and accounts.csv, join on AccountID, to joined.csv.",
+		"Combine and save invoices.csv along with accounts.csv on AccountID to joined.csv.",
+		"Combine and export invoices.csv together with accounts.csv on AccountID to joined.csv.",
+		"Combine and export invoices.csv as well as accounts.csv on AccountID to joined.csv.",
+		"Save invoices.csv and a file accounts.csv, join on AccountID, to joined.csv.",
+		"Export invoices.csv and a second file accounts.csv, combine on AccountID, to joined.csv.",
+		"Export invoices.csv and also accounts.csv, join on AccountID, to joined.csv.",
+		"Merge and export the rows in invoices.csv along with the rows in accounts.csv on AccountID to joined.csv.",
+		"Read invoices.csv, join it to accounts.csv on AccountID, and save to joined.csv.",
 		"Combine and write the invoices in invoices.csv with the accounts in accounts.csv by AccountID as joined.csv.",
 		"Read invoices.csv and accounts.csv, combine them by AccountID, and save to joined.csv.",
 		"Save the rows in invoices.csv, joined with accounts.csv using AccountID, to joined.csv. Join on AccountID.",

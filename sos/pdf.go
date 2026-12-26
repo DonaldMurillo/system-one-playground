@@ -282,8 +282,14 @@ func readPDFLiteralString(data []byte, start int) (string, int) {
 			if depth > 0 {
 				b.WriteByte(c)
 			}
-		} else {
-			b.WriteByte(c)
+		} else { // everything up to the next special character
+			end := i + 1
+			for end < n && data[end] != '\\' && data[end] != '(' && data[end] != ')' {
+				end++
+			}
+			b.Write(data[i:end])
+			i = end
+			continue
 		}
 		i++
 	}
@@ -363,7 +369,7 @@ func delimitedPDFCells(line string) int {
 	n, run := 1, 0
 	for i := 0; i < len(line); i++ {
 		switch line[i] {
-		case '\t', '\n', '\v', '\f', '\r', ' ':
+		case '\t', '\n', '\f', '\r', ' ': // what \s matches
 			if run++; run == 1 && line[i] == '\t' || run == 2 {
 				n++
 			}

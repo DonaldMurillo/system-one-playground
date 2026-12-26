@@ -420,7 +420,7 @@ type pdfTableLine struct {
 // columns by position, so an empty cell never shifts the ones after it.
 func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 	var rows []pdfTableLine
-	split := 0       // cells made from delimited text
+	split := 0       // most cells delimited text can have made
 	placedWidth := 0 // most cells on a line that owes nothing to pipes
 	for _, l := range lines {
 		if !l.hasPipe() {
@@ -445,11 +445,10 @@ func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 		if isPDFSeparator(text) {
 			continue
 		}
-		if split+delimitedPDFCells(text) > pdfMaxTableCells { // before making them
+		if split += delimitedPDFCells(text); split > pdfMaxTableCells { // before making them
 			return nil, fmt.Errorf("pdf table is too large to read: over %d cells", pdfMaxTableCells)
 		}
 		if cells := splitDelimitedPDFLine(text); len(cells) >= 2 {
-			split += len(cells)
 			rows = append(rows, pdfTableLine{texts: cells})
 		}
 	}
@@ -630,30 +629,45 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 
 // topOfPDFRow finds where the first row starts in a band that opens with the
 // heading, given the row's line of values. Lines of a cell centred beside the
-// values are as far above them as below. Otherwise the widest gap divides the
-// heading from the row.
+// values are as far above them as below, and clear of the heading. Otherwise a
+// gap that is clearly the widest divides the heading from the row.
 func topOfPDFRow(band []pdfLine, header, values int) int {
+	gap := func(k int) float64 { return math.Abs(band[k].y - band[k-1].y) }
 	top := values
 	for k, below := values-1, values+1; k > header; k-- {
 		up := math.Abs(band[values].y - band[k].y)
 		for below < len(band) && math.Abs(band[below].y-band[values].y) < up-0.2*band[k].size {
 			below++
 		}
-		if below == len(band) || math.Abs(band[below].y-band[values].y) > up+0.2*band[k].size {
+		if below == len(band) || math.Abs(band[below].y-band[values].y) > up+0.2*band[k].size || !overlapPDFCells(band[k], band[below]) {
 			break
 		}
-		top = k
+		if gap(k) > 1.2*gap(k+1) {
+			top = k
+		}
 	}
 	if top < values {
 		return top
 	}
-	widest := 0.0
-	for k := header + 1; k <= values; k++ {
-		if gap := math.Abs(band[k].y - band[k-1].y); gap >= widest {
-			top, widest = k, gap
+	widest := 1.2 * gap(values)
+	for k := header + 1; k < values; k++ {
+		if gap(k) > widest {
+			top, widest = k, gap(k)
 		}
 	}
 	return top
+}
+
+// overlapPDFCells reports whether two lines have cells above one another.
+func overlapPDFCells(a, b pdfLine) bool {
+	for _, c := range a.cells {
+		for _, d := range b.cells {
+			if c.x0 < d.x1 && c.x1 > d.x0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // rowUnderPDFHeading reports whether the heading's band also holds a row. That

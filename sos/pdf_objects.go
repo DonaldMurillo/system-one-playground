@@ -231,6 +231,10 @@ func (d *pdfDoc) expandObjectStream(o pdfObj) {
 				end = first + n
 			}
 		}
+		// Offsets may run backwards, so that every object holds the same text.
+		if !d.budget.spend((end - first - off) / 16) {
+			return
+		}
 		d.objs[num] = pdfObj{body: strings.TrimSpace(raw[first+off : end])}
 	}
 }

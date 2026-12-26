@@ -237,7 +237,9 @@ func TestEnglishFolderOrganizeRefusesExtraWorkBesideTheFolders(t *testing.T) {
 	const both = "Create a documents folder and a spreadsheets folder.\n"
 	for _, extra := range []string{", and create a logs folder", ", and erase old.txt", " and make a logs folder", ", then wipe the inbox", " and notes to notes.txt",
 		", and add a logs folder", ", and clear the inbox", " and tidy up", ", then empty the inbox",
-		", and log the result", ", and store a backup", ", and put old files in archive", ", sort the papers folder", " and count the files"} {
+		", and log the result", ", and store a backup", ", and put old files in archive", ", sort the papers folder", " and count the files",
+		", deleting all originals", ", zipping the documents folder", ", emailing it to ops", ", clearing the inbox",
+		", archiving old logs", ", listing the files and uploading the results", ", pinging me", ", and ping me"} {
 		src := both + strings.Replace(rest, "manifest.txt.", "manifest.txt"+extra+".", 1)
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "a.pdf"), []byte("x"), 0o644)
@@ -263,6 +265,15 @@ func TestEnglishFolderOrganizeAcceptsManifestWordings(t *testing.T) {
 		"Create a manifest of both folders in documents/manifest.txt.",
 		"Save a manifest to documents/manifest.txt with a header, a count, and a list of files.",
 		"Create a manifest of the names, sizes, and dates and write it to documents/manifest.txt.",
+		"Save a manifest to documents/manifest.txt (plain text).",
+		"Create a manifest in documents/manifest.txt, one section per folder.",
+		"Write a manifest to documents/manifest.txt: names and sizes.",
+		"Save a manifest to documents/manifest.txt, and list all files.",
+		"Write a manifest to documents/manifest.txt and record all moved files.",
+		"Save a manifest to documents/manifest.txt, grouped by folder.",
+		"Save a manifest to documents/manifest.txt, one line per file.",
+		"Save a manifest to documents/manifest.txt and show where each file went.",
+		"Save a manifest to documents/manifest.txt, without deleting the originals.",
 	} {
 		dir, err := organizeFolder(t, tidy+manifest+"\n", "a.pdf", "b.csv")
 		if err != nil {

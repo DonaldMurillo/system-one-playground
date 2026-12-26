@@ -126,14 +126,14 @@ func numberedFonts(n int, font string) string {
 }
 
 // overlappingObjects is an object stream whose offsets run backwards, so that
-// every object reaches to the end of its size bytes.
-func overlappingObjects(n, size int) string {
+// every object reaches to the end of body.
+func overlappingObjects(n int, body string) string {
 	var header strings.Builder
 	for i := 0; i < n; i++ {
 		fmt.Fprintf(&header, "%d %d ", 10+i, n-i)
 	}
 	return pdfDeflated(fmt.Sprintf("/Type /ObjStm /N %d /First %d", n, header.Len()),
-		header.String()+strings.Repeat(" ", n)+"<< /X ("+strings.Repeat("x", size)+") >>")
+		header.String()+strings.Repeat(" ", n)+body)
 }
 
 func TestPDFHostileFilesStayBounded(t *testing.T) {
@@ -200,7 +200,9 @@ func TestPDFHostileFilesStayBounded(t *testing.T) {
 			"<< /Type /Page /Contents 4 0 R /Resources 5 0 R >>", pdfStream("", "BT /F0 12 Tf (A) Tj ET"), "",
 			many("1", bigSize), pdfDeflated("/Type /ObjStm /N 1 /First 4", "5 0 "+numberedFonts(20000, "/FirstChar 6 0 R"))), false},
 		{"objects that all run to the end of their stream", pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
-			"<< /Type /Page /Contents 4 0 R >>", pdfStream("", "BT /F0 12 Tf (A) Tj ET"), overlappingObjects(8000, 6<<20)), true},
+			"<< /Type /Page /Contents 4 0 R >>", pdfStream("", "BT /F0 12 Tf (A) Tj ET"), overlappingObjects(8000, "<< /X ("+many("x", 6<<20)+") >>")), true},
+		{"objects that are all the same run of spaces", pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
+			"<< /Type /Page /Contents 4 0 R >>", pdfStream("", "BT /F0 12 Tf (A) Tj ET"), overlappingObjects(8000, many(" ", 6<<20))), true},
 		{"many fonts sharing one huge descendant", pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
 			"<< /Type /Page /Contents 4 0 R /Resources 5 0 R >>", pdfStream("", "BT /F0 12 Tf (A) Tj ET"), "", "",
 			pdfDeflated("/Type /ObjStm /N 1 /First 4", "5 0 "+numberedFonts(20000, "/Subtype /Type0 /DescendantFonts [6 0 R]")),
@@ -284,7 +286,7 @@ func TestPDFLineWithTooManyCellsIsRefusedEarly(t *testing.T) {
 			t.Errorf("cells ending in %q: %d MB, %v", cell[1:], mb, err)
 		}
 	}
-	for _, line := range []string{"a|b|c", "|a|b|", "a  b\tc", "a \t b", "a", "a\t\tb   c"} {
+	for _, line := range []string{"a|b|c", "|a|b|", "a  b\tc", "a \t b", "a", "a\t\v\t\vb", "a\t\tb   c"} {
 		if got, most := len(splitDelimitedPDFLine(line)), delimitedPDFCells(line); got > most {
 			t.Errorf("%q: %d cells, counted %d", line, got, most)
 		}

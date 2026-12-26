@@ -26,10 +26,16 @@ var (
 	mlSecondStepRe    = mustCompileLazy(`(?i)\S\s+(?:save|write|generate|create|make|produce)\b|(?:,|\b(?:and|then))\s*(?:(?:and|then|also|please)\s+)*(?:print|open|run|show|build)\b`)
 	// "write a manifest and save it to a.txt" is one step, not two.
 	mlSaveItRe = mustCompileLazy(`(?i)\bmanifest\b(.*?),?\s+(?:and|then)\s+(?:then\s+)?(?:save|write|store|put|export|output)\s+(?:it|that|this|the\s+(?:manifest|file|list|result))\b`)
+	// "and show where each file went" is about the manifest; "show the files" is not.
+	mlShowWhereRe = mustCompileLazy(`(?i)\bshow\s+(where|what|which|how)\b`)
 	// "and clear the inbox" or ", sort my files": a step, though one word of it
 	// alone could be part of a list.
-	mlListedStepRe    = mustCompileLazy(`(?i)(?:\b(?:and|then|plus|also)|[,;])\s+(?:please\s+)?(?:clear|clean|empty|purge|tidy|archive|add|set|sort|put|store|log|count|list|record|tell|let|back|start|stop|close|check|keep|replace|output|read|load|convert|merge|combine|extract|group|filter)\s+(?:the|an?|my|our|your|all|any|every\w*|each|it|them|this|that|these|those|both|old|new|up|out|down|me|us)\b`)
-	mlAboutManifestRe = mustCompileLazy(`(?i)^["']?[\s,;:(-]*(?:(?:and|also)\s+)?(?:with|without|of|for|from|about|on|in|so|that|which|where|what|who|when|if|as|by|include|mention|note|too|instead|please|[a-z]{3,}ing)\b`)
+	mlListedStepRe    = mustCompileLazy(`(?i)(?:\b(?:and|then|plus|also)|[,;])\s+(?:please\s+)?(?:clear|clean|empty|purge|tidy|archive|add|set|sort|put|store|log|count|tell|let|back|start|stop|close|check|keep|replace|output|read|load|convert|merge|combine|extract|group|filter)\s+(?:the|an?|my|our|your|all|any|every\w*|each|it|them|this|that|these|those|both|old|new|up|out|down|me|us)\b`)
+	mlAboutManifestRe = mustCompileLazy(`(?i)^["']?[\s,;:(-]*(?:(?:and|also)\s+)?(?:with|without|of|for|from|about|on|in|so|that|which|where|what|who|when|if|as|by|include|mention|note|too|instead|please|like|(?:list|show|includ|cover|not|nam|record|describ|detail|contain|giv|us|mention|start|begin|count|sort|group|summari[sz]|stat|indicat|document|track|explain|hav|say|report|leav|keep|skip|ignor|exclud|omitt|order|specify|provid|identify|captur|display|reflect|separat|organi[sz]|arrang|mark|tell)ing)\b`)
+	// "one section per folder" or "names and sizes": only words about a manifest.
+	mlManifestNoteRe = mustCompileLazy(`(?i)^["']?(?:[\s,;:()-]|\b(?:an?|the|all|any|each|every|one|two|both|per|by|for|of|in|on|and|or|with|to|as|at|from|its|their|own|it|is|was|were|are|went|came|goes|where|what|which|then|just|only|also|nothing|else|once|when|done|finished|end|keep|new|newest|oldest|largest|smallest|full|complete|short|simple|plain|plain-text|text|utf-8|format|formatted|markdown|names?|sizes?|dates?|times?|timestamps?|paths?|types?|extensions?|owners?|checksums?|counts?|totals?|headers?|footers?|headings?|titles?|sections?|lines?|rows?|entry|entries|columns?|lists?|tables?|files?|folders?|filenames?|items?|grouped|sorted|ordered|organi[sz]ed|arranged|separated|split|listed|copied|moved|modified|created|original|last|first|alphabetically|record|show|describe)\b)+$`)
+	// ", deleting the originals": a step that would be lost.
+	mlDoingRe         = mustCompileLazy(`(?i)(?:[,;]|\b(?:and|then|also|while|before|after|by))\s+(?:then\s+|also\s+)?(?:copy|mov|renam|delet|remov|eras|trash|wip|discard|zipp|unzipp|compress|email|mail|send|upload|clear|clean|empty|purg|archiv|print|open|runn|add|creat|mak|notify|back)ing\b`)
 	mlAnyFileRe       = mustCompileLazy(`[\w./-]*[\w-]\.[A-Za-z][A-Za-z0-9]{0,7}\b`)
 	mlManifestLeadRe  = mustCompileLazy(`(?i)^(?:[\s,;:]|\b(?:and|then|also|next|please|finally|after\s+that|afterwards)\b)*(?:save|write|generate|create|make|produce|build|output|list|record)\b`)
 	mlOtherActionRe   = mustCompileLazy(`(?i)\b(?:copy|move|rename|delete|remove|erase|trash|unlink|wipe|discard|zip|unzip|compress|email|send|upload)\b`)
@@ -463,6 +469,7 @@ func isManifestClause(text string) bool {
 		return false
 	}
 	text = mlSaveItRe.ReplaceAllString(text, "manifest$1")
+	text = mlShowWhereRe.ReplaceAllString(text, "noting $1")
 	words := mlAnyFileRe.ReplaceAllString(text, "") // a folder may be called "output"
 	lead := mlManifestLeadRe.FindString(words)
 	if mlOtherActionRe.MatchString(words) || mlSecondStepRe.MatchString(words[len(lead):]) || mlListedStepRe.MatchString(words) {
@@ -474,7 +481,10 @@ func isManifestClause(text string) bool {
 	if at := mlAnyFileRe.FindStringIndex(text); at != nil {
 		after = text[at[1]:]
 	}
-	return mlRelocateLinkRe.MatchString(strings.Trim(after, "\"' ")) || mlAboutManifestRe.MatchString(after)
+	if mlDoingRe.MatchString(after) {
+		return false
+	}
+	return mlRelocateLinkRe.MatchString(strings.Trim(after, "\"' ")) || mlAboutManifestRe.MatchString(after) || mlManifestNoteRe.MatchString(after)
 }
 
 // relocationPatterns turns "every PDF file in the current folder" into quoted
