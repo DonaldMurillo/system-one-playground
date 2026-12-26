@@ -200,7 +200,7 @@ const (
 const (
 	placeWords    = `(?:reports|backups?|archives?|exports|documents|docs|outputs|te?mp|shared|public|storage|dropbox|cloud|s3|server|usb|director(?:y|ies)|drive|desktop|downloads)`
 	placeKinds    = `(?:(?:new|old|main|home|project|output|archive|backup|shared|public|network|external|local|company|team|google|cloud|hard|usb)\s+)?`
-	startPlaceRe  = `^(?:(?:the|my|our|your)\s+)?` + placeKinds + placeWords + `(?:\s*[;.]|,?\s+(?:to|into|as|at|under|and\s+(?:an?|the|another|call|name|save|write))\s)`
+	startPlaceRe  = `^(?:google\s+drive|dropbox|onedrive|icloud)\b|^(?:(?:the|my|our|your)\s+)?` + placeKinds + placeWords + `(?:\s*[;.]|,?\s+(?:to|into|as|at|under|and\s+(?:an?|the|another|call|name|save|write))\s)`
 	middlePlaceRe = `\b(?:(?:in|into|to|on|onto|at)\s+(?:my|our|your)\s+` + placeKinds + placeWords + `|(?:in|into|on|onto|to)\s+(?:google\s+drive|dropbox|onedrive|icloud)|on\s+the\s+desktop|(?-i:(?:in|into|to)\s+Downloads|on(?:to)?\s+Desktop))` + placeEnd +
 		`|\b(?:in|into|to)\s+the\s+` + placeKinds + placeWords + `(?:\s*[,;.]|\s+(?:to|into|as|at|under|called|named|titled|saved)\b|\s*$)`
 	folderRe = `(?:^|\b(?:in|into|to|under|inside|within)\s+)(?:(?:the|my|our|your|an?|another|this|that)\s+)?` + placeKinds + `(?:[\w'’-]+\s+)?(?:sub)?folders?` + placeEnd
@@ -224,7 +224,8 @@ var (
 
 	// Words that ask for a folder, another file or another step.
 	targetPlaceRe = mustCompileLazy(`(?i)` + startPlaceRe + `|` + middlePlaceRe + `|` + folderRe + `|\b(?:and|then)\s+$|\bthen\s+(?:to|into)\s|^[\w.-]*/\S*\s+(?:to|into|as|at|under|and)\s`)
-	targetBareRe  = mustCompileLazy(`(?i)^([\w-]+)(?:\s+(?:to|into|as|in|at|under|and\s+(?:an?|the|another))\s|,?\s+then\s|[;.]\s)`)
+	targetBareRe  = mustCompileLazy(`(?i)^([\w-]+)(?:\s+(?:to|into|as|under|and\s+(?:an?|the|another))\s|,?\s+then\s|[;.]\s)`)
+	placeRe       = mustCompileLazy(`(?i)^` + placeWords + `\b`)
 	targetToRe    = mustCompileLazy(`(?i)(?:,|\band(?:\s+also)?)\s+(?:to|into)\s+(?:(?:(?:the|my|our|your|an?)\s+)?` + placeKinds + placeWords + `\s*(?:,\s*(?:and\s+)?(?:to|into)\b|\b(?:and|as)\b|,?\s*$)|$)`)
 	targetNextRe  = mustCompileLazy(`(?i)(?:,|\b(?:and|then))\s+(?:(?:and|then)\s+)*([\w-]+)`)
 	// "and delete the original called", but not "and remove the old rows called".
@@ -239,7 +240,7 @@ var (
 	targetForRe = mustCompileLazy(`(?i)\b(?:to|can|could|may|will|should)\s+[\w-]+(?:,\s+[\w-]+)*\s*$`)
 	targetUpRe  = mustCompileLazy(`(?i)^\s+(?:[\w-]+\s+){0,2}up\b`)
 	// Words for the new file itself, which may be for someone: "my report to Alice called ".
-	newFileRe   = mustCompileLazy(`(?i)^(?:` + tableFileWords + `|entries|items|rows?|records?|lines?|version|data|letter|message|e-?mail|guide|intro\w*|update|invoice|brief|handout|extract|one-pager|overview|analysis|breakdown|chart|graph|results?|figures|totals|numbers)$`)
+	newFileRe   = mustCompileLazy(`(?i)^(?:` + tableFileWords + `|entries|items|rows?|records?|lines?|version|data|letter|message|e-?mail|guide|intro\w*|update|invoice|brief|handout|extract|one-pager|overview|analysis|breakdown|chart|graph|output|\w+[a-rt-z]s)$`)
 	otherStepRe = mustCompileLazy(`(?i)^(?:zip|compress|e-?mail|send|upload|share|archive|copy|move|rename)$`)
 	// These may be about rows: "and remove open rows".
 	stepOnFileRe = mustCompileLazy(`(?i)^(?:open|print|read|load|show|delete|remove)$`)
@@ -251,8 +252,8 @@ func asksForMoreThanACopy(words string) bool {
 	if targetPlaceRe.MatchString(words) || targetToRe.MatchString(words) {
 		return true
 	}
-	if m := targetBareRe.FindStringSubmatch(words); m != nil && !newFileRe.MatchString(m[1]) {
-		return true // "finance as "
+	if m := targetBareRe.FindStringSubmatch(words); m != nil && (!newFileRe.MatchString(m[1]) || placeRe.MatchString(m[1])) {
+		return true // "finance as ", and not "invoices as "
 	}
 	for _, m := range targetNextRe.FindAllStringSubmatchIndex(words, -1) {
 		next, rest := words[m[2]:m[3]], words[m[3]:]
@@ -273,7 +274,7 @@ func namesPlainFile(words string) bool {
 }
 
 var (
-	fileMoveMentionRe = mustCompileLazy(`(?i)\b(move|rename|copy)\s+(?:(?:the\s+)?(?:file\s+)?["']?([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})["']?(?:\s+file)?|it|them|the\s+(?:file|original))\s+(?:over\s+)?(?:to|into|as)\s+`)
+	fileMoveMentionRe = mustCompileLazy(`(?i)\b(move|rename|copy)\s+(?:(?:the\s+)?(?:file\s+)?["'“‘]?([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})["'”’]?(?:\s+file)?|it|them|the\s+(?:file|original))\s+(?:over\s+)?(?:to|into|as)\s+`)
 	targetNameRe      = mustCompileLazy(`(?i)"([^"\n]*\.[a-z][a-z0-9]{1,7})"|([\w./-]*[\w-]\.[a-z][a-z0-9]{1,7})\b`)
 	newSentenceRe     = mustCompileLazy(`([\w.]*)[.!?]["')”’\]]*\s+([A-Z][a-z]*)\b`)
 	personTitleRe     = mustCompileLazy(`(?i)^(?:mrs?|ms|dr|rev|prof|st|sr|jr|capt|gen|sen|rep|gov|[a-z])$`)
@@ -370,16 +371,20 @@ func (g *IntentGraph) isFileMoveNode(n *semNode) bool {
 // a.csv to b.csv and c.json", which ask for a table saved under the new names. When
 // the rest is about the first file, as in "and delete the original", it is a copy.
 var (
-	copyThenWorkRe   = mustCompileLazy(`(?i)^\s*(?:please\s+)?copy\s+(?:over\s+)?(?:the\s+)?(?:file\s+)?["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["']?\s+(?:file\s+)?(?:over\s+)?(?:to|into|as)\s+`)
+	copyThenWorkRe   = mustCompileLazy(`(?i)^\s*(?:please\s+)?copy\s+(?:over\s+)?(?:the\s+)?(?:file\s+)?["'“‘]?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["'”’]?\s+(?:file\s+)?(?:over\s+)?(?:to|into|as)\s+`)
 	thenWorkRe       = mustCompileLazy(`(?i)^["')”’\]]*(?:\s+file)?(?:\s*,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+|\s+)`)
-	copyThenSourceRe = mustCompileLazy(`(?i)\b(?:delet|remov|eras|discard|trash|dropp?|archiv|zipp?|compress|back(?:ing)?\s+up|open|replac|overwrit|renam|mov)(?:e|ing)?\s+(?:(?:the|that|this|its|my)\s+)?(?:original|source|old|first|copy|it\b|files?\b|both\b|[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\b)`)
+	copyThenSourceRe = mustCompileLazy(`(?i)\b(?:delet|remov|eras|discard|trash|dropp?|archiv|zipp?|compress|back(?:ing)?\s+up|open|replac|overwrit|renam|mov)(?:e|ing)?\s+(?:(?:the|that|this|its|my)\s+)?(?:(?:original|source|old|first|copy)(?:\s+(?:one|copy|csv|version))?(?:\s*[,.;]|\s*$|\s+(?:and|then|to|as|from|in|into|when|once|after|file)\b)|it\b|files?\b|both\b|["'“‘]?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\b)`)
+	copyThenSendRe   = mustCompileLazy(`(?i)(?:,|\b(?:and|then))\s+(?:(?:and|then)\s+)*(?:e-?mail|send|forward|share|upload)\s+(?:it|them|this|both|(?:to\s+)?(?:me|us|him|her|everyone|everybody|(?:the|my|our)\s+(?:[\w-]+\s+)?(?:team|group|staff|office|managers?|boss|clients?|customers?|accountant)))\b`)
 )
 
 func mentionsFileMove(text string) bool {
 	if m := copyThenWorkRe.FindStringIndex(text); m != nil {
 		if words, file, end, ok := copyTarget(text[m[1]:]); ok && !strings.Contains(text[:m[1]], file) && !asksForMoreThanACopy(words) {
 			rest := text[m[1]+end:]
-			if then := thenWorkRe.FindStringIndex(rest); then != nil && !copyThenSourceRe.MatchString(rest[then[1]:]) {
+			if then := thenWorkRe.FindStringIndex(rest); then != nil {
+				if copyThenSourceRe.MatchString(rest[then[1]:]) || copyThenSendRe.MatchString(rest) {
+					return true
+				}
 				text = rest[then[1]:]
 			}
 		}

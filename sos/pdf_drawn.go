@@ -680,7 +680,7 @@ func abovePDFNames(row []pdfDrawnCell, below [][]pdfDrawnCell, far bool) bool {
 	if len(row) < len(names) {
 		return far || row[0].x0 <= names[0].x1 // or else the names above an empty corner
 	}
-	return far || (pdfHasDate(row, pdfMonthRe) || pdfHasDate(row, pdfTitleDateRe) && pastPDFTable(row, below)) && !oneOfPDFNames(row, below) || len(row) == len(names) && !abovePDFCells(row, names)
+	return far || (pdfHasDate(row, pdfMonthRe) || pdfHasDate(row, pdfTitleDateRe) && (len(row) > 2 || pastPDFTable(row, below))) && !oneOfPDFNames(row, below) || len(row) == len(names) && !abovePDFCells(row, names)
 }
 
 // pdfNamesByFont tells the names of the columns by their font, which most programs make
@@ -696,7 +696,7 @@ func pdfNamesByFont(row []pdfDrawnCell, below [][]pdfDrawnCell) (names, title bo
 	next, after := below[0], below[1]
 	switch {
 	case !samePDFFont(next[1:], after[1:]): // the first cell of a row may be bold too
-		return false, !samePDFFont(row, next)
+		return false, !samePDFFont(row, next) || len(row) != len(next) || !inPDFLine(row, next, false)
 	case len(row) >= len(next) && !samePDFFont(row, next[1:]):
 		return math.Abs(row[0].size-next[1].size) <= 0.05*next[1].size, false
 	}
@@ -730,8 +730,8 @@ func pastPDFTable(row []pdfDrawnCell, below [][]pdfDrawnCell) bool {
 	return true
 }
 
-// oneOfPDFNames reports whether a row has three cells or more, each but the date starting
-// or ending where its own in the next full row does, so that a date in it names a column.
+// oneOfPDFNames reports whether a row has three cells or more, each but the date in line
+// with its own in the next full row, so that a date in it names a column.
 func oneOfPDFNames(row []pdfDrawnCell, below [][]pdfDrawnCell) bool {
 	for len(below) > 0 && len(below[0]) < len(row) {
 		below = below[1:]
@@ -739,10 +739,17 @@ func oneOfPDFNames(row []pdfDrawnCell, below [][]pdfDrawnCell) bool {
 	if len(row) < 3 || len(below) == 0 || len(row) != len(below[0]) {
 		return false
 	}
-	next := below[0]
+	return inPDFLine(row, below[0], true)
+}
+
+// inPDFLine reports whether each cell of a row starts, ends or has its middle where its
+// own in the next row does. The first may stand over cells set further in, and a date
+// may be out of line where that is allowed.
+func inPDFLine(row, next []pdfDrawnCell, dates bool) bool {
 	for i, c := range row {
-		off := math.Abs(c.x0-next[i].x0) > 1 && math.Abs(c.x1-next[i].x1) > 1
-		if off && !pdfTitleDateRe.MatchString(c.text) || i > 0 && c.x0 <= next[i-1].x1 || i+1 < len(row) && c.x1 >= next[i+1].x0 {
+		at := next[i]
+		off := math.Abs(c.x0-at.x0) > 1 && math.Abs(c.x1-at.x1) > 1 && math.Abs(c.x0+c.x1-at.x0-at.x1) > 2 && !(i == 0 && c.x0 < at.x0 && c.x1 > at.x0)
+		if off && !(dates && pdfTitleDateRe.MatchString(c.text)) || i > 0 && c.x0 <= next[i-1].x1 || i+1 < len(row) && c.x1 >= next[i+1].x0 {
 			return false
 		}
 	}

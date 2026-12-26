@@ -999,6 +999,19 @@ func TestPDFColumnNamesByFont(t *testing.T) {
 			t.Errorf("%s: %v %v", name, err, got)
 		}
 	}
+	// The title may be bold too, and then stands out of line with the names.
+	bold := page(154, append(append([]placedText{{0, 112, "Acme Corp"}, {215, 112, "Sales Report"}, {430, 112, "Q4 2026"}}, names...), rows...)...)
+	bold = bytes.ReplaceAll(bold, []byte("/F1 14 Tf 1 0 0 -1 0 112"), []byte("/F2 14 Tf 1 0 0 -1 0 112"))
+	bold = bytes.ReplaceAll(bold, []byte("/F1 14 Tf 1 0 0 -1 215 112"), []byte("/F2 14 Tf 1 0 0 -1 215 112"))
+	bold = bytes.ReplaceAll(bold, []byte("/F1 14 Tf 1 0 0 -1 430 112"), []byte("/F2 14 Tf 1 0 0 -1 430 112"))
+	if got, err := decodePDFTables(bold); err != nil || len(got) != 3 || !strings.Contains(fmt.Sprint(got[0]), "vendor:Acme") {
+		t.Errorf("a bold title: %v %v", err, got)
+	}
+	// Names above cells that are set further in, all in one font.
+	inset := page(0, []placedText{{0, 100, "Team"}, {200, 100, "Status"}, {400, 100, "Dec 2026"}, {16, 142, "North"}, {200, 142, "Open"}, {400, 142, "Free"}, {16, 168, "South"}, {200, 168, "Paid"}, {400, 168, "$8.00"}, {16, 194, "West"}, {200, 194, "Paid"}, {400, 194, "$7.00"}}...)
+	if got, err := decodePDFTables(inset); err != nil || len(got) != 3 || !strings.Contains(fmt.Sprint(got[0]), "Team:North") {
+		t.Errorf("cells set in: %v %v", err, got)
+	}
 	units := page(100, []placedText{{0, 100, "Region"}, {200, 100, "Sales"}, {400, 100, "Cost"}, {0, 126, "(area)"}, {200, 126, "USD"}, {400, 126, "USD"}, {0, 152, "West"}, {200, 152, "$8.00"}, {400, 152, "$7.00"}, {0, 178, "East"}, {200, 178, "$6.00"}, {400, 178, "$5.00"}}...)
 	units = bytes.ReplaceAll(units, []byte("/F1 14 Tf 1 0 0 -1 200 126"), []byte("/F1 10 Tf 1 0 0 -1 200 126"))
 	units = bytes.ReplaceAll(units, []byte("/F1 14 Tf 1 0 0 -1 400 126"), []byte("/F1 10 Tf 1 0 0 -1 400 126"))
