@@ -1,0 +1,28 @@
+{
+  "run_name": "smollm2-360m-sos-v11",
+  "base_model": "HuggingFaceTB/SmolLM2-360M-Instruct",
+  "base_license": "Apache-2.0",
+  "prompt_version": "neural-prompt-v1",
+  "chat_template": "chatml",
+  "epochs": 2,
+  "train_examples": 20000,
+  "val_examples": 1000,
+  "train_loss": 0.0725,
+  "eval_loss": 0.0119,
+  "artifacts": {
+    "q4_0": {
+      "filename": "sos-english-q4_0.gguf",
+      "sha256": "253ebc00d95790986ca92c0a9fa2a54a634738b07dba2fa9f93a1bc9e80bd12b"
+    },
+    "q8_0": {
+      "filename": "sos-english-q8_0.gguf",
+      "sha256": "50bd29c9351840a950c85ef30413a3ad6f10cbd5abd153371057ff715ddd695c"
+    }
+  },
+  "metrics": {
+    "gold_115_exact": "108/115 (93.9%)",
+    "gold_115_valid": "111/115 (96.5%)",
+    "casual_26_valid": "25/26 (96.2%)",
+    "live_ood_10": "10/10 (100%)"
+  }
+}

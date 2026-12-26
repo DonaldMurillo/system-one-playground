@@ -59,7 +59,7 @@ func TestLiveV12SchemaAndSelfRepair(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "q2_bookings.csv"), []byte("deal_id,customer_org,arr_usd,status\nD1,Acme,12000,won\nD2,Beta,400,won\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "q2_bookings.csv"), []byte("deal_id,customer_org,gross_rev,status\nD1,Acme,12000,won\nD2,Beta,400,won\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "partner_feed.csv"), []byte("acct_id,org_legal_name,region\nA1,Northstar LLC,West\nA2,NORTHSTAR INC,West\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "ap_batch.csv"), []byte("invoice_id,vendor,total_usd,status\nI1,Acme,850,open\nI2,Beta,90,open\n"), 0o644)
 
@@ -75,8 +75,8 @@ func TestLiveV12SchemaAndSelfRepair(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Analyze failed: %v", err)
 		}
-		if !strings.Contains(an.Canonical, "arr_usd") {
-			t.Fatalf("expected Model v12 to ground 'revenue' -> 'arr_usd' from RECORDS:\n%s", an.Canonical)
+		if !strings.Contains(an.Canonical, "gross_rev") {
+			t.Fatalf("expected Model v12 to ground 'revenue' -> 'gross_rev' from RECORDS:\n%s", an.Canonical)
 		}
 		prog, diags := sos.LoadProgram(filepath.Join(dir, "s1.sos"), an.Canonical)
 		if prog == nil || len(diags) > 0 {
