@@ -549,6 +549,28 @@ func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 			}
 		}
 	}
+	// So does a cell between two names, when the cell next to it has one of them.
+	for _, r := range rows[hIdx+1:] {
+		if len(r.cells) >= len(cols) || !budget.spend(len(r.cells)) {
+			continue
+		}
+		for i, k := 0, 0; i < len(r.cells); i++ {
+			c := r.cells[i]
+			for k < len(cols) && cols[k].x1 <= c.x0 {
+				k++
+			}
+			if k == 0 || k == len(cols) || c.x1 > cols[k].x0 {
+				continue
+			}
+			left := i > 0 && r.cells[i-1].x1 > cols[k-1].x0
+			right := i+1 < len(r.cells) && r.cells[i+1].x0 < cols[k].x1
+			if right && !left {
+				grow(&cols[k-1], c)
+			} else if left && !right {
+				grow(&cols[k], c)
+			}
+		}
+	}
 	for i := hIdx + 1; i < len(rows); i++ {
 		r := rows[i]
 		beside := corner && len(r.cells) > 0 && r.cells[0].x1 < first.x0

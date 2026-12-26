@@ -197,9 +197,9 @@ const (
 // copyTargetWords may introduce the name of the file to copy to: "a new Excel workbook
 // for the team, called ". Numbers among them may be masked. The words are captured,
 // because they may say more than what file it is.
-const copyTargetWords = `((?:(?:\(?[\w$'’&-]+(?:/[\w-]+)*\)?[,:]?|(?:mr|mrs|ms|dr|st|inc|ltd|co|vs|no)\.)\s+){0,16})`
+const copyTargetWords = `((?:(?:\(?[\w$'’&%-]+(?:/[\w-]+)*\)?[,:]?|"[^"\n]+",?|[<>=!]{1,2}|(?:mr|mrs|ms|dr|st|inc|ltd|co|vs|no|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.)\s+){0,24})`
 
-const placeWords = `(?:reports|backups?|archives?|exports|data|documents|docs|outputs?|te?mp|shared|public|storage|dropbox|cloud|s3|server|usb)`
+const placeWords = `(?:reports|backups?|archives?|exports|documents|docs|outputs|te?mp|shared|public|storage|dropbox|cloud|s3|server|usb)`
 
 const tableFileWords = `(?:files?|spreadsheet|workbook|sheet|document|doc|report|page|table|list|copy|deck|presentation|slides|summary|export|memo|note|log|feed|dashboard|dataset|csv|json|text|pdf|excel|word|powerpoint|html|markdown)`
 
@@ -217,14 +217,16 @@ var (
 	plainTargetRe = mustCompileLazy(`(?i)^(?:(?:(?:an?|the|my|our|your|its|new|another|separate|second|single|fresh|exact|full|complete|identical|duplicate|backup|back-up|plain|simple|local|working|safe|spare|extra|archive|archived|final|old|different|permanent|file|called|named|titled|` + tableFileWords + `)[,:]?|(?:file\s?)?name)\s+){0,8}$`)
 
 	// Words that ask for a folder, another file or another step.
-	targetPlaceRe = mustCompileLazy(`(?i)\b(?:(?:sub)?folders?|director(?:y|ies)|drive|desktop|downloads|then)\b|\b(?:reports|backups|archives|exports)\s+(?:as|under)\s|\band\s+$|^[\w-]+/|^(?:the|my|our|your)\s+` + placeWords + `\s+(?:to|into|as|in|at|under|and\s+(?:an?|the|another))\s`)
-	targetBareRe  = mustCompileLazy(`(?i)^([\w-]+)\s+(?:to|into|as|in|at|under|and\s+(?:an?|the|another))\s`)
-	targetToRe    = mustCompileLazy(`(?i)(?:,|\band(?:\s+also)?)\s+(?:to|into)\s+(?:(?:(?:the|my|our|your|an?)\s+)?[\w-]+\s*(?:,|\b(?:and|as|called|named|titled)\b|$)|$)`)
+	targetPlaceRe = mustCompileLazy(`(?i)\b(?:(?:sub)?folders?|director(?:y|ies)|drive|desktop|downloads)\b|\b(?:reports|backups|archives|exports)\s+(?:as|under)\s|\b(?:and|then)\s+$|\bthen\s+(?:to|into)\s|^[\w-]+/\S*\s+(?:to|into|as|at|under|and)\s|^(?:the|my|our|your)\s+` + placeWords + `\s+(?:to|into|as|at|under|and\s+(?:an?|the|another))\s`)
+	targetBareRe  = mustCompileLazy(`(?i)^([\w-]+)(?:\s+(?:to|into|as|in|at|under|and\s+(?:an?|the|another))|,?\s+then)\s`)
+	targetToRe    = mustCompileLazy(`(?i)(?:,|\band(?:\s+also)?)\s+(?:to|into)\s+(?:(?:(?:the|my|our|your|an?)\s+)?[\w-]+\s*(?:,\s*(?:and\s+)?(?:to|into)\b|\b(?:and|as)\b|,?\s*$)|$)`)
 	targetInRe    = mustCompileLazy(`(?i)\b(?:in|at)\s+(?:(?:the|my|our|your|an?)\s+)?` + placeWords + `\s+(?:called|named|titled|saved|as|under|and)\b`)
-	targetNextRe  = mustCompileLazy(`(?i)(?:,|\band)\s+(?:and\s+)?([\w-]+)`)
+	targetNextRe  = mustCompileLazy(`(?i)(?:,|\b(?:and|then))\s+(?:(?:and|then)\s+)*([\w-]+)(?:\s+(it|them|that|this|(?:(?:the|its)\s+)?(?:original|source|old|file|copy))\b)?`)
 	// Words for the new file itself, which may be for someone: "my report to Alice called ".
 	newFileRe   = mustCompileLazy(`(?i)^(?:` + tableFileWords + `|entries|items|rows?|records?|lines?|version|data|letter|message|e-?mail|guide|intro\w*|update|invoice|brief|handout|extract|one-pager)$`)
-	otherStepRe = mustCompileLazy(`(?i)^(?:read|open|load|zip|compress|e-?mail|send|upload|share|delete|remove|archive|print|show|copy|move|rename|back)$`)
+	otherStepRe = mustCompileLazy(`(?i)^(?:zip|compress|e-?mail|send|upload|share|archive|copy|move|rename|back)$`)
+	// These may be about rows: "and remove open rows".
+	stepOnFileRe = mustCompileLazy(`(?i)^(?:open|print|read|load|show|delete|remove)$`)
 )
 
 // asksForMoreThanACopy reports whether the words between "to" and a file name ask for a
@@ -237,7 +239,7 @@ func asksForMoreThanACopy(words string) bool {
 		return true // "finance as "
 	}
 	for _, m := range targetNextRe.FindAllStringSubmatch(words, -1) {
-		if otherStepRe.MatchString(m[1]) {
+		if otherStepRe.MatchString(m[1]) || m[2] != "" && stepOnFileRe.MatchString(m[1]) {
 			return true
 		}
 	}

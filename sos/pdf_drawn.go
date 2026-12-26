@@ -490,7 +490,7 @@ func (p *pdfPageNotes) withoutFooters(page [][]pdfDrawnCell) (rest [][]pdfDrawnC
 		known := p.repeated[place] || p.before[place]
 		// Drawn last, at the top.
 		above := (row[0].top-page[0][0].top)*(page[at-1][0].top-page[0][0].top) < 0 && (known || pdfPrintedAt(row) || namesPDFColumns(page[0], page[1:]))
-		beside := !pdfHoldsValues(page[at:at+1]) && besidePDFTable(row, reversedPDFRows(page[:at]))
+		beside := !pdfHoldsValues(page[at:at+1]) && besidePDFTable(row, page[:at])
 		if !numbered && (value || !apart && !above && !beside && !(known && (gap > 1.2*p.usual || pdfPrintedAt(row)))) {
 			break
 		}
@@ -517,7 +517,7 @@ func (p *pdfPageNotes) titleRows(page [][]pdfDrawnCell, printed, first bool) int
 			n = i + 1
 			continue
 		}
-		if first && pdfHasDate(row, pdfTitleDateRe) && besidePDFTable(row, page[i+1:]) {
+		if first && pdfHasDate(row, pdfTitleDateRe) && !pdfHoldsValues(page[i+1:i+2]) && besidePDFTable(row, page[i+1:]) {
 			n = i + 1
 			break
 		}
@@ -698,33 +698,43 @@ func abovePDFCells(row, cells []pdfDrawnCell) bool {
 	return true
 }
 
-// besidePDFTable reports whether a row starts to the left of the table below, where the
-// edges of the cells keep the text of the table from. Names that are centred or set to
-// the right may start there too, but in line with their column.
-func besidePDFTable(row []pdfDrawnCell, below [][]pdfDrawnCell) bool {
-	c, rows := row[0], 0
-	right, centred := true, true
-	for _, next := range below {
-		if len(next) < 2 {
+// besidePDFTable reports whether a row reaches past the table on both sides, where the
+// edges of the cells keep the text of the table from, and is in line with none of its
+// columns. The notes of a page do; the names of columns that are set another way than
+// what is below them, or a row whose first cell others lack, do not.
+func besidePDFTable(row []pdfDrawnCell, table [][]pdfDrawnCell) bool {
+	from, to := row[0].x0, row[len(row)-1].x1
+	rows, inside := 0, 0
+	aligned := make([]int, len(row))
+	for _, other := range table {
+		if len(other) < 2 || other[0].page != row[0].page {
 			continue // a line of text
 		}
-		at := next[0]
-		if at.page != c.page || c.x0 > at.x0-1 || rows == 20 {
-			break
-		}
-		right = right && math.Abs(c.x1-at.x1) <= 1
-		centred = centred && math.Abs(c.x0+c.x1-at.x0-at.x1) <= 2
 		rows++
+		for i, c := range row {
+			for _, at := range other {
+				if math.Abs(c.x0-at.x0) <= 1 || math.Abs(c.x1-at.x1) <= 1 || math.Abs(c.x0+c.x1-at.x0-at.x1) <= 1 {
+					aligned[i]++
+					break
+				}
+			}
+		}
+		left, right := other[0].x0, other[len(other)-1].x1
+		switch {
+		case left > from+1 && right < to-1:
+			inside++
+		case math.Abs(left-from) <= 1 && math.Abs(right-to) <= 1:
+			// Another note, such as the title for a footer.
+		default:
+			return false
+		}
 	}
-	return rows > 1 && !right && !centred
-}
-
-// reversedPDFRows returns the last few rows, the last one first.
-func reversedPDFRows(rows [][]pdfDrawnCell) (out [][]pdfDrawnCell) {
-	for i := len(rows) - 1; i >= 0 && len(out) < 20; i-- {
-		out = append(out, rows[i])
+	for _, n := range aligned {
+		if n > 1 && 2*n > rows {
+			return false
+		}
 	}
-	return out
+	return inside > 1
 }
 
 // narrowerPDFRow reports whether a row has fewer cells than each of the next ones, and
@@ -867,11 +877,18 @@ func trimPDFPageNotes(rows, above [][]pdfDrawnCell, width int, named bool) (out,
 			gaps = append(gaps, pdfDrawnGap(rows[i-1], rows[i]))
 		}
 	}
+	if len(gaps) == 0 { // each row lacks a cell
+		for i := 1; i < len(rows); i++ {
+			if len(rows[i-1]) > 1 && len(rows[i]) > 1 && rows[i-1][0].page == rows[i][0].page {
+				gaps = append(gaps, pdfDrawnGap(rows[i-1], rows[i]))
+			}
+		}
+	}
 	sort.Float64s(gaps)
 	apart := func(a, b []pdfDrawnCell, gapsApart float64) bool {
 		most := 2 * a[0].size
 		if len(gaps) > 0 {
-			most = gaps[len(gaps)/2]
+			most = gaps[(len(gaps)-1)/2]
 		}
 		return pdfDrawnGap(a, b) > gapsApart*most
 	}
@@ -924,6 +941,9 @@ func trimPDFPageNotes(rows, above [][]pdfDrawnCell, width int, named bool) (out,
 			}
 			if from > 0 && len(page) == 2 && len(last) == 1 && last[0].x0 > next[0].x1 && same(next, rows[0]) && startsPDFCell(next, last[0]) {
 				break // the rest of a cell of the page before
+			}
+			if from > 0 && len(page) == 2 && !number(last, next) && same(next, rows[0]) && pdfDrawnGap(last, next) <= 1.1*pdfDrawnGap(rows[0], rows[1]) {
+				break // as far below the names as the first row is
 			}
 			if number(last, next) || apart(last, next, 2.5) {
 				notes = append(notes, last)
