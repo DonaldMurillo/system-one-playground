@@ -167,6 +167,13 @@ func (p *pdfInterpreter) interpret(stream []byte, resources string, ctm pdfMatri
 			return
 		}
 		text, adv := st.font.decode(raw, st.size, st.charSpace, st.wordSpace)
+		// Some fonts give their space the code of a line break.
+		text = strings.Map(func(r rune) rune {
+			if r >= '\t' && r <= '\r' {
+				return ' '
+			}
+			return r
+		}, text)
 		adv *= st.horizontal
 		at := tm.mul(st.ctm)
 		// Measure along the text's own direction so rotated pages still read.

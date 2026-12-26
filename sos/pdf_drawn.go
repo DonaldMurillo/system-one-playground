@@ -33,6 +33,7 @@ type pdfDrawn struct {
 	over  bool             // there were too many to be worth it
 	pages int              // how many the document has
 	notes [][]pdfDrawnCell // rows that belong to the pages, not to the table
+	named bool             // the first row is known to name the columns
 }
 
 func (d *pdfDrawn) collect(page int, runs []pdfRun) {
@@ -43,7 +44,7 @@ func (d *pdfDrawn) collect(page int, runs []pdfRun) {
 	down := 0.0 // the direction of y down the page, once two lines show it
 	var prev pdfRun
 	line := 0 // where the current line starts in the cell's text
-	for _, r := range runs {
+	for i, r := range runs {
 		if strings.TrimSpace(r.text) == "" {
 			if n := len(d.cells); n > 0 && d.cells[n-1].page == page && r.y == prev.y && r.x0 >= prev.x0 {
 				d.cells[n-1].drawn = append(d.cells[n-1].drawn, ' ')
@@ -68,7 +69,7 @@ func (d *pdfDrawn) collect(page int, runs []pdfRun) {
 				continue
 			}
 			next := math.Abs(dy) >= 0.8*em && math.Abs(dy) <= 1.8*em && dy*down >= 0
-			if next && r.x0 < c.x1 && r.x1 > c.x0 {
+			if next && r.x0 < c.x1 && pdfLineEnd(runs[i:], c.x0) > c.x0 {
 				down = dy
 				// A value under a value is another row, unless a date broke in two.
 				above := strings.TrimSpace(string(c.drawn[line:]))
@@ -90,6 +91,21 @@ func (d *pdfDrawn) collect(page int, runs []pdfRun) {
 		d.cells = append(d.cells, pdfDrawnCell{pdfCell: pdfCell{x0: r.x0, x1: r.x1}, page: page, top: r.y, bottom: r.y, size: r.size, drawn: []byte(r.text)})
 		prev, line = r, 0
 	}
+}
+
+// pdfLineEnd returns where the text that starts a line ends, or a place beyond enough
+// when it gets that far. Letters are often drawn one at a time, and a line that is
+// centred or set to the right may start to the left of the line above it.
+func pdfLineEnd(runs []pdfRun, enough float64) float64 {
+	end := runs[0].x1
+	for i := 1; i < len(runs) && end <= enough; i++ {
+		r := runs[i]
+		if math.Abs(r.y-runs[0].y) > 0.25*r.size || r.x0 < runs[i-1].x0 || r.x0-end > r.size {
+			break
+		}
+		end = math.Max(end, r.x1)
+	}
+	return end
 }
 
 // rows returns the rows of the table the cells form, starting at its column names,
@@ -192,6 +208,7 @@ func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 	d.notes = append(d.notes, notes...)
 	var out [][]string
 	if corner != nil {
+		d.named = true
 		out = append(out, corner)
 	}
 	whole := false // a cell was drawn whole before going back up to the next
@@ -210,6 +227,8 @@ func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 			if i > 0 {
 				above := rows[at][i-1]
 				whole = whole || math.Abs(above.bottom-above.top) > math.Abs(c.top-above.top)+0.3*c.size
+				lines := c.top - c.bottom // the last cell wraps, and starts higher than the one before
+				whole = whole || (c.top-above.bottom)*lines > 0.3*c.size*math.Abs(lines)
 			}
 		}
 		if at > 0 && !pdfDrawnBelow(rows[at-1], rows[at]) {
@@ -217,7 +236,7 @@ func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 		}
 		out = append(out, row)
 	}
-	if !whole {
+	if !whole && corner == nil {
 		return nil
 	}
 	return out
@@ -396,6 +415,12 @@ func (p *pdfPageNotes) titleRows(page [][]pdfDrawnCell, printed, first bool) int
 			continue
 		}
 		if gap <= 1.4*p.usual {
+			// A title with a date in it that has too few cells to name the columns.
+			if first && len(row) < len(next) && pdfHasDate(row, pdfMonthRe) &&
+				(abovePDFNames(row, page[i+1:], false) || !pdfHoldsValues(page[i+1:i+2]) && narrowerPDFRow(row, page[i+1:])) {
+				n = i + 1
+				break
+			}
 			if first && !namesPDFColumns(row, page[i+1:]) {
 				continue // the first of several lines, when a gap follows
 			}
@@ -409,7 +434,7 @@ func (p *pdfPageNotes) titleRows(page [][]pdfDrawnCell, printed, first bool) int
 			break // the names of the columns, with room below them
 		}
 		if first && len(below) > 1 && abovePDFNames(row, below, gap > 2.5*p.usual) ||
-			first && len(below) > 1 && gap > 1.7*p.usual && !pdfHoldsValues(below) && (pdfHasDate(row, pdfMonthRe) || gap > 2.5*p.usual && pdfHasDate(row, pdfInYearRe) || narrowerPDFRow(row, below)) ||
+			first && len(below) > 1 && gap > 1.7*p.usual && !pdfHoldsValues(below[:1]) && (pdfHasDate(row, pdfMonthRe) || gap > 2.5*p.usual && pdfHasDate(row, pdfInYearRe) || narrowerPDFRow(row, below)) ||
 			p.repeated[pdfRowPlace(row, 0)] && gap > 2.5*p.usual {
 			n = i + 1
 		}
@@ -527,8 +552,8 @@ func abovePDFNames(row []pdfDrawnCell, below [][]pdfDrawnCell, far bool) bool {
 		return false
 	}
 	for _, next := range below[1:minInt(4, len(below))] {
-		if len(next) > len(names) {
-			return false
+		if len(next) > len(names) && !(len(next) == len(names)+1 && names[0].x0 >= next[0].x1 && abovePDFCells(names, next[1:])) {
+			return false // unless the names have an empty corner beside them
 		}
 	}
 	if len(row) < len(names) {

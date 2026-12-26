@@ -35,8 +35,9 @@ var (
 	// "to refresh a.csv" and "update the totals in a.csv", when more must follow.
 	opRefreshRe    = mustCompileLazy(`(?i)(?:^|[.,!?\n]\s*)(?:please\s+)?(?:to\s+)?(?:refresh|update|rebuild|regenerate|recreate|replace|redo|renew|create|build|generate|make|produce|prepare|get|fill|populate|overwrite|write)\s+((?:[\w-]+\s+){0,7}?)["']?$`)
 	opReadsNextRe  = mustCompileLazy(`(?i)^["']?[^\n]*?\b(?:read|reading|open|opening|load|loading|take|taking|filter|filtering|use|using|from)\s+(?:[\w-]+\s+){0,5}?["']?[\w./-]+\.\w+`)
-	opMakesRe      = mustCompileLazy(`(?i)\b(?:refresh|rebuild|regenerate|recreate|redo|renew|create|build|generate|make|produce|fill|populate|overwrite|write)\s+(?:[\w-]+\s+){0,7}?["']?$`)
-	opReadsFirstRe = mustCompileLazy(`(?i)^["']?\s*[,:]\s*(?:(?:please|first)\s+)?(?:read|open|load|take|use)\s+(?:[\w-]+\s+){0,5}?["']?[\w./-]+\.\w+`)
+	opMakesRe      = mustCompileLazy(`(?i)\b(?:refresh|replace|rebuild|regenerate|recreate|redo|renew|create|build|generate|make|produce|fill|populate|overwrite|write)\s+(?:[\w-]+\s+){0,7}?["']?$`)
+	opReadsFirstRe = mustCompileLazy(`(?i)^["']?\s*[,:]\s*(?:(?:please|first)\s+)?(?:read|open|load|take|use|reading|from|using|filter|sort|clean|deduplicate|summari[sz]e|group|total|count|merge|join|combine|convert|format)\s+(?:[\w-]+\s+){0,5}?["']?[\w./-]+\.\w+`)
+	opSavesRe      = mustCompileLazy(`(?i)\b(?:sav|writ|export|stor|output|dump|put|send)\w*\s`)
 	// "to refresh a.csv, merge b.csv and c.csv" and "to rebuild a.csv, sort b.csv".
 	opPurposeRe   = mustCompileLazy(`(?i)(?:^|[.!?\n]\s*)(?:please\s+)?to\s+[a-z]+\s+(?:[\w-]+\s+){0,7}?["']?$`)
 	opWorksNextRe = mustCompileLazy(`(?i)^["']?\s*,\s*(?:please\s+)?(?:sort|filter|clean|deduplicate|remove|summari[sz]e|group|total|keep|format|convert|turn|export|count|rank|order|apply)\s`)
@@ -218,7 +219,8 @@ func namesOutputFirst(text string) bool {
 		if other := text[loc[0]:loc[1]]; other != name && isOfficeSaveTarget(text[:loc[0]], other, text[loc[1]:]) {
 			// "To update a.csv, sort it and save to b.csv" reads a.csv. "To refresh
 			// a.csv, read b.csv and save a report to c.docx" does not.
-			return opMakesRe.MatchString(text[:start]) && opReadsFirstRe.MatchString(text[end:])
+			reads := opReadsFirstRe.FindString(text[end:])
+			return opMakesRe.MatchString(text[:start]) && reads != "" && !opSavesRe.MatchString(reads)
 		}
 	}
 	after := text[end:]

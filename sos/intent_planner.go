@@ -200,6 +200,12 @@ const copyTargetWords = `((?:[a-z][\w-]*\s+){0,8}(?:[a-z][\w-]*:\s+|` + tableFil
 
 const tableFileWords = `(?:files?|spreadsheet|workbook|sheet|document|doc|report|page|table|list|copy|deck|presentation|slides|summary|export|memo|note|log|feed|dashboard|dataset|csv|json|text|pdf|excel|word|html|markdown)`
 
+// "a copy" of files is a table when it goes to a file.
+var (
+	aCopyRe        = mustCompileLazy(`(?i)\b(?:sav\w+|writ\w+|export\w*|stor\w+|keep|put|output)\s+(?:an?|the|one|another)\s+(?:[a-z-]+\s+){0,2}$`)
+	copiedToFileRe = mustCompileLazy(`(?i)^\s*(?:to|into|as)\s+` + copyTargetWords + `["']?[\w./-]+\.[a-z0-9]{1,8}\b`)
+)
+
 var notCopyTargetRe = mustCompileLazy(`(?i)\b(?:folders?|director(?:y|ies)|and|or|then|as|to|into|in|at|from|using|by)\b`)
 
 var fileMoveMentionRe = mustCompileLazy(`(?i)\b(move|rename|copy)\s+(?:(?:the\s+)?(?:file\s+)?["']?([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})["']?(?:\s+file)?|it|them|the\s+(?:file|original))\s+(?:over\s+)?(?:to|into|as)\s+` + copyTargetWords + `["']?([A-Za-z0-9_./-]*)`)
@@ -225,6 +231,9 @@ var (
 func movesFileSet(text string) bool {
 	for _, at := range moveObjectRe.FindAllStringSubmatchIndex(text, -1) {
 		object := text[at[2]:at[3]]
+		if aCopyRe.MatchString(text[:at[0]]) && copiedToFileRe.MatchString(text[at[3]:]) {
+			continue // "merge a.csv and b.csv, and save a copy of both files to c.csv"
+		}
 		if m := moveDataRe.FindStringSubmatchIndex(object); m != nil && !anyFileRe.MatchString(object[m[2]:m[3]]) {
 			if severalFilesRe.MatchString(object[m[2]:]) {
 				return true

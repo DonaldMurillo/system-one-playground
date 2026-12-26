@@ -421,12 +421,13 @@ func decodePDFTables(data []byte) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	tagged := len(rows) > 0 // starts at the column names
-	if !tagged {
+	named := len(rows) > 0 // starts at the column names
+	if !named {
 		rows = tags.drawn.rows()
+		named = tags.drawn.named
 	}
 	if len(rows) < 2 || len(rows) < countPipedPDFLines(lines) {
-		tagged = false
+		named = false
 		if rows, err = pdfTableRows(tags.drawn.withoutNotes(lines), newPDFBudget()); err != nil {
 			return nil, err
 		}
@@ -436,7 +437,7 @@ func decodePDFTables(data []byte) ([]any, error) {
 	}
 
 	hIdx, headers := detectTabularHeaderRow(rows)
-	if tagged {
+	if named {
 		hIdx, headers = detectTabularHeaderRow(rows[:1])
 	}
 	headerSig := strings.ToLower(strings.Join(headers, "|"))

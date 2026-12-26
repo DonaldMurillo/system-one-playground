@@ -534,9 +534,26 @@ func TestEnglishMergeOnALowercaseKey(t *testing.T) {
 			t.Errorf("%s: a second run is %v\n%s", src, err, again)
 		}
 	}
-	src := "To refresh joined.csv, read sales.csv, combine totals by status, and save a report to summary.docx."
-	if again, err := compile(src, "joined.csv"); err == nil && strings.Contains(again, `read "joined.csv"`) {
-		t.Errorf("%s: a second run reads its output\n%s", src, again)
+	for _, src := range []string{
+		"To refresh joined.csv, read sales.csv, combine totals by status, and save a report to summary.docx.",
+		"To replace joined.csv, read sales.csv, combine totals by status, and save a report to summary.docx.",
+		"To refresh joined.csv, filter sales.csv where status is paid, combine totals by status, and save a report to summary.docx.",
+	} {
+		if again, err := compile(src, "joined.csv"); err == nil && strings.Contains(again, `read "joined.csv"`) {
+			t.Errorf("%s: a second run reads its output\n%s", src, again)
+		}
+	}
+	for _, src := range []string{
+		"Merge invoices.csv and accounts.csv on sku, and save a copy of both of them to all.csv.",
+		"Read invoices.csv and accounts.csv, join on sku, and save a copy of both files to all.csv.",
+		"Merge invoices.csv and accounts.csv on sku, and save a copy of the files to a new file called all.csv.",
+	} {
+		if got, err := compile(src); err != nil || !strings.Contains(got, `read "accounts.csv"`) || !strings.Contains(got, `in "all.csv"`) {
+			t.Errorf("%s: %v\n%s", src, err, got)
+		}
+	}
+	if got, err := compile("Save a copy of both files to backup."); err == nil {
+		t.Errorf("a copy of files to a folder:\n%s", got)
 	}
 	for _, src := range []string{
 		"Merge invoices.csv and accounts.csv with notes.txt on sku and save to out.csv.",
