@@ -533,7 +533,7 @@ func TestPDFPlainHeadersAndFooters(t *testing.T) {
 		"company and month": {func(string) []placedText { return pair(50, 350, "Acme Corp", "December 2026") }, nil},
 		"title and page":    {func(p string) []placedText { return pair(50, 350, "Statement", "Page "+p) }, nil},
 		"three titles": {func(string) []placedText {
-			return append(pair(50, 120, "Acme", "Expenses"), placedText{350, 50, "December 2026"})
+			return append(pair(50, 150, "Acme", "Expenses"), placedText{380, 50, "December 2026"})
 		}, nil},
 		"Chrome's": {func(string) []placedText { return pair(40, 250, "12/26/26, 1:00 PM", "Expenses") }, func(p string) []placedText {
 			return pair(700, 500, "https://example.com/report", strings.ReplaceAll(p, " of ", "/"))
@@ -653,6 +653,10 @@ func TestPDFRowsThatLookLikePageNotes(t *testing.T) {
 			"[map[amount:9 status:Open vendor:Acme] map[amount:8 status:Paid vendor:Beta] map[amount:7 status:Paid vendor:Zeta]]"},
 		"a title close above more columns of words": {[][]placedText{above(page(names, "vendor|status|owner", "Acme|Open|Alice", "Beta|Paid|Bob", "Zeta|Paid|Carol"), 62, "Acme Corp|December 2026")},
 			"[map[owner:Alice status:Open vendor:Acme] map[owner:Bob status:Paid vendor:Beta] map[owner:Carol status:Paid vendor:Zeta]]"},
+		"a title one row and a half above words": {[][]placedText{above(page(names, "vendor|status|owner", "Acme|Open|Alice", "Beta|Paid|Bob", "Zeta|Paid|Carol"), 50, "Acme Corp|December 2026")},
+			"[map[owner:Alice status:Open vendor:Acme] map[owner:Bob status:Paid vendor:Beta] map[owner:Carol status:Paid vendor:Zeta]]"},
+		"a month as a name, with room below": {[][]placedText{append(page(80, "vendor|status|December 2026"), page(names+33, "Acme|Open|Free", "Beta|Paid|$8.00", "Zeta|Paid|$7.00")...)},
+			"[map[December 2026:Free status:Open vendor:Acme] map[December 2026:8 status:Paid vendor:Beta] map[December 2026:7 status:Paid vendor:Zeta]]"},
 		"an empty corner, each on one line": {[][]placedText{{{125, 100, "status"}, {355, 100, "amount"}, {0, 133, "North"}, {120, 133, "Open"}, {350, 133, "$2.00"}, {0, 166, "South"}, {120, 166, "Paid"}, {350, 166, "$3.00"}}},
 			"[map[amount:2 status:Open] map[amount:3 status:Paid]]"},
 		"a title above an empty corner": {[][]placedText{above([]placedText{{170, 100, "status"}, {340, 100, "amount"}, {0, 133, "North"}, {170, 133, "Open"}, {340, 133, "$2.00"}, {0, 166, "South"}, {170, 166, "Paid"}, {340, 166, "$3.00"}, {0, 199, "West"}, {170, 199, "Paid"}, {340, 199, "$4.00"}}, 50, "Acme Corp|December 2026")},

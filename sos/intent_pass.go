@@ -1147,7 +1147,7 @@ func (st *intentPassState) matchStraightEnglish(stepID string, n *semNode, mask 
 			dst = fmt.Sprintf("%q", folder+"/"+path.Base(strings.Trim(src, `"`)))
 		} else {
 			m := intentRelocateFileRe.FindStringSubmatch(norm)
-			if notCopyTargetRe.MatchString(m[2]) {
+			if !namesPlainFile(m[2]) {
 				return false
 			}
 			verb, dst = m[1], mask.Strings[1]

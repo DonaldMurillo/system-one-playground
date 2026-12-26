@@ -195,18 +195,65 @@ const (
 )
 
 // copyTargetWords may introduce the name of the file to copy to: "a new Excel workbook
-// called ". The words are captured, because a folder or a second file takes no table.
-const copyTargetWords = `((?:[a-z][\w-]*\s+){0,8}(?:[a-z][\w-]*:\s+|` + tableFileWords + `,\s+)?)`
+// for the team, called ". Numbers among them may be masked. The words are captured,
+// because they may say more than what file it is.
+const copyTargetWords = `((?:[\w$'’&-]+[,:]?\s+){0,16})`
 
 const tableFileWords = `(?:files?|spreadsheet|workbook|sheet|document|doc|report|page|table|list|copy|deck|presentation|slides|summary|export|memo|note|log|feed|dashboard|dataset|csv|json|text|pdf|excel|word|html|markdown)`
 
-// "a copy" of files is a table when it goes to a file.
+// "a copy" of files is a table when it goes to a file, and so is one of files that were
+// joined before.
 var (
-	aCopyRe        = mustCompileLazy(`(?i)\b(?:sav\w+|writ\w+|export\w*|stor\w+|keep|put|output)\s+(?:an?|the|one|another)\s+(?:[a-z-]+\s+){0,2}$`)
+	aCopyRe        = mustCompileLazy(`(?i)\b(?:sav\w+|writ\w+|export\w*|stor\w+|mak\w+|creat\w+|keep|leave|place|put|output)\s+(?:an?|the|one|another)\s+(?:[a-z-]+\s+){0,2}$`)
+	combinesRe     = mustCompileLazy(`(?i)\b(?:merg|join|combin)\w*\s`)
 	copiedToFileRe = mustCompileLazy(`(?i)^\s*(?:to|into|as)\s+` + copyTargetWords + `["']?[\w./-]+\.[a-z0-9]{1,8}\b`)
 )
 
-var notCopyTargetRe = mustCompileLazy(`(?i)\b(?:folders?|director(?:y|ies)|and|or|then|as|to|into|in|at|from|using|by)\b`)
+var (
+	// Words that say no more than which file it is: "a new CSV file called ".
+	plainTargetRe = mustCompileLazy(`(?i)^(?:(?:\$NUM\d+|[a-z0-9])[\w'’-]*\s+){0,8}(?:[a-z][\w-]*:\s+|` + tableFileWords + `,\s+)?$`)
+	moreThanAFile = mustCompileLazy(`(?i)\b(?:folders?|director(?:y|ies)|and|or|then|as|to|into|in|at|from|using|by|per|each|with(?:out)?|only|where|sort\w*|order\w*|rank\w*|group\w*|total\w*|dedup\w*|unique|rows?|records?|columns?)\b`)
+
+	// Words that ask for a folder, another file or another step.
+	targetPlaceRe = mustCompileLazy(`(?i)\b(?:(?:sub)?folders?|director(?:y|ies)|drive|desktop|downloads|or|then)\b|\b(?:reports|backups|archives|exports)\s+(?:as|under)\s|\band\s+$|^(?:(?:the|my|our|your)\s+)?([\w-]+)\s+(?:(?:as|in|at|under)|and\s+(?:an?|the|another))\s`)
+	targetToRe    = mustCompileLazy(`(?i)([\w-]+)\s+(?:to|into)\s`)
+	targetInRe    = mustCompileLazy(`(?i)\b(?:in|at)\s+([\w-]+)`)
+	targetNextRe  = mustCompileLazy(`(?i)(?:,|\band)\s+(?:and\s+)?([\w-]+)(?:\s+(it|them|the|this|that|its)\b)?`)
+	tableFileRe   = mustCompileLazy(`(?i)^` + tableFileWords + `$`)
+	writtenToRe   = mustCompileLazy(`(?i)^(?:letter|memo|note|message|e-?mail|guide|intro\w*|report|update|summary|invoice|brief|handout|extract|one-pager)$`)
+	writtenInRe   = mustCompileLazy(`(?i)^(?:csv|tsv|json|excel|word|pdf|html|markdown|powerpoint|text|plain|landscape|portrait|colou?r|tables?|tabular|english|total|full|detail)$`)
+	otherStepRe   = mustCompileLazy(`(?i)^(?:read|open|load|zip|compress|e-?mail|send|upload|share|delete|remove|archive|print|show|copy|move|rename|back)$`)
+)
+
+// asksForMoreThanACopy reports whether the words between "to" and a file name ask for a
+// folder or another step: "the reports folder as", "a backup and zip it as".
+func asksForMoreThanACopy(words string) bool {
+	if m := targetPlaceRe.FindStringSubmatch(words); m != nil && !tableFileRe.MatchString(m[1]) && !writtenToRe.MatchString(m[1]) {
+		return true
+	}
+	for _, m := range targetToRe.FindAllStringSubmatch(words, -1) {
+		if !writtenToRe.MatchString(m[1]) {
+			return true
+		}
+	}
+	for _, m := range targetInRe.FindAllStringSubmatch(words, -1) {
+		if !writtenInRe.MatchString(m[1]) {
+			return true
+		}
+	}
+	for _, m := range targetNextRe.FindAllStringSubmatch(words, -1) {
+		if verb := strings.ToLower(m[1]); otherStepRe.MatchString(verb) || m[2] != "" && verb != "call" && verb != "name" {
+			return true
+		}
+	}
+	return false
+}
+
+// namesPlainFile reports whether the words before a file name say nothing about what
+// should be in it.
+func namesPlainFile(words string) bool {
+	return plainTargetRe.MatchString(words) && !moreThanAFile.MatchString(words) && !asksForMoreThanACopy(words)
+}
 
 var fileMoveMentionRe = mustCompileLazy(`(?i)\b(move|rename|copy)\s+(?:(?:the\s+)?(?:file\s+)?["']?([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})["']?(?:\s+file)?|it|them|the\s+(?:file|original))\s+(?:over\s+)?(?:to|into|as)\s+` + copyTargetWords + `["']?([A-Za-z0-9_./-]*)`)
 
@@ -231,7 +278,8 @@ var (
 func movesFileSet(text string) bool {
 	for _, at := range moveObjectRe.FindAllStringSubmatchIndex(text, -1) {
 		object := text[at[2]:at[3]]
-		if aCopyRe.MatchString(text[:at[0]]) && copiedToFileRe.MatchString(text[at[3]:]) {
+		if to := copiedToFileRe.FindStringSubmatch(text[at[3]:]); to != nil && !asksForMoreThanACopy(to[1]) &&
+			(aCopyRe.MatchString(text[:at[0]]) || combinesRe.MatchString(text[:at[0]]) && strings.EqualFold(text[at[0]:at[0]+4], "copy")) {
 			continue // "merge a.csv and b.csv, and save a copy of both files to c.csv"
 		}
 		if m := moveDataRe.FindStringSubmatchIndex(object); m != nil && !anyFileRe.MatchString(object[m[2]:m[3]]) {
@@ -279,12 +327,12 @@ var (
 )
 
 func mentionsFileMove(text string) bool {
-	if m := copyThenWorkRe.FindStringSubmatchIndex(text); m != nil && !notCopyTargetRe.MatchString(text[m[2]:m[3]]) && !copyThenSourceRe.MatchString(text[m[1]:]) {
+	if m := copyThenWorkRe.FindStringSubmatchIndex(text); m != nil && !asksForMoreThanACopy(text[m[2]:m[3]]) && !copyThenSourceRe.MatchString(text[m[1]:]) {
 		text = text[m[1]:]
 	}
 	for _, m := range fileMoveMentionRe.FindAllStringSubmatch(text, -1) {
 		dst := strings.TrimRight(m[4], ".")
-		if notCopyTargetRe.MatchString(m[3]) || !strings.EqualFold(m[1], "copy") || filepath.Ext(dst) == "" || m[2] != "" && sameFileExt(m[2], dst) {
+		if asksForMoreThanACopy(m[3]) || !strings.EqualFold(m[1], "copy") || filepath.Ext(dst) == "" || m[2] != "" && sameFileExt(m[2], dst) && namesPlainFile(m[3]) {
 			return true
 		}
 	}

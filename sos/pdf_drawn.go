@@ -414,13 +414,13 @@ func (p *pdfPageNotes) titleRows(page [][]pdfDrawnCell, printed, first bool) int
 			n = i + 1
 			continue
 		}
+		// A title with a date in it that has too few cells to name the columns.
+		if first && len(row) < len(next) && pdfHasDate(row, pdfMonthRe) &&
+			(abovePDFNames(row, page[i+1:], false) || !pdfHoldsValues(page[i+1:i+2]) && narrowerPDFRow(row, page[i+1:])) {
+			n = i + 1
+			break
+		}
 		if gap <= 1.4*p.usual {
-			// A title with a date in it that has too few cells to name the columns.
-			if first && len(row) < len(next) && pdfHasDate(row, pdfMonthRe) &&
-				(abovePDFNames(row, page[i+1:], false) || !pdfHoldsValues(page[i+1:i+2]) && narrowerPDFRow(row, page[i+1:])) {
-				n = i + 1
-				break
-			}
 			if first && !namesPDFColumns(row, page[i+1:]) {
 				continue // the first of several lines, when a gap follows
 			}
@@ -434,7 +434,7 @@ func (p *pdfPageNotes) titleRows(page [][]pdfDrawnCell, printed, first bool) int
 			break // the names of the columns, with room below them
 		}
 		if first && len(below) > 1 && abovePDFNames(row, below, gap > 2.5*p.usual) ||
-			first && len(below) > 1 && gap > 1.7*p.usual && !pdfHoldsValues(below[:1]) && (pdfHasDate(row, pdfMonthRe) || gap > 2.5*p.usual && pdfHasDate(row, pdfInYearRe) || narrowerPDFRow(row, below)) ||
+			first && len(below) > 1 && gap > 1.7*p.usual && !pdfHoldsValues(below[:1]) && !oneOfPDFNames(row, below[0]) && (pdfHasDate(row, pdfMonthRe) || gap > 2.5*p.usual && pdfHasDate(row, pdfInYearRe) || narrowerPDFRow(row, below)) ||
 			p.repeated[pdfRowPlace(row, 0)] && gap > 2.5*p.usual {
 			n = i + 1
 		}
@@ -559,7 +559,21 @@ func abovePDFNames(row []pdfDrawnCell, below [][]pdfDrawnCell, far bool) bool {
 	if len(row) < len(names) {
 		return far || row[0].x0 <= names[0].x1 // or else the names above an empty corner
 	}
-	return far || pdfHasDate(row, pdfMonthRe) || len(row) == len(names) && !abovePDFCells(row, names)
+	return far || pdfHasDate(row, pdfMonthRe) && !oneOfPDFNames(row, names) || len(row) == len(names) && !abovePDFCells(row, names)
+}
+
+// oneOfPDFNames reports whether a row has three cells or more, each starting or ending
+// where its own in the next row does, so that a date in it names a column.
+func oneOfPDFNames(row, next []pdfDrawnCell) bool {
+	if len(row) < 3 || len(row) != len(next) {
+		return false
+	}
+	for i, c := range row {
+		if math.Abs(c.x0-next[i].x0) > 1 && math.Abs(c.x1-next[i].x1) > 1 {
+			return false
+		}
+	}
+	return true
 }
 
 // abovePDFCells reports whether each cell of a row stands above the cell of the same

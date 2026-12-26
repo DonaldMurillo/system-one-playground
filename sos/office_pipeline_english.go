@@ -9,7 +9,7 @@ import (
 )
 
 // opNewFileWords may introduce an output: "a CSV file called ", "the report ".
-const opNewFileWords = `(?:(?:an?|the|another)\s+)?(?:new\s+)?(?:(?:[a-z]+\s+){0,3}(?:called|named|titled)\s+|(?:[a-z]+\s+){0,2}(?:file|spreadsheet|workbook|sheet|document|report|deck|presentation|copy|csv|json|excel|pdf|word|html|markdown)\s+)?`
+const opNewFileWords = `(?:(?:an?|the|another)\s+)?(?:new\s+)?(?:(?:[\w'’-]+\s+){0,3}(?:called|named|titled)\s+|(?:[\w'’-]+\s+){0,2}(?:file|spreadsheet|workbook|sheet|document|report|deck|presentation|copy|csv|json|excel|pdf|word|html|markdown)\s+)?`
 
 var (
 	opFileMentionRe = mustCompileLazy(`(?i)((?:\.{0,2}/|\b)[A-Za-z0-9_.-][A-Za-z0-9_./-]*\.(?:csv|tsv|xlsx|json|jsonl|html|htm|docx|pptx|pdf|eml|mbox|ics|txt|md))\b`)
@@ -18,14 +18,14 @@ var (
 	opSaveTargetRe  = mustCompileLazy(`(?i)\b(sav(?:e|es|ed|ing)|export(?:s|ed|ing)?|writ(?:e|es|ing|ten)|output|convert|turn|put|stored?|dump(?:ed)?|send)\b((?:[^.!?\n]|\.\w)*?)\b(to|as|into|in)\s+(?:` + opNewFileWords + `["']?[\w./-]+\.\w+["']?\s*(?:,\s*(?:and\s+)?|and\s+(?:to\s+)?))*` + opNewFileWords + `["']?$`)
 	opSavedThingRe  = mustCompileLazy(`(?i)^\s*(?:(?:it|them|this|that|these|those|everything|(?:the\s+)?(?:results?|output))\s*)?$`)
 	opComparisonRe  = mustCompileLazy(`(?i)\b(?:compar\w*|against|versus|vs|match\w*|join\w*|merg\w*|link\w*|relat\w*|map\w*|add\w*|append\w*|next)\b`)
-	opLaterTargetRe = mustCompileLazy(`(?i)\b(?:(?:to|as|into|in|called|named)\s+|(?:to|as|into)\s+(?:(?:[a-z][\w-]*\s+){0,6}(?:called|named|titled)|(?:[a-z][\w-]*\s+){0,4}` + tableFileWords + `[,:]?|both)\s+)["']?[\w./-]+\.\w+`)
+	opLaterTargetRe = mustCompileLazy(`(?i)\b(?:(?:to|as|into|in|called|named)\s+|(?:to|as|into)\s+(?:(?:[a-z0-9][\w'’-]*\s+){0,6}(?:called|named|titled)|(?:[a-z0-9][\w'’-]*\s+){0,4}` + tableFileWords + `[,:]?|both)\s+)["']?[\w./-]+\.\w+`)
 	opThenTargetRe  = mustCompileLazy(`(?i)^["']?\s+(?:to|as|into)\s`)
 	opThenFileRe    = mustCompileLazy(`(?i)^["']?\s+(?:to|as|into)\s+(?:[\w-]+\s+){0,6}?["']?[\w./-]+\.\w+`)
-	opAndTargetRe   = mustCompileLazy(`(?i)^["']?\s*,?\s+and\s+(?:also\s+)?(?:(?:(?:save|export|write|output|store|put|send)\s+(?:[a-z]+\s+){0,4}?)?(?:to|as|into)\s|(?:an?|another)\s+(?:[a-z]+\s+){0,3}(?:called|named|titled)\s)`)
+	opAndTargetRe   = mustCompileLazy(`(?i)^["']?\s*,?\s+and\s+(?:also\s+)?(?:(?:(?:save|export|write|output|store|put|send)\s+(?:[a-z]+\s+){0,4}?)?(?:to|as|into)\s|(?:an?|another)\s+(?:[\w'’-]+\s+){0,3}(?:called|named|titled)\s)`)
 	// "the filtered rows" or "a summary": what earlier steps left, not rows a
 	// file holds.
 	opKeptRowsRe    = mustCompileLazy(`(?i)^\s*(?:(?:(?:all|the|these|those)\s+)*(?:filtered|sorted|remaining|kept|cleaned|resulting|combined|merged|updated|final|grouped)\s+[a-z]+(?:\s+[a-z]+)?|an?\s+(?:(?:short|brief|quick|clean|new)\s+)?(?:copy|summary|report))\s*$`)
-	opInNewFileRe   = mustCompileLazy(`(?i)\bin\s+(?:an?|another)\s+(?:[a-z]+\s+){0,3}(?:called|named|titled)\s+(?:["']?[\w./-]+\.\w+["']?\s*(?:,\s*(?:and\s+)?|and\s+(?:to\s+)?)` + opNewFileWords + `)*["']?$`)
+	opInNewFileRe   = mustCompileLazy(`(?i)\bin\s+(?:an?|another)\s+(?:[\w'’-]+\s+){0,3}(?:called|named|titled)\s+(?:["']?[\w./-]+\.\w+["']?\s*(?:,\s*(?:and\s+)?|and\s+(?:to\s+)?)` + opNewFileWords + `)*["']?$`)
 	opNameOutputRe  = mustCompileLazy(`(?i)\b(?:name|call)\s+(?:it|(?:the|this|that)\s+(?:output|result|results|file|new\s+file|report))\s+["']?$`)
 	opSentenceEndRe = mustCompileLazy(`(?i)^["']?(?:\s*(?:,\s*and|,|and)\s+` + opNewFileWords + `["']?[\w./-]+\.\w+["']?)*\s*(?:[.!?](?:\s|$)|$)`)
 	// "write a.csv" and "create a.csv from ...", with nowhere else to write to.
@@ -36,7 +36,9 @@ var (
 	opRefreshRe    = mustCompileLazy(`(?i)(?:^|[.,!?\n]\s*)(?:please\s+)?(?:to\s+)?(?:refresh|update|rebuild|regenerate|recreate|replace|redo|renew|create|build|generate|make|produce|prepare|get|fill|populate|overwrite|write)\s+((?:[\w-]+\s+){0,7}?)["']?$`)
 	opReadsNextRe  = mustCompileLazy(`(?i)^["']?[^\n]*?\b(?:read|reading|open|opening|load|loading|take|taking|filter|filtering|use|using|from)\s+(?:[\w-]+\s+){0,5}?["']?[\w./-]+\.\w+`)
 	opMakesRe      = mustCompileLazy(`(?i)\b(?:refresh|replace|rebuild|regenerate|recreate|redo|renew|create|build|generate|make|produce|fill|populate|overwrite|write)\s+(?:[\w-]+\s+){0,7}?["']?$`)
-	opReadsFirstRe = mustCompileLazy(`(?i)^["']?\s*[,:]\s*(?:(?:please|first)\s+)?(?:read|open|load|take|use|reading|from|using|filter|sort|clean|deduplicate|summari[sz]e|group|total|count|merge|join|combine|convert|format)\s+(?:[\w-]+\s+){0,5}?["']?[\w./-]+\.\w+`)
+	opReadsFirstRe = mustCompileLazy(`(?i)^["']?\s*[,:]\s*(?:(?:please|first)\s+)?(?:read|open|load|take|use|reading|from|using|start(?:ing)?\s+(?:with|from)|filter|sort|clean|deduplicate|summari[sz]e|group|total|count|merge|join|combine|convert|format)\s+(?:[\w-]+\s+){0,5}?["']?[\w./-]+\.\w+`)
+	opWorksFirstRe = mustCompileLazy(`(?i)^["']?\s*[,:]\s*(?:(?:please|first)\s+)?[a-z]+\s+((?:[\w-]+\s+){0,7}?)(?:from|in|of)\s+(?:[\w-]+\s+){0,3}?["']?[\w./-]+\.\w+`)
+	opOnOutputRe   = mustCompileLazy(`(?i)\b(?:it|its|them|this|that|these|with|to|as|into|against|and|then)\b`)
 	opSavesRe      = mustCompileLazy(`(?i)\b(?:sav|writ|export|stor|output|dump|put|send)\w*\s`)
 	// "to refresh a.csv, merge b.csv and c.csv" and "to rebuild a.csv, sort b.csv".
 	opPurposeRe   = mustCompileLazy(`(?i)(?:^|[.!?\n]\s*)(?:please\s+)?to\s+[a-z]+\s+(?:[\w-]+\s+){0,7}?["']?$`)
@@ -220,6 +222,9 @@ func namesOutputFirst(text string) bool {
 			// "To update a.csv, sort it and save to b.csv" reads a.csv. "To refresh
 			// a.csv, read b.csv and save a report to c.docx" does not.
 			reads := opReadsFirstRe.FindString(text[end:])
+			if m := opWorksFirstRe.FindStringSubmatch(text[end:]); reads == "" && m != nil && !opOnOutputRe.MatchString(m[1]) {
+				reads = m[0] // "remove the open rows from b.csv"
+			}
 			return opMakesRe.MatchString(text[:start]) && reads != "" && !opSavesRe.MatchString(reads)
 		}
 	}

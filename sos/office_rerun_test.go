@@ -426,6 +426,19 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 		"Copy sales.csv to a new Excel file out.xlsx.":                                                  `in "out.xlsx"`,
 		"Copy sales.csv to a Word report called out.docx.":                                              `in "out.docx"`,
 		"Copy sales.csv to an HTML report called out.html.":                                             `in "out.html"`,
+		"Copy sales.csv to a Q4 2026 report called out.pdf.":                                            `in "out.pdf"`,
+		"Copy sales.csv to today's report called out.docx.":                                             `in "out.docx"`,
+		"Copy sales.csv to a summary by status called out.docx.":                                        `in "out.docx"`,
+		"Copy sales.csv to a summary by status called out.csv.":                                         `save `,
+		"Copy sales.csv to a summary saved as out.docx.":                                                `in "out.docx"`,
+		"Copy sales.csv to a report in Word called out.docx.":                                           `in "out.docx"`,
+		"Copy sales.csv to a clean and simple report called out.pdf.":                                   `in "out.pdf"`,
+		"Copy sales.csv to a PDF report at out.pdf.":                                                    `in "out.pdf"`,
+		"Copy sales.csv to a one-page summary for Dana and Lee, called out.pdf.":                        `in "out.pdf"`,
+		"Copy sales.csv to the team's dashboard with a chart and call it out.html.":                     `in "out.html"`,
+		"Copy sales.csv to a copy sorted by amount called out.csv.":                                     `sort sales by amount`,
+		"Copy sales.csv to a 2026 file called out.csv.":                                                 `copy file "sales.csv" to "out.csv"`,
+		"Write sales.csv, sorted by amount, to a 2026 spreadsheet out.xlsx.":                            `in "out.xlsx"`,
 		"Copy sales.csv to a PowerPoint deck called out.pptx.":                                          `in "out.pptx"`,
 		"Copy sales.csv to a nicely formatted quarterly summary called out.docx.":                       `in "out.docx"`,
 		"Copy sales.csv to a web page called out.html.":                                                 `in "out.html"`,
@@ -546,7 +559,10 @@ func TestEnglishMergeOnALowercaseKey(t *testing.T) {
 	for _, src := range []string{
 		"Merge invoices.csv and accounts.csv on sku, and save a copy of both of them to all.csv.",
 		"Read invoices.csv and accounts.csv, join on sku, and save a copy of both files to all.csv.",
+		"Read invoices.csv and accounts.csv, join on sku, and save a copy of both files to a 2026 file called all.csv.",
+		"Read invoices.csv and accounts.csv, join on sku, and make a copy of both files to all.csv.",
 		"Merge invoices.csv and accounts.csv on sku, and save a copy of the files to a new file called all.csv.",
+		"Merge invoices.csv and accounts.csv on sku, and copy both files to a report for the team called all.csv.",
 	} {
 		if got, err := compile(src); err != nil || !strings.Contains(got, `read "accounts.csv"`) || !strings.Contains(got, `in "all.csv"`) {
 			t.Errorf("%s: %v\n%s", src, err, got)
