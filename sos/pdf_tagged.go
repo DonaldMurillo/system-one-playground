@@ -479,7 +479,7 @@ func (n *pdfTagNames) add(column int, c *pdfTagCell, text string, budget *pdfBud
 	for len(n.parts) <= column && budget.spend(pdfCellCost) {
 		n.parts = append(n.parts, "")
 	}
-	if budget.spend(len(text)) && budget.spend(len(n.parts[column])) {
+	if n.parts[column] != text && budget.spend(len(text)) && budget.spend(len(n.parts[column])) {
 		n.parts[column] = joinWrappedPDFText(n.parts[column], text)
 	}
 }
@@ -487,8 +487,15 @@ func (n *pdfTagNames) add(column int, c *pdfTagCell, text string, budget *pdfBud
 // list returns the names, given the last row of headings.
 func (n *pdfTagNames) list(last []string) []string {
 	out := append([]string(nil), last...)
+	stacked := n.grouped // every text goes on with one above it: "First" over "Name"
+	for i := 0; !stacked && i < len(out); i++ {
+		if out[i] != "" && (i >= len(n.parts) || n.parts[i] == "" || n.parts[i] == out[i]) {
+			break
+		}
+		stacked = i == len(out)-1
+	}
 	for i, text := range n.parts {
-		if text != "" && i < len(out) && (n.grouped || out[i] == "" || out[i][0] == '(') {
+		if text != "" && i < len(out) && (stacked || out[i] == "" || out[i][0] == '(') {
 			out[i] = text
 		}
 	}
@@ -542,6 +549,8 @@ type pdfTagLayout struct {
 	columns []pdfCell   // as far as rows without missing or wide cells show
 	free    []int       // used again for each row
 	open    []pdfCell
+	after   []float64 // where a column can start and must end, from those around it
+	before  []float64
 	simple  []bool // rows whose cells fill one column each
 }
 
@@ -609,7 +618,11 @@ func (l *pdfTagLayout) places(n int, tagged []*pdfTagCell, spans map[int]pdfTagS
 					from = append(from, pdfCell{x0: columns[at].x0, x1: columns[at+cols-1].x1})
 				}
 			}
-			next += nearestPDFColumn(from, c)
+			at := nearestPDFColumn(from, c)
+			if cols == 1 && math.Min(from[at].x1, c.x1) <= math.Max(from[at].x0, c.x0) {
+				at = l.gap(free[next:last+1], c, at)
+			}
+			next += at
 			if budget.over {
 				return nil
 			}
@@ -619,6 +632,31 @@ func (l *pdfTagLayout) places(n int, tagged []*pdfTagCell, spans map[int]pdfTagS
 		left -= cols
 	}
 	return out
+}
+
+// gap returns which of the columns c stands in when that is one without any text,
+// whose place shows only from the columns around it.
+func (l *pdfTagLayout) gap(columns []int, c pdfCell, nearest int) int {
+	if l.after == nil {
+		l.after, l.before = make([]float64, len(l.columns)), make([]float64, len(l.columns))
+		left, right := math.Inf(-1), math.Inf(1)
+		for i, column := range l.columns {
+			if l.after[i] = left; column.x1 > left {
+				left = column.x1
+			}
+		}
+		for i := len(l.columns) - 1; i >= 0; i-- {
+			if l.before[i] = right; l.columns[i].x0 < right {
+				right = l.columns[i].x0
+			}
+		}
+	}
+	for i, at := range columns {
+		if math.IsInf(l.columns[at].x0, 1) && c.x0 >= l.after[at] && c.x1 <= l.before[at] {
+			return i
+		}
+	}
+	return nearest
 }
 
 // tableRows returns the rows of the document's main table, starting at its column

@@ -418,12 +418,17 @@ func TestPDFLinesNearATableDrawnCellByCell(t *testing.T) {
 func TestPDFPageNumbersBesideATable(t *testing.T) {
 	names := func(y int) []placedText { return []placedText{{0, y, "vendor"}, {250, y, "amount"}} }
 	for name, notes := range map[string][3][]placedText{
-		"beside other text":     {nil, {{0, 700, "Confidential"}, {250, 700, "Page 1 of 2"}}, {{0, 700, "Confidential"}, {250, 700, "Page 2 of 2"}}},
-		"as Chrome writes them": {nil, {{0, 210, "1/2"}}, {{0, 165, "2/2"}}},
-		"below account details": {{{0, 50, "Account: 12345"}, {250, 50, "Date: 2026-12-01"}}, {{0, 210, "Page 1 of 2"}}, {{0, 165, "Page 2 of 2"}}},
+		"beside other text":            {nil, {{0, 700, "Confidential"}, {250, 700, "Page 1 of 2"}}, {{0, 700, "Confidential"}, {250, 700, "Page 2 of 2"}}},
+		"as Chrome writes them":        {nil, {{0, 210, "1/2"}}, {{0, 165, "2/2"}}},
+		"below account details, twice": {{{0, 50, "Account: 12345"}, {250, 50, "Date: 2026-12-01"}}, {{0, 210, "Page 1 of 2"}}, {{0, 165, "Page 2 of 2"}}},
+		"below account details":        {{{0, 50, "Account: 12345"}, {250, 50, "Date: 2026-12-01"}}, {{0, 210, "Page 1 of 2"}}, {{0, 165, "Page 2 of 2"}}},
 	} {
 		first := append(append(notes[0], names(100)...), placedText{0, 125, "Figment Design"}, placedText{0, 141, "Tools Ltd"}, placedText{250, 133, "$9.00"}, placedText{0, 175, "Harbor"}, placedText{250, 175, "$8.00"})
-		second := append([]placedText{{0, 65, "Statement"}}, append(names(100), placedText{0, 133, "Zeta"}, placedText{250, 133, "$7.00"})...)
+		above := []placedText{{0, 65, "Statement"}}
+		if name == "below account details, twice" {
+			above = notes[0]
+		}
+		second := append(append([]placedText(nil), above...), append(names(100), placedText{0, 133, "Zeta"}, placedText{250, 133, "$7.00"})...)
 		rows, err := decodePDFTables(pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 4 0 R] >>", "<< /Type /Page /Contents 5 0 R >>", "<< /Type /Page /Contents 6 0 R >>",
 			pdfStream("", skiaPage(append(first, notes[1]...)...)), pdfStream("", skiaPage(append(second, notes[2]...)...))))
 		if got := fmt.Sprint(rows); err != nil || got != "[map[amount:9 vendor:Figment Design Tools Ltd] map[amount:8 vendor:Harbor] map[amount:7 vendor:Zeta]]" {

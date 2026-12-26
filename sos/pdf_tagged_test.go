@@ -189,6 +189,9 @@ func TestPDFTagsWithHeadingsOverSeveralColumnsAndRows(t *testing.T) {
 			"[map[cost (net):1 date:2026-12-01 total (USD):2] map[cost (net):3 date:2026-12-02 total (USD):4]]"},
 		"one unit in a row of its own": {[][]taggedCell{names, th(1, "", "", "(USD)"), first, names, th(1, "", "", "(USD)"), second},
 			"[map[amount (USD):9 date:2026-12-01 vendor:Harbor] map[amount (USD):8 date:2026-12-02 vendor:Zeta]]"},
+		"names of two words, one above the other": {[][]taggedCell{th(0, "First", "Last", "Total"), th(1, "Name", "Name", "Amount"), td(2, "Ann", "Lee", "$1")},
+			"[map[First Name:Ann Last Name:Lee Total Amount:1]]"},
+		"names below two loose words": {[][]taggedCell{th(0, "Report", "", "2026"), names, first, second}, want},
 		"names below a group left out": {[][]taggedCell{th(0, "item|/RowSpan 2", "amount|/ColSpan 2"), th(1, "-", "net"), td(2, "Rent", "$1", "$2"), td(3, "Power", "$3", "$4")},
 			"[map[amount:2 item:Rent net:1] map[amount:4 item:Power net:3]]"},
 		"title of plain cells again": {[][]taggedCell{td(0, "Expenses|/ColSpan 3"), names, first, td(0, "Expenses|/ColSpan 3"), names, second}, want},
@@ -220,6 +223,9 @@ func TestPDFTagsWithEmptyCellsAmongLongOnes(t *testing.T) {
 		"below an empty cell": {[][]taggedCell{taggedRow("TH", 0, "date|/RowSpan 2", "note|/RowSpan 2", "vendor|/RowSpan 2", "cost"), taggedRow("TH", 1, "-", "-", "-", "total"),
 			td(2, "2026-12-01", "", "Harbor", "x"), td(3, "2026-12-02", "Rush", "Zeta", "y"), td(4, "2026-12-03", "-", "Acme", "z")},
 			"[map[cost total:x date:2026-12-01 note: vendor:Harbor] map[cost total:y date:2026-12-02 note:Rush vendor:Zeta] map[cost total:z date:2026-12-03 note: vendor:Acme]]"},
+		"beside a column with no name or text": {[][]taggedCell{taggedRow("TH", 0, "date", "", "vendor", "cost"), td(1, "Dec 1", "", "Harbor", "x"), td(2, "Dec 2", "*", "-", "z")},
+			"[map[cost:x date:Dec 1 vendor:Harbor] map[cost:z date:Dec 2 vendor:]]"},
+		"in every row": {[][]taggedCell{taggedRow("TH", 0, "", "2025", "2026"), td(1, "Rent", "$1", "-"), td(2, "Power", "-", "$4")}, "[map[2025:1 2026:] map[2025: 2026:4]]"},
 		"below an empty name": {[][]taggedCell{taggedRow("TH", 0, "date", "", "vendor", "cost"), td(1, "Dec 1", "*", "Harbor", "x"), td(2, "2026-12-03", "-", "Acme", "z")},
 			"[map[cost:x date:Dec 1 vendor:Harbor] map[cost:z date:2026-12-03 vendor:Acme]]"},
 	} {
@@ -358,7 +364,7 @@ func TestPDFMacRomanText(t *testing.T) {
 // "É’" in Windows Latin-1 is the UTF-8 of another letter.
 func TestPDFWindowsQuotesAfterCapitals(t *testing.T) {
 	font := "/Font << /F1 << /Type /Font /Subtype /TrueType /Encoding /WinAnsiEncoding >> >>"
-	for text, want := range map[string]string{"NESTL\\311\\222s CAF\\311\\227Open": "NESTLÉ’s CAFÉ—Open", "Café – 5 €": "Café – 5 €"} {
+	for text, want := range map[string]string{"NESTL\\311\\222s CAF\\311\\227Open": "NESTLÉ’s CAFÉ—Open", "Café – 5 €": "Café – 5 €", "IRM\\303\\222S \\302\\222": "IRMÃ’S Â’"} {
 		if got, err := decodePDF(onePagePDF("BT /F1 12 Tf 50 700 Td ("+text+") Tj ET", font)); err != nil || got != want {
 			t.Errorf("got %q, %v", got, err)
 		}

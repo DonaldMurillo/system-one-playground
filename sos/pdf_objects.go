@@ -630,7 +630,7 @@ func pdfMacRoman(c byte) rune {
 // Windows form of it. In that, a capital and a quote or dash can look like UTF-8
 // for a letter Windows Latin-1 does not have.
 func pdfLatinText(s string, windows bool) string {
-	foreign := func(r rune) bool { return r > 0xFF && r < 0x800 }
+	foreign := func(r rune) bool { return r >= 0x80 && r < 0xA0 || r > 0xFF && r < 0x800 }
 	if utf8.ValidString(s) && !(windows && strings.ContainsFunc(s, foreign)) {
 		return s
 	}

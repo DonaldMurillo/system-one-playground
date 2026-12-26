@@ -213,13 +213,16 @@ func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) [][]pdfDrawnCell {
 		}
 		return len(note) < width && pdfDrawnGap(note, row) > most
 	}
+	same := func(a, b []pdfDrawnCell) bool {
+		equal := len(a) == width && len(b) == width
+		for i := 0; equal && i < width; i++ {
+			equal = a[i].text == b[i].text
+		}
+		return equal
+	}
 	names := func(row []pdfDrawnCell) bool { // one of the first rows again
 		for _, first := range rows[:minInt(4, len(rows))] {
-			same := len(row) == width && len(first) == width
-			for i := 0; same && i < width; i++ {
-				same = row[i].text == first[i].text
-			}
-			if same {
+			if same(row, first) {
 				return true
 			}
 		}
@@ -237,6 +240,9 @@ func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) [][]pdfDrawnCell {
 		}
 		if len(page) > 1 && isPDFPageNumber(page[0]) {
 			page = page[1:]
+		}
+		if from > 0 && len(page) > 1 && same(page[0], rows[0]) && same(page[1], rows[1]) {
+			page = page[1:] // what stands above the names is written again too
 		}
 		// Nothing of the table comes before its names on a page.
 		for i := 0; i < minInt(4, len(page)) && len(page[i]) < width; i++ {
