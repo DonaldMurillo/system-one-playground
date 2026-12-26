@@ -43,48 +43,48 @@ func resolutionCacheDisabled() bool {
 	return v == "1" || v == "true" || v == "yes"
 }
 
-func resolutionCachePath(source string, policy sosconfig.Effective, model string) (string, error) {
+// resolutionCachePath names the cache entry for one compilation. It must be
+// computed before the script runs, since running can change the files that the
+// fingerprint describes. An empty path means caching is off.
+func resolutionCachePath(program *sos.Program, policy sosconfig.Effective, model, dir string) string {
+	if resolutionCacheDisabled() || policy.Interpretation == "canonical" {
+		return ""
+	}
 	base, err := os.UserCacheDir()
 	if err != nil {
-		return "", err
+		return ""
 	}
-	keyInput := fmt.Sprintf("%s\x00%s\x00%s\x00%s", source, policy.Interpretation, policy.Runtime, model)
+	keyInput := strings.Join([]string{
+		program.Source, policy.Interpretation, policy.Runtime, model,
+		sos.ResolutionFingerprint(program.Source, program.Modules, dir),
+	}, "\x00")
 	sum := sha256.Sum256([]byte(keyInput))
-	name := hex.EncodeToString(sum[:16]) + ".json"
-	return filepath.Join(base, "sysonescript", "resolutions", name), nil
+	return filepath.Join(base, "sysonescript", "resolutions", hex.EncodeToString(sum[:16])+".json")
 }
 
-// loadCachedResolution returns a previously verified *sos.Analysis for this
-// exact source + policy + model combination so repeat `sos run` calls replay in
-// ~20 ms / 15 MB RAM without reloading a local GGUF model.
-func loadCachedResolution(source string, policy sosconfig.Effective, model string) *sos.Analysis {
-	if resolutionCacheDisabled() || policy.Interpretation == "canonical" {
+// loadCachedResolution returns a previously verified *sos.Analysis so repeat
+// `sos run` calls replay in ~20 ms / 15 MB RAM without reloading a local GGUF
+// model.
+func loadCachedResolution(path string) *sos.Analysis {
+	if path == "" {
 		return nil
 	}
-	p, err := resolutionCachePath(source, policy, model)
-	if err != nil {
-		return nil
-	}
-	saved, err := loadResolution(p)
+	saved, err := loadResolution(path)
 	if err != nil {
 		return nil
 	}
 	return saved
 }
 
-func storeCachedResolution(source string, policy sosconfig.Effective, model string, analysis *sos.Analysis) {
-	if resolutionCacheDisabled() || policy.Interpretation == "canonical" || analysis == nil {
+func storeCachedResolution(path string, analysis *sos.Analysis) {
+	if path == "" || analysis == nil {
 		return
 	}
 	if analysis.Canonical == "" || len(analysis.Diagnostics) > 0 || len(analysis.Decisions) == 0 {
 		return
 	}
-	p, err := resolutionCachePath(source, policy, model)
-	if err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return
-	}
-	_ = saveResolution(p, analysis)
+	_ = saveResolution(path, analysis)
 }

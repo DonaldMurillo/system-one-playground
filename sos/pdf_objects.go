@@ -1,0 +1,543 @@
+package sos
+
+import (
+	"bytes"
+	"strconv"
+	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
+)
+
+// pdfDoc is a read-only index of a PDF's objects: enough to walk the page tree
+// and find each page's content streams and fonts.
+type pdfDoc struct {
+	objs map[int]pdfObj
+}
+
+type pdfObj struct {
+	body   string // dictionary or value text
+	stream []byte // raw stream bytes, nil when the object has none
+}
+
+type pdfFont struct {
+	cmap     map[string]string // hex code -> text, from ToUnicode
+	codeLen  int               // bytes per character code
+	widths   map[int]float64   // code -> advance in ems
+	defWidth float64           // advance in ems for codes missing from widths
+	guess    bool              // the PDF does not say which font applies
+}
+
+type pdfPage struct {
+	content   []byte
+	resources string
+}
+
+var (
+	pdfRefRe  = mustCompileLazy(`^\s*(\d{1,10})\s+\d{1,5}\s+R\b`)
+	pdfRefsRe = mustCompileLazy(`(\d{1,10})\s+\d{1,5}\s+R\b`)
+)
+
+// pdfLigatures spells out joined letters, so "Of\ufb01ce" matches "Office".
+var pdfLigatures = strings.NewReplacer(
+	"\ufb00", "ff", "\ufb01", "fi", "\ufb02", "fl", "\ufb03", "ffi", "\ufb04", "ffl", "\ufb05", "st", "\ufb06", "st",
+)
+
+const pdfMaxDepth = 32
+
+func parsePDFDoc(data []byte) *pdfDoc {
+	d := &pdfDoc{objs: map[int]pdfObj{}}
+	for pos := 0; ; {
+		i := bytes.Index(data[pos:], []byte("obj"))
+		if i < 0 {
+			break
+		}
+		at := pos + i
+		num, ok := pdfObjectNumberBefore(data, at)
+		if !ok {
+			pos = at + len("obj")
+			continue
+		}
+		body, stream, next := splitPDFObject(data, at+len("obj"))
+		d.objs[num] = pdfObj{body: body, stream: stream}
+		pos = next
+	}
+	// Object streams hold further dictionaries (PDF 1.5+).
+	for _, o := range d.objs {
+		if o.stream != nil && pdfName(pdfDictValue(o.body, "Type")) == "ObjStm" {
+			d.expandObjectStream(o)
+		}
+	}
+	return d
+}
+
+// pdfObjectNumberBefore reads N from the "N G " that precedes "obj" at offset at.
+func pdfObjectNumberBefore(data []byte, at int) (int, bool) {
+	i := at
+	field := func() string {
+		for i > 0 && data[i-1] <= ' ' {
+			i--
+		}
+		end := i
+		for i > 0 && data[i-1] >= '0' && data[i-1] <= '9' {
+			i--
+		}
+		return string(data[i:end])
+	}
+	gen := field()
+	if gen == "" || i == 0 || data[i-1] > ' ' {
+		return 0, false
+	}
+	num, err := strconv.Atoi(field())
+	return num, err == nil
+}
+
+// splitPDFObject reads one object body starting right after "obj".
+func splitPDFObject(data []byte, start int) (string, []byte, int) {
+	end := len(data)
+	if i := bytes.Index(data[start:], []byte("endobj")); i >= 0 {
+		end = start + i
+	}
+	if i := bytes.Index(data[start:end], []byte("stream")); i >= 0 {
+		dictEnd := start + i
+		from := dictEnd + len("stream")
+		if from < len(data) && data[from] == '\r' {
+			from++
+		}
+		if from < len(data) && data[from] == '\n' {
+			from++
+			if j := bytes.Index(data[from:], []byte("endstream")); j >= 0 {
+				// "endobj" can occur inside binary data, so trust endstream.
+				raw := bytes.TrimSuffix(data[from:from+j], []byte("\n"))
+				raw = bytes.TrimSuffix(raw, []byte("\r"))
+				return string(data[start:dictEnd]), raw, from + j + len("endstream")
+			}
+		}
+	}
+	return string(data[start:end]), nil, end
+}
+
+func (o pdfObj) decoded() []byte {
+	if strings.Contains(o.body, "FlateDecode") {
+		if out, err := inflatePDFStream(o.stream); err == nil {
+			return out
+		}
+	}
+	return o.stream
+}
+
+func (d *pdfDoc) expandObjectStream(o pdfObj) {
+	raw := string(o.decoded())
+	count, _ := strconv.Atoi(strings.TrimSpace(d.resolve(pdfDictValue(o.body, "N"))))
+	first, _ := strconv.Atoi(strings.TrimSpace(d.resolve(pdfDictValue(o.body, "First"))))
+	if first <= 0 || first > len(raw) {
+		return
+	}
+	header := strings.Fields(raw[:first])
+	if count > len(header)/2 {
+		count = len(header) / 2
+	}
+	for i := 0; i < count; i++ {
+		num, err1 := strconv.Atoi(header[2*i])
+		off, err2 := strconv.Atoi(header[2*i+1])
+		if err1 != nil || err2 != nil || off < 0 || first+off > len(raw) {
+			continue
+		}
+		if _, exists := d.objs[num]; exists {
+			continue
+		}
+		end := len(raw)
+		if i+1 < count {
+			if n, err := strconv.Atoi(header[2*i+3]); err == nil && n >= off && first+n <= len(raw) {
+				end = first + n
+			}
+		}
+		d.objs[num] = pdfObj{body: raw[first+off : end]}
+	}
+}
+
+// resolve follows an indirect reference to the text of the object it names.
+func (d *pdfDoc) resolve(v string) string {
+	for i := 0; i < pdfMaxDepth; i++ {
+		m := pdfRefRe.FindStringSubmatch(v)
+		if m == nil {
+			return v
+		}
+		num, _ := strconv.Atoi(m[1])
+		v = d.objs[num].body
+	}
+	return ""
+}
+
+func (d *pdfDoc) object(v string) (pdfObj, bool) {
+	m := pdfRefRe.FindStringSubmatch(v)
+	if m == nil {
+		return pdfObj{}, false
+	}
+	num, _ := strconv.Atoi(m[1])
+	o, ok := d.objs[num]
+	return o, ok
+}
+
+// pages returns the document's pages in reading order.
+func (d *pdfDoc) pages() []pdfPage {
+	var out []pdfPage
+	seen := map[int]bool{}
+	var walk func(num int, inherited string, depth int)
+	walk = func(num int, inherited string, depth int) {
+		if seen[num] || depth > pdfMaxDepth {
+			return
+		}
+		seen[num] = true
+		body := d.objs[num].body
+		if r := pdfDictValue(body, "Resources"); r != "" {
+			inherited = r
+		}
+		if pdfName(pdfDictValue(body, "Type")) == "Pages" {
+			for _, m := range pdfRefsRe.FindAllStringSubmatch(d.resolve(pdfDictValue(body, "Kids")), -1) {
+				kid, _ := strconv.Atoi(m[1])
+				walk(kid, inherited, depth+1)
+			}
+			return
+		}
+		contents := pdfDictValue(body, "Contents")
+		if o, ok := d.object(contents); ok && o.stream == nil {
+			contents = o.body // an indirect array of streams
+		}
+		var buf bytes.Buffer
+		for _, m := range pdfRefsRe.FindAllStringSubmatch(contents, -1) {
+			ref, _ := strconv.Atoi(m[1])
+			buf.Write(d.objs[ref].decoded())
+			buf.WriteByte('\n')
+		}
+		out = append(out, pdfPage{content: buf.Bytes(), resources: d.resolve(inherited)})
+	}
+	for _, o := range d.objs {
+		if pdfName(pdfDictValue(o.body, "Type")) != "Catalog" {
+			continue
+		}
+		if m := pdfRefRe.FindStringSubmatch(pdfDictValue(o.body, "Pages")); m != nil {
+			root, _ := strconv.Atoi(m[1])
+			walk(root, "", 0)
+		}
+	}
+	return out
+}
+
+// fonts loads the fonts a resource dictionary names.
+func (d *pdfDoc) fonts(resources string) map[string]*pdfFont {
+	out := map[string]*pdfFont{}
+	pdfDictEach(d.resolve(pdfDictValue(resources, "Font")), func(name, val string) {
+		out[name] = d.loadFont(d.resolve(val))
+	})
+	return out
+}
+
+func (d *pdfDoc) loadFont(dict string) *pdfFont {
+	f := &pdfFont{cmap: map[string]string{}, codeLen: 1, widths: map[int]float64{}, defWidth: 0.5}
+	if o, ok := d.object(pdfDictValue(dict, "ToUnicode")); ok && o.stream != nil {
+		parsePDFToUnicodeCMap(string(o.decoded()), f.cmap)
+	}
+	if pdfName(pdfDictValue(dict, "Subtype")) == "Type0" {
+		f.codeLen = 2
+		f.defWidth = 1
+		desc := d.resolve(pdfDictValue(dict, "DescendantFonts"))
+		cid := d.resolve(strings.Trim(strings.TrimSpace(desc), "[]"))
+		if dw, err := strconv.ParseFloat(strings.TrimSpace(d.resolve(pdfDictValue(cid, "DW"))), 64); err == nil {
+			f.defWidth = dw / 1000
+		}
+		parsePDFCIDWidths(d.resolve(pdfDictValue(cid, "W")), f.widths)
+		return f
+	}
+	scale := 0.001
+	if pdfName(pdfDictValue(dict, "Subtype")) == "Type3" {
+		if m := pdfNumbers(d.resolve(pdfDictValue(dict, "FontMatrix"))); len(m) == 6 {
+			scale = m[0]
+		}
+	}
+	ws := pdfNumbers(d.resolve(pdfDictValue(dict, "Widths")))
+	if len(ws) == 0 {
+		if strings.Contains(pdfDictValue(dict, "BaseFont"), "Courier") {
+			f.defWidth = 0.6
+		} else {
+			f.widths = pdfHelveticaWidths()
+		}
+		return f
+	}
+	first, _ := strconv.Atoi(strings.TrimSpace(d.resolve(pdfDictValue(dict, "FirstChar"))))
+	for i, w := range ws {
+		f.widths[first+i] = w * scale
+	}
+	return f
+}
+
+// parsePDFCIDWidths reads a /W array: "c [w1 w2 ...]" and "first last w".
+func parsePDFCIDWidths(src string, out map[int]float64) {
+	src = strings.TrimSpace(src)
+	src = strings.TrimSuffix(strings.TrimPrefix(src, "["), "]")
+	src = strings.NewReplacer("[", " [ ", "]", " ] ").Replace(src)
+	var pending []float64
+	inList, code := false, 0
+	for _, tok := range strings.Fields(src) {
+		switch tok {
+		case "[":
+			if len(pending) == 0 {
+				return
+			}
+			inList, code, pending = true, int(pending[len(pending)-1]), nil
+		case "]":
+			inList = false
+		default:
+			v, err := strconv.ParseFloat(tok, 64)
+			if err != nil {
+				return
+			}
+			if inList {
+				out[code] = v / 1000
+				code++
+				continue
+			}
+			pending = append(pending, v)
+			if len(pending) == 3 {
+				first, last := int(pending[0]), int(pending[1])
+				for c := first; c <= last && c-first < 65536; c++ {
+					out[c] = v / 1000
+				}
+				pending = nil
+			}
+		}
+	}
+}
+
+// decode turns the raw bytes of a shown string into text and its advance in
+// text space, given the active size and spacing.
+func (f *pdfFont) decode(raw []byte, size, charSpace, wordSpace float64) (string, float64) {
+	if f.guess {
+		text := f.guessText(raw)
+		adv := 0.0
+		for _, r := range text {
+			w, ok := f.widths[int(r)]
+			if !ok {
+				w = f.defWidth
+			}
+			adv += w*size + charSpace
+		}
+		return text, adv
+	}
+	var b strings.Builder
+	adv := 0.0
+	for i := 0; i < len(raw); i += f.codeLen {
+		code, key := 0, ""
+		if f.codeLen == 2 && i+1 < len(raw) {
+			code = int(raw[i])<<8 | int(raw[i+1])
+			key = pdfHex(raw[i : i+2])
+		} else {
+			code = int(raw[i])
+			key = pdfHex(raw[i : i+1])
+		}
+		w, ok := f.widths[code]
+		if !ok {
+			w = f.defWidth
+		}
+		adv += w*size + charSpace
+		if f.codeLen == 1 && code == ' ' {
+			adv += wordSpace
+		}
+		if s, ok := f.cmap[key]; ok {
+			b.WriteString(pdfLigatures.Replace(s))
+		} else if f.codeLen == 1 {
+			b.WriteByte(byte(code))
+		}
+	}
+	if f.codeLen == 2 && len(f.cmap) == 0 {
+		return decodePDFUTF16(raw), adv
+	}
+	return pdfLatinText(b.String()), adv
+}
+
+// guessText decodes a string whose font is unknown, trying the document's
+// character maps, then UTF-16, then plain bytes.
+func (f *pdfFont) guessText(raw []byte) string {
+	var out strings.Builder
+	mapped := len(f.cmap) > 0
+	for i := 0; i < len(raw) && mapped; {
+		if i+1 < len(raw) {
+			if s, ok := f.cmap[pdfHex(raw[i:i+2])]; ok {
+				out.WriteString(s)
+				i += 2
+				continue
+			}
+		}
+		s, ok := f.cmap[pdfHex(raw[i:i+1])]
+		out.WriteString(s)
+		mapped = ok
+		i++
+	}
+	if mapped {
+		return out.String()
+	}
+	if len(raw) >= 2 && len(raw)%2 == 0 && (raw[0] == 0 || raw[0] == 0xFE && raw[1] == 0xFF) {
+		return decodePDFUTF16(raw)
+	}
+	return pdfLatinText(string(raw))
+}
+
+// decodePDFUTF16 decodes big-endian UTF-16, the form ToUnicode maps use.
+func decodePDFUTF16(raw []byte) string {
+	if len(raw) >= 2 && raw[0] == 0xFE && raw[1] == 0xFF {
+		raw = raw[2:]
+	}
+	units := make([]uint16, 0, len(raw)/2)
+	for i := 0; i+1 < len(raw); i += 2 {
+		units = append(units, uint16(raw[i])<<8|uint16(raw[i+1]))
+	}
+	return string(utf16.Decode(units))
+}
+
+// pdfLatinText keeps valid UTF-8 and reads anything else as Latin-1.
+func pdfLatinText(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		b.WriteRune(rune(s[i]))
+	}
+	return b.String()
+}
+
+func pdfHex(raw []byte) string {
+	const digits = "0123456789ABCDEF"
+	out := make([]byte, 0, 2*len(raw))
+	for _, c := range raw {
+		out = append(out, digits[c>>4], digits[c&15])
+	}
+	return string(out)
+}
+
+func pdfName(v string) string {
+	return strings.TrimPrefix(strings.TrimSpace(v), "/")
+}
+
+func pdfNumbers(v string) []float64 {
+	var out []float64
+	for _, tok := range strings.Fields(strings.Trim(strings.TrimSpace(v), "[]")) {
+		n, err := strconv.ParseFloat(tok, 64)
+		if err != nil {
+			return nil
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// pdfDictValue returns the text of one top-level entry of a dictionary.
+func pdfDictValue(dict, key string) string {
+	found := ""
+	pdfDictEach(dict, func(name, val string) {
+		if name == key && found == "" {
+			found = val
+		}
+	})
+	return found
+}
+
+// pdfDictEach calls fn with each top-level "/Name value" pair of a dictionary.
+func pdfDictEach(dict string, fn func(name, val string)) {
+	i := strings.Index(dict, "<<")
+	if i < 0 {
+		return
+	}
+	i += 2
+	for i < len(dict) {
+		for i < len(dict) && dict[i] != '/' {
+			if strings.HasPrefix(dict[i:], ">>") {
+				return
+			}
+			i++
+		}
+		if i >= len(dict) {
+			return
+		}
+		nameEnd := i + 1
+		for nameEnd < len(dict) && !isPDFDelim(dict[nameEnd]) {
+			nameEnd++
+		}
+		valEnd := skipPDFValue(dict, nameEnd)
+		fn(dict[i+1:nameEnd], strings.TrimSpace(dict[nameEnd:valEnd]))
+		i = valEnd
+	}
+}
+
+func isPDFDelim(c byte) bool {
+	return c <= ' ' || strings.IndexByte("/<>[]()%{}", c) >= 0
+}
+
+// skipPDFValue returns the offset just past the value starting at i.
+func skipPDFValue(s string, i int) int {
+	for i < len(s) && s[i] <= ' ' {
+		i++
+	}
+	if i >= len(s) {
+		return i
+	}
+	switch {
+	case s[i] == '/':
+		i++
+		for i < len(s) && !isPDFDelim(s[i]) {
+			i++
+		}
+		return i
+	case s[i] == '(':
+		_, next := readPDFLiteralString([]byte(s), i)
+		return next
+	case strings.HasPrefix(s[i:], "<<") || s[i] == '[':
+		depth := 0
+		for i < len(s) {
+			switch {
+			case strings.HasPrefix(s[i:], "<<"):
+				depth++
+				i += 2
+			case strings.HasPrefix(s[i:], ">>"):
+				depth--
+				i += 2
+			case s[i] == '[':
+				depth++
+				i++
+			case s[i] == ']':
+				depth--
+				i++
+			case s[i] == '(':
+				_, i = readPDFLiteralString([]byte(s), i)
+			default:
+				i++
+			}
+			if depth <= 0 {
+				return i
+			}
+		}
+		return i
+	}
+	// A number, reference, keyword, or hex string runs to the next name or end.
+	for i < len(s) && s[i] != '/' && !strings.HasPrefix(s[i:], ">>") {
+		i++
+	}
+	return i
+}
+
+// pdfHelveticaWidths are the ASCII advances of the built-in Helvetica font,
+// which PDFs may use without listing widths.
+func pdfHelveticaWidths() map[int]float64 {
+	table := [...]int{
+		278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
+		556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+		1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+		667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+		333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+		556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+	}
+	out := make(map[int]float64, len(table))
+	for i, w := range table {
+		out[32+i] = float64(w) / 1000
+	}
+	return out
+}

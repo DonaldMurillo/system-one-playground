@@ -48,15 +48,81 @@ func (g *IntentGraph) Plan(scan *semanticScan, dir string) {
 		g.planGraphGaps(scan.nodes)
 		return
 	}
-	g.planOptionalReadFallbacks(&scan.nodes, dir)
-	g.planMultilineWorkflows(&scan.nodes, dir)
-	g.planComposableClauses(&scan.nodes, dir)
-	g.planImplicitLoopBlocks(&scan.nodes, dir)
-	g.planCompoundDataPipelines(&scan.nodes, dir)
-	g.planWithLexicon(&scan.nodes, dir)
-	g.planDomainWorkflows(&scan.nodes, dir)
-	g.planOfficePipelines(&scan.nodes, dir)
+	// Data planners only know reading and saving, so a file move handed to them
+	// comes out as a second save. Plan the lines around each one separately.
+	var planned []*semNode
+	rest := scan.nodes
+	for len(rest) > 0 {
+		end := 0
+		for end < len(rest) && !g.isFileMoveNode(rest[end]) {
+			end++
+		}
+		segment := rest[:end:end]
+		g.planSegment(&segment, dir)
+		planned = append(planned, segment...)
+		if end < len(rest) {
+			planned = append(planned, rest[end])
+			end++
+		}
+		rest = rest[end:]
+	}
+	scan.nodes = planned
 	g.planGraphGaps(scan.nodes)
+}
+
+func (g *IntentGraph) planSegment(nodes *[]*semNode, dir string) {
+	if len(*nodes) == 0 {
+		return
+	}
+	g.planOptionalReadFallbacks(nodes, dir)
+	g.planMultilineWorkflows(nodes, dir)
+	for _, n := range *nodes {
+		if isPlannableEnglishNode(n, g.NodeAtLine(n.line.num)) && fileSetMoveRe.MatchString(n.text) {
+			return // only the folder organizer above understands these
+		}
+	}
+	g.planComposableClauses(nodes, dir)
+	g.planImplicitLoopBlocks(nodes, dir)
+	g.planCompoundDataPipelines(nodes, dir)
+	g.planWithLexicon(nodes, dir)
+	g.planDomainWorkflows(nodes, dir)
+	g.planOfficePipelines(nodes, dir)
+}
+
+// Roles of the steps that relocate or duplicate one file unchanged.
+const (
+	fileOpMoveRole = "fs.move_file"
+	fileOpCopyRole = "fs.copy_file"
+)
+
+var fileMoveMentionRe = mustCompileLazy(`(?i)\b(move|rename|copy)\s+(?:(?:the\s+)?(?:file\s+)?["']?([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})["']?|it|them|the\s+(?:file|original))\s+(?:over\s+)?(?:to|into|as)\s+["']?([A-Za-z0-9_./-]*)`)
+
+// fileSetMoveRe matches a request to relocate several files, such as "move every
+// PDF file into documents" or "copy a.csv and b.csv to backup".
+var fileSetMoveRe = mustCompileLazy(`(?i)\b(?:copy|move)\s+(?:[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\s*(?:,|and\b)|(?:[^.!?;\n]|\.\w)*?\bfiles?\b)(?:[^.!?;\n]|\.\w)*?\s(?:to|into)\s`)
+
+// isFileMoveNode reports whether a line is a file move, or prose that asks for
+// one along with other work.
+func (g *IntentGraph) isFileMoveNode(n *semNode) bool {
+	nd := g.NodeAtLine(n.line.num)
+	if nd != nil && (nd.Role == fileOpMoveRole || nd.Role == fileOpCopyRole) {
+		return true
+	}
+	return isPlannableEnglishNode(n, nd) && mentionsFileMove(n.text)
+}
+
+func mentionsFileMove(text string) bool {
+	for _, m := range fileMoveMentionRe.FindAllStringSubmatch(text, -1) {
+		dst := strings.TrimRight(m[3], ".")
+		if !strings.EqualFold(m[1], "copy") || filepath.Ext(dst) == "" || m[2] != "" && sameFileExt(m[2], dst) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameFileExt(a, b string) bool {
+	return strings.EqualFold(filepath.Ext(strings.Trim(a, `"`)), filepath.Ext(strings.Trim(b, `"`)))
 }
 
 func (g *IntentGraph) planOptionalReadFallbacks(nodes *[]*semNode, dir string) {

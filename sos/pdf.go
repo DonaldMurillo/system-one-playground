@@ -8,14 +8,14 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"unicode/utf16"
 )
 
 var (
 	pdfCMapBFCharRe = mustCompileLazy(`(?s)beginbfchar\s*(.*?)\s*endbfchar`)
 	pdfCMapBFRngRe  = mustCompileLazy(`(?s)beginbfrange\s*(.*?)\s*endbfrange`)
 	pdfHexPairRe    = mustCompileLazy(`<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>`)
-	pdfHexTripletRe = mustCompileLazy(`<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>`)
+	pdfHexRe        = mustCompileLazy(`<([0-9A-Fa-f]+)>`)
+	pdfHexRangeRe   = mustCompileLazy(`<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(<[0-9A-Fa-f]+>|\[[^\]]*\])`)
 )
 
 type pdfRawStream struct {
@@ -74,19 +74,48 @@ func scanPDFStreams(data []byte) []pdfRawStream {
 }
 
 // decodePDF extracts readable text from a PDF document using pure Go stdlib
-// (zero external dependencies). Supports uncompressed and FlateDecode content
-// streams, BT/ET text blocks, Tj/TJ/'/" operators, literal and hex strings,
-// UTF-16BE text, and basic ToUnicode CMap mappings.
+// (zero external dependencies). Text is placed by the positions the page gives
+// it, using each font's own character map and widths, so words and lines come
+// out whole however the producer split them.
 func decodePDF(data []byte) (string, error) {
+	lines, err := decodePDFLines(data)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for i, l := range lines {
+		if i > 0 {
+			b.WriteByte('\n')
+			if l.page != lines[i-1].page {
+				b.WriteByte('\n')
+			}
+		}
+		b.WriteString(l.text())
+	}
+	return strings.TrimSpace(b.String()), nil
+}
+
+func decodePDFLines(data []byte) ([]pdfLine, error) {
 	if !bytes.Contains(data[:minInt(len(data), 1024)], []byte("%PDF-")) {
-		return "", fmt.Errorf("invalid pdf: missing %%PDF- header")
+		return nil, fmt.Errorf("invalid pdf: missing %%PDF- header")
+	}
+	identity := pdfMatrix{1, 0, 0, 1, 0, 0}
+	fallback := &pdfFont{guess: true, cmap: map[string]string{}, codeLen: 1, widths: pdfHelveticaWidths(), defWidth: 0.5}
+	doc := parsePDFDoc(data)
+	var lines []pdfLine
+	for i, page := range doc.pages() {
+		p := &pdfInterpreter{doc: doc, fallback: fallback}
+		p.interpret(page.content, page.resources, identity, 0)
+		lines = append(lines, layoutPDFRuns(p.runs, i)...)
+	}
+	if len(lines) > 0 {
+		return lines, nil
 	}
 
-	streams := scanPDFStreams(data)
-	cmap := map[string]string{}
-	var decodedStreams [][]byte
-
-	for _, sm := range streams {
+	// Damaged or minimal files may have no page tree: read every stream, and
+	// failing that the bare file, as if it were a page.
+	var bodies [][]byte
+	for _, sm := range scanPDFStreams(data) {
 		body := sm.data
 		if strings.Contains(sm.dict, "/FlateDecode") {
 			if inflated, err := inflatePDFStream(sm.data); err == nil {
@@ -94,31 +123,24 @@ func decodePDF(data []byte) (string, error) {
 			}
 		}
 		if bytes.Contains(body, []byte("beginbfchar")) || bytes.Contains(body, []byte("beginbfrange")) {
-			parsePDFToUnicodeCMap(string(body), cmap)
+			parsePDFToUnicodeCMap(string(body), fallback.cmap)
 			continue
 		}
-		decodedStreams = append(decodedStreams, body)
+		bodies = append(bodies, body)
 	}
-
-	var pages []string
-	for _, body := range decodedStreams {
-		if !bytes.Contains(body, []byte("BT")) {
-			continue
+	for _, candidates := range [][][]byte{bodies, {data}} {
+		for i, body := range candidates {
+			if bytes.Contains(body, []byte("BT")) {
+				p := &pdfInterpreter{fallback: fallback}
+				p.interpret(body, "", identity, 0)
+				lines = append(lines, layoutPDFRuns(p.runs, i)...)
+			}
 		}
-		txt := extractPDFTextFromStream(body, cmap)
-		if txt != "" {
-			pages = append(pages, txt)
-		}
-	}
-
-	// Fallback: some minimal PDFs place BT/ET operators directly in uncompressed object bodies.
-	if len(pages) == 0 && bytes.Contains(data, []byte("BT")) {
-		if txt := extractPDFTextFromStream(data, cmap); txt != "" {
-			pages = append(pages, txt)
+		if len(lines) > 0 {
+			break
 		}
 	}
-
-	return strings.TrimSpace(strings.Join(pages, "\n\n")), nil
+	return lines, nil
 }
 
 func inflatePDFStream(raw []byte) ([]byte, error) {
@@ -149,181 +171,43 @@ func inflatePDFStream(raw []byte) ([]byte, error) {
 }
 
 func parsePDFToUnicodeCMap(src string, out map[string]string) {
+	text := func(h string) string {
+		raw, _ := hex.DecodeString(h)
+		if len(raw) == 1 {
+			return string(rune(raw[0]))
+		}
+		return decodePDFUTF16(raw)
+	}
 	for _, m := range pdfCMapBFCharRe.FindAllStringSubmatch(src, -1) {
 		for _, pair := range pdfHexPairRe.FindAllStringSubmatch(m[1], -1) {
-			k := strings.ToUpper(pair[1])
-			out[k] = decodePDFHexUTF16OrBytes(pair[2])
+			out[strings.ToUpper(pair[1])] = text(pair[2])
 		}
 	}
 	for _, m := range pdfCMapBFRngRe.FindAllStringSubmatch(src, -1) {
-		for _, tri := range pdfHexTripletRe.FindAllStringSubmatch(m[1], -1) {
+		// Each entry is "<first> <last> <text>" or "<first> <last> [<text> ...]".
+		for _, tri := range pdfHexRangeRe.FindAllStringSubmatch(m[1], -1) {
 			start, err1 := strconv.ParseUint(tri[1], 16, 32)
 			end, err2 := strconv.ParseUint(tri[2], 16, 32)
-			dst, err3 := strconv.ParseUint(tri[3], 16, 32)
-			if err1 != nil || err2 != nil || err3 != nil || end < start || end-start > 4096 {
+			if err1 != nil || err2 != nil || end < start || end-start > 65535 {
 				continue
 			}
-			width := len(tri[1])
+			list := pdfHexRe.FindAllStringSubmatch(tri[3], -1)
 			for code := start; code <= end; code++ {
-				k := fmt.Sprintf("%0*X", width, code)
-				out[k] = string(rune(dst + (code - start)))
-			}
-		}
-	}
-}
-
-func extractPDFTextFromStream(stream []byte, cmap map[string]string) string {
-	var out strings.Builder
-	inBT := false
-	var operands []string
-	var arrayItems []string
-	inArray := false
-
-	i := 0
-	n := len(stream)
-	for i < n {
-		c := stream[i]
-		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == 0 {
-			i++
-			continue
-		}
-		if c == '%' {
-			for i < n && stream[i] != '\n' && stream[i] != '\r' {
-				i++
-			}
-			continue
-		}
-		if c == '(' {
-			str, next := readPDFLiteralString(stream, i)
-			i = next
-			if inArray {
-				arrayItems = append(arrayItems, str)
-			} else {
-				operands = append(operands, str)
-			}
-			continue
-		}
-		if c == '<' {
-			if i+1 < n && stream[i+1] == '<' {
-				i += 2
-				continue
-			}
-			str, next := readPDFHexString(stream, i, cmap)
-			i = next
-			if inArray {
-				arrayItems = append(arrayItems, str)
-			} else {
-				operands = append(operands, str)
-			}
-			continue
-		}
-		if c == '>' && i+1 < n && stream[i+1] == '>' {
-			i += 2
-			continue
-		}
-		if c == '[' {
-			inArray = true
-			arrayItems = nil
-			i++
-			continue
-		}
-		if c == ']' {
-			inArray = false
-			i++
-			continue
-		}
-
-		// Read token (number, name, or operator).
-		start := i
-		for i < n {
-			b := stream[i]
-			if b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == '\f' ||
-				b == '(' || b == ')' || b == '<' || b == '>' || b == '[' || b == ']' || b == '%' {
-				break
-			}
-			if b == '/' && i > start {
-				break
-			}
-			i++
-		}
-		tok := string(stream[start:i])
-		if inArray {
-			// Negative kerning adjustment larger than ~120 in TJ indicates a word space.
-			if num, err := strconv.ParseFloat(tok, 64); err == nil && num <= -120 {
-				arrayItems = append(arrayItems, " ")
-			}
-			continue
-		}
-
-		switch tok {
-		case "BT":
-			inBT = true
-			operands = nil
-		case "ET":
-			if inBT && out.Len() > 0 && !strings.HasSuffix(out.String(), "\n") {
-				out.WriteByte('\n')
-			}
-			inBT = false
-			operands = nil
-		case "Tj":
-			if inBT && len(operands) > 0 {
-				out.WriteString(operands[len(operands)-1])
-			}
-			operands = nil
-		case "TJ":
-			if inBT && len(arrayItems) > 0 {
-				out.WriteString(strings.Join(arrayItems, ""))
-			}
-			arrayItems = nil
-			operands = nil
-		case "'", `"`:
-			if inBT && len(operands) > 0 {
-				if out.Len() > 0 && !strings.HasSuffix(out.String(), "\n") {
-					out.WriteByte('\n')
-				}
-				out.WriteString(operands[len(operands)-1])
-			}
-			operands = nil
-		case "T*":
-			if inBT && out.Len() > 0 && !strings.HasSuffix(out.String(), "\n") {
-				out.WriteByte('\n')
-			}
-			operands = nil
-		case "Td", "TD":
-			if inBT && len(operands) >= 2 {
-				dy, err := strconv.ParseFloat(operands[len(operands)-1], 64)
-				if err == nil && dy != 0 {
-					if out.Len() > 0 && !strings.HasSuffix(out.String(), "\n") {
-						out.WriteByte('\n')
+				k := fmt.Sprintf("%0*X", len(tri[1]), code)
+				n := int(code - start)
+				if strings.HasPrefix(tri[3], "[") {
+					if n < len(list) {
+						out[k] = text(list[n][1])
 					}
-				} else if out.Len() > 0 && !strings.HasSuffix(out.String(), " ") && !strings.HasSuffix(out.String(), "\n") {
-					out.WriteByte(' ')
+					continue
+				}
+				if r := []rune(text(list[0][1])); len(r) > 0 {
+					r[len(r)-1] += rune(n)
+					out[k] = string(r)
 				}
 			}
-			operands = nil
-		case "Tm":
-			if inBT && out.Len() > 0 && !strings.HasSuffix(out.String(), "\n") {
-				out.WriteByte('\n')
-			}
-			operands = nil
-		default:
-			operands = append(operands, tok)
-			if len(operands) > 16 {
-				operands = operands[len(operands)-8:]
-			}
 		}
 	}
-
-	// Clean up lines cleanly while preserving paragraph breaks.
-	lines := strings.Split(out.String(), "\n")
-	var cleaned []string
-	for _, l := range lines {
-		l = strings.TrimSpace(l)
-		if l != "" {
-			cleaned = append(cleaned, l)
-		}
-	}
-	return strings.Join(cleaned, "\n")
 }
 
 func readPDFLiteralString(data []byte, start int) (string, int) {
@@ -388,63 +272,25 @@ func readPDFLiteralString(data []byte, start int) (string, int) {
 	return b.String(), i
 }
 
-func readPDFHexString(data []byte, start int, cmap map[string]string) (string, int) {
+func readPDFHexString(data []byte, start int) ([]byte, int) {
 	i := start + 1
-	n := len(data)
 	var hexBuf strings.Builder
-	for i < n && data[i] != '>' {
+	for i < len(data) && data[i] != '>' {
 		c := data[i]
 		if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') {
 			hexBuf.WriteByte(c)
 		}
 		i++
 	}
-	if i < n && data[i] == '>' {
+	if i < len(data) {
 		i++
 	}
-	hs := strings.ToUpper(hexBuf.String())
+	hs := hexBuf.String()
 	if len(hs)%2 == 1 {
 		hs += "0"
 	}
-	if len(cmap) > 0 {
-		var out strings.Builder
-		mapped := true
-		for pos := 0; pos+4 <= len(hs); pos += 4 {
-			if s, ok := cmap[hs[pos:pos+4]]; ok {
-				out.WriteString(s)
-			} else if s2, ok := cmap[hs[pos:pos+2]]; ok {
-				out.WriteString(s2)
-				pos -= 2
-			} else {
-				mapped = false
-				break
-			}
-		}
-		if mapped && out.Len() > 0 {
-			return out.String(), i
-		}
-	}
-	return decodePDFHexUTF16OrBytes(hs), i
-}
-
-func decodePDFHexUTF16OrBytes(hs string) string {
-	raw, err := hex.DecodeString(hs)
-	if err != nil || len(raw) == 0 {
-		return ""
-	}
-	// UTF-16BE BOM or 2-byte zero-padded ASCII.
-	if (len(raw) >= 2 && raw[0] == 0xFE && raw[1] == 0xFF) || (len(raw) >= 2 && len(raw)%2 == 0 && raw[0] == 0) {
-		start := 0
-		if raw[0] == 0xFE && raw[1] == 0xFF {
-			start = 2
-		}
-		u16 := make([]uint16, 0, (len(raw)-start)/2)
-		for j := start; j+1 < len(raw); j += 2 {
-			u16 = append(u16, uint16(raw[j])<<8|uint16(raw[j+1]))
-		}
-		return string(utf16.Decode(u16))
-	}
-	return string(raw)
+	raw, _ := hex.DecodeString(hs)
+	return raw, i
 }
 
 func minInt(a, b int) int {
@@ -456,49 +302,40 @@ func minInt(a, b int) int {
 
 var pdfMultiSpaceSplitRe = mustCompileLazy(`\s{2,}|\t+`)
 
+// splitDelimitedPDFLine splits a text row on pipes, tabs, or runs of spaces.
+// It returns nil for prose and for decorative separators like "--- | ---".
+func splitDelimitedPDFLine(line string) []string {
+	var cells []string
+	if strings.Contains(line, "|") {
+		for _, part := range strings.Split(strings.Trim(line, "|"), "|") {
+			cells = append(cells, strings.TrimSpace(part))
+		}
+	} else if pdfMultiSpaceSplitRe.MatchString(line) {
+		for _, part := range pdfMultiSpaceSplitRe.Split(line, -1) {
+			if p := strings.TrimSpace(part); p != "" {
+				cells = append(cells, p)
+			}
+		}
+	}
+	for _, c := range cells {
+		if strings.Trim(c, "-=_ ") != "" {
+			return cells
+		}
+	}
+	return nil
+}
+
 // decodePDFTables extracts tabular records across all pages of a PDF document
-// using pure Go stdlib. Supports pipe-delimited ("A | B | C"), tab-delimited,
-// and multi-space-aligned columns, automatically skips repeated page headers
-// on pages 2+, and coerces currency/accounting/percentage numbers.
+// using pure Go stdlib. Supports columns set by position on the page,
+// pipe-delimited ("A | B | C"), tab-delimited, and multi-space-aligned text,
+// skips repeated page headers on pages 2+, and coerces currency, accounting,
+// and percentage numbers.
 func decodePDFTables(data []byte) ([]any, error) {
-	text, err := decodePDF(data)
+	lines, err := decodePDFLines(data)
 	if err != nil {
 		return nil, err
 	}
-	rawLines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
-	var rows [][]string
-	for _, rawLine := range rawLines {
-		line := strings.TrimSpace(rawLine)
-		if line == "" {
-			continue
-		}
-		var cells []string
-		if strings.Contains(line, "|") {
-			for _, part := range strings.Split(strings.Trim(line, "|"), "|") {
-				cells = append(cells, strings.TrimSpace(part))
-			}
-		} else if pdfMultiSpaceSplitRe.MatchString(line) {
-			for _, part := range pdfMultiSpaceSplitRe.Split(line, -1) {
-				if p := strings.TrimSpace(part); p != "" {
-					cells = append(cells, p)
-				}
-			}
-		} else {
-			continue
-		}
-		// Skip decorative separator lines like "--- | ---"
-		isSep := true
-		for _, c := range cells {
-			if strings.Trim(c, "-=_ ") != "" {
-				isSep = false
-				break
-			}
-		}
-		if isSep || len(cells) < 2 {
-			continue
-		}
-		rows = append(rows, cells)
-	}
+	rows := pdfTableRows(lines)
 	if len(rows) < 2 {
 		return []any{}, nil
 	}
@@ -538,4 +375,3 @@ func decodePDFTables(data []byte) ([]any, error) {
 	}
 	return out, nil
 }
-

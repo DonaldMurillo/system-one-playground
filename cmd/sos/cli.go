@@ -459,8 +459,9 @@ parse:
 		return 1
 	}
 	fromCache := false
+	cachePath := resolutionCachePath(program, policy, opts.model, dir)
 	if saved == nil && !opts.interactive && opts.replay == "" && opts.record == "" {
-		if cached := loadCachedResolution(program.Source, policy, opts.model); cached != nil {
+		if cached := loadCachedResolution(cachePath); cached != nil {
 			saved = cached
 			fromCache = true
 		}
@@ -542,7 +543,7 @@ parse:
 			}
 		}
 		if runErr == nil && !fromCache && opts.resolution == "" && result.Analysis != nil && result.Analysis.Canonical != "" && len(result.Analysis.Diagnostics) == 0 {
-			storeCachedResolution(program.Source, policy, opts.model, result.Analysis)
+			storeCachedResolution(cachePath, result.Analysis)
 		}
 		if opts.saveResolution != "" && runErr == nil && result.Analysis != nil && result.Analysis.Canonical != "" && len(result.Analysis.Diagnostics) == 0 {
 			if err := saveResolution(opts.saveResolution, result.Analysis); err != nil {

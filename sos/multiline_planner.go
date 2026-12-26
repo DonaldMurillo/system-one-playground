@@ -14,8 +14,10 @@ var (
 	mlTopNRe          = mustCompileLazy(`(?i)\b(?:top|first)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+)\b`)
 	mlMoreThanNRe     = mustCompileLazy(`(?i)\b(?:more\s+than|over|above|exceeds?)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\$NUM\d+|\d+(?:\.\d+)?)\b`)
 	mlFolderCreateRe  = mustCompileLazy(`(?i)\b(?:create|make)\s+(?:an?\s+)?([A-Za-z_][A-Za-z0-9_/-]*)(?:\s+folder)?\b[^.!?\n]*?\band\s+(?:an?\s+)?([A-Za-z_][A-Za-z0-9_/-]*)\s+folders?\b`)
-	mlCopyExtIntoRe   = mustCompileLazy(`(?i)\bcopy\b[^.!?\n]*\b(?:into|to)\s+([A-Za-z_][A-Za-z0-9_/-]*)\b`)
-	mlMoveExtIntoRe   = mustCompileLazy(`(?i)\bmove\b[^.!?\n]*\b(?:into|over\s+to|to)\s+([A-Za-z_][A-Za-z0-9_/-]*)\b`)
+	mlRelocateRe      = mustCompileLazy(`(?i)\b(copy|move)\b((?:[^.!?\n]|\.\w)*?)\b(?:into|over\s+to|to)\s+(?:the\s+|an?\s+)?([A-Za-z_][A-Za-z0-9_/-]*)`)
+	mlRelocateVerbRe  = mustCompileLazy(`(?i)\b(?:copy|move)\b`)
+	mlRelocateWhatRe  = mustCompileLazy(`(?i)[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.[A-Za-z0-9]{1,8}\b|\.[A-Za-z0-9]{1,8}\b|[A-Za-z]+`)
+	mlRelocateLimitRe = mustCompileLazy(`(?i)\b(?:except|excluding|but|not|other|rest|older|newer|larger|smaller|bigger|over|under|before|after|since|modified|containing|contains|named|called|starting|ending|whose|where|with)\b`)
 	mlCategorizeTwoRe = mustCompileLazy(`(?i)\b(?:categorize|tag|label)\b[^.!?\n]*\bas\s+([A-Za-z_][A-Za-z0-9_-]*)\s+(?:if|when)\b[^.!?\n]*\b(exceeds?|is\s+at\s+least|at\s+least|over|above|>=|>)\s+(\$NUM\d+|\d+(?:\.\d+)?)\s*(?:,\s*and|\s+or|\s+and)\s+([A-Za-z_][A-Za-z0-9_-]*)\s+otherwise\b`)
 	mlGroupBySimpleRe = mustCompileLazy(`(?i)\bgroup\b[^.!?\n]*\bby\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	mlMatchByFieldRe  = mustCompileLazy(`(?i)\bmatch\s+(?:records\s+)?(?:by|on)\s+(?:their\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s+name|\s+field)?\b`)
@@ -347,6 +349,75 @@ func buildMultilineLogTriage(list []*semNode, mask NeuralMask, norm, dir string)
 	return lines, fmt.Sprintf("planned multi-line log triage on %s to %s", srcFile, dstFile), true
 }
 
+// folderRelocation is one "copy/move these files into that folder" request.
+type folderRelocation struct {
+	verb, folder string
+	patterns     []string // quoted glob patterns
+}
+
+// fileTypeWords maps the way people name a kind of file to its extensions.
+var fileTypeWords = map[string][]string{
+	"csv": {"csv"}, "csvs": {"csv"}, "json": {"json"}, "jsonl": {"jsonl"}, "xml": {"xml"},
+	"pdf": {"pdf"}, "pdfs": {"pdf"}, "log": {"log"}, "logs": {"log"}, "zip": {"zip"},
+	"text": {"txt"}, "txt": {"txt"}, "markdown": {"md"}, "md": {"md"}, "html": {"html", "htm"},
+	"excel": {"xlsx", "xls"}, "xlsx": {"xlsx"}, "xls": {"xls"},
+	"word": {"docx", "doc"}, "docx": {"docx"}, "doc": {"doc"},
+	"powerpoint": {"pptx", "ppt"}, "pptx": {"pptx"}, "ppt": {"ppt"},
+	"png": {"png"}, "jpg": {"jpg", "jpeg"}, "jpeg": {"jpg", "jpeg"}, "gif": {"gif"},
+	"image": {"png", "jpg", "jpeg", "gif", "webp", "heic"}, "images": {"png", "jpg", "jpeg", "gif", "webp", "heic"},
+	"photo": {"jpg", "jpeg", "png", "heic"}, "photos": {"jpg", "jpeg", "png", "heic"},
+}
+
+// parseFolderRelocations reads every copy and move request in the text. It
+// reports false unless each one says which files it means and names one of the
+// two folders, because guessing here would move the wrong files.
+func parseFolderRelocations(text, dir1, dir2 string) ([]folderRelocation, bool) {
+	matches := mlRelocateRe.FindAllStringSubmatch(text, -1)
+	if len(matches) == 0 || len(matches) != len(mlRelocateVerbRe.FindAllString(text, -1)) {
+		return nil, false
+	}
+	var steps []folderRelocation
+	for _, m := range matches {
+		st := folderRelocation{verb: strings.ToLower(m[1]), folder: dir1}
+		if strings.EqualFold(m[3], dir2) {
+			st.folder = dir2
+		} else if !strings.EqualFold(m[3], dir1) {
+			return nil, false
+		}
+		if mlRelocateLimitRe.MatchString(m[2]) {
+			return nil, false
+		}
+		seen := map[string]bool{}
+		add := func(pattern string) {
+			if !seen[pattern] {
+				seen[pattern] = true
+				st.patterns = append(st.patterns, fmt.Sprintf("%q", pattern))
+			}
+		}
+		addType := func(ext string) {
+			add("*." + strings.ToLower(ext))
+			add("*." + strings.ToUpper(ext))
+		}
+		for _, what := range mlRelocateWhatRe.FindAllString(m[2], -1) {
+			switch dot := strings.Index(what, "."); {
+			case dot == 0:
+				addType(what[1:])
+			case dot > 0:
+				add(what)
+			default:
+				for _, ext := range fileTypeWords[strings.ToLower(what)] {
+					addType(ext)
+				}
+			}
+		}
+		if len(st.patterns) == 0 {
+			return nil, false
+		}
+		steps = append(steps, st)
+	}
+	return steps, true
+}
+
 func buildMultilineFolderOrganize(list []*semNode, mask NeuralMask, norm string) ([]string, string, bool) {
 	rawJoined := joinNodeTexts(list)
 	fSub := mlFolderCreateRe.FindStringSubmatch(rawJoined)
@@ -354,13 +425,9 @@ func buildMultilineFolderOrganize(list []*semNode, mask NeuralMask, norm string)
 		return nil, "", false
 	}
 	dir1, dir2 := fSub[1], fSub[2]
-	copyDst := dir1
-	if cs := mlCopyExtIntoRe.FindStringSubmatch(rawJoined); len(cs) == 2 {
-		copyDst = cs[1]
-	}
-	moveDst := dir2
-	if ms := mlMoveExtIntoRe.FindStringSubmatch(rawJoined); len(ms) == 2 {
-		moveDst = ms[1]
+	steps, ok := parseFolderRelocations(rawJoined, dir1, dir2)
+	if !ok {
+		return nil, "", false
 	}
 	manifestFile := ""
 	for _, lit := range mask.Strings {
@@ -378,7 +445,7 @@ func buildMultilineFolderOrganize(list []*semNode, mask NeuralMask, norm string)
 		}
 	}
 	if manifestFile == "" {
-		manifestFile = fmt.Sprintf("%q", moveDst+"/manifest.txt")
+		manifestFile = fmt.Sprintf("%q", steps[len(steps)-1].folder+"/manifest.txt")
 	}
 
 	lines := []string{
@@ -386,15 +453,19 @@ func buildMultilineFolderOrganize(list []*semNode, mask NeuralMask, norm string)
 		fmt.Sprintf("create folders through %q", dir2),
 	}
 	lines = append(lines, parentFolderLines(manifestFile)...)
+	for i, st := range steps {
+		found := fmt.Sprintf("found_%d", i+1)
+		lines = append(lines,
+			fmt.Sprintf(`walk through folder "." at most 100000 entries called %s`, found),
+			"  including files",
+			fmt.Sprintf("  matching [%s]", strings.Join(st.patterns, ", ")),
+			"  at most 1 folders deep",
+			fmt.Sprintf("for each entry in %s:", found),
+			fmt.Sprintf(`  %s file path of entry to "%s/" + name of entry`, st.verb, st.folder),
+			"    replacing an existing file",
+		)
+	}
 	lines = append(lines,
-		`list files in folder "." called root_files`,
-		"for each entry in root_files:",
-		`  when name of entry contains ".csv" or name of entry contains ".json":`,
-		fmt.Sprintf(`    copy file path of entry to "%s/" + name of entry`, copyDst),
-		"      replacing an existing file",
-		`  when name of entry contains ".log" or name of entry contains ".txt":`,
-		fmt.Sprintf(`    move file path of entry to "%s/" + name of entry`, moveDst),
-		"      replacing an existing file",
 		fmt.Sprintf("list files in folder %q called dir1_files", dir1),
 		fmt.Sprintf("list files in folder %q called dir2_files", dir2),
 		fmt.Sprintf(`make manifest "# Manifest\n\n## %s\n" + markdown table of dir1_files + "\n\n## %s\n" + markdown table of dir2_files`, dir1, dir2),

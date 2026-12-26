@@ -10,6 +10,8 @@ import (
 
 var (
 	opFileMentionRe  = mustCompileLazy(`(?i)\b([A-Za-z0-9_./-]+\.(?:csv|tsv|xlsx|json|jsonl|html|htm|docx|pptx|pdf|eml|mbox|ics|txt|md))\b`)
+	// Text leading up to a save destination: "save it to ", "export as a.csv and ".
+	opSaveTargetRe   = mustCompileLazy(`(?i)\b(?:save|export|write|output)\b(?:[^.!?\n]|\.\w)*?\b(?:to|as|into|in)\s+(?:["']?[\w./-]+\.\w+["']?\s*(?:,\s*(?:and\s+)?|and\s+(?:to\s+)?))*["']?$`)
 	opParenFormulaRe = mustCompileLazy(`(?i)(?:([A-Za-z_][A-Za-z0-9_ ]{1,36}?)\s+)?\(\s*([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s+(times|multiplied\s+by|\*|plus|\+|minus|-|divided\s+by|\/)\s+([A-Za-z_][A-Za-z0-9_ ]{1,32}?)\s*\)`)
 	opJoinHintRe     = mustCompileLazy(`(?i)\b(?:match\s+up|join|combine|merge)\b`)
 	opJoinKeyRe      = mustCompileLazy(`(?i)\b(?:using|on|by)\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
@@ -126,8 +128,8 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 	var outputFiles []string
 	seenIn := map[string]bool{}
 	seenOut := map[string]bool{}
-	for _, m := range opFileMentionRe.FindAllStringSubmatch(joined, -1) {
-		f := strings.TrimSpace(m[1])
+	for _, loc := range opFileMentionRe.FindAllStringSubmatchIndex(joined, -1) {
+		f := joined[loc[2]:loc[3]]
 		if f == "" {
 			continue
 		}
@@ -138,8 +140,13 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 				continue
 			}
 		}
+		if seenIn[f] {
+			continue
+		}
 		full := filepath.Join(dir, f)
-		if st, err := os.Stat(full); err == nil && !st.IsDir() {
+		// A file named as the place to save stays an output on the next run,
+		// when it exists because this script wrote it.
+		if st, err := os.Stat(full); err == nil && !st.IsDir() && !opSaveTargetRe.MatchString(joined[:loc[2]]) {
 			ext := strings.ToLower(filepath.Ext(f))
 			if ext == ".csv" || ext == ".tsv" || ext == ".xlsx" || ext == ".json" || ext == ".jsonl" || ext == ".docx" || ext == ".pdf" || ext == ".mbox" || ext == ".ics" || ext == ".eml" {
 				if !seenIn[f] {
