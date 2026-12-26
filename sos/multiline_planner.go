@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -42,6 +43,10 @@ var (
 	mlManifestLeadRe  = mustCompileLazy(`(?i)^(?:[\s,;:]|\b(?:and|then|also|next|please|finally|after\s+that|afterwards)\b)*(?:save|write|generate|create|make|produce|build|output|list|record)\b`)
 	mlOtherActionRe   = mustCompileLazy(`(?i)\b(?:copy|move|rename|delete|remove|erase|trash|unlink|wipe|discard|zip|unzip|compress|email|send|upload)\b`)
 	mlExceptionRe     = mustCompileLazy(`(?i)\b(?:not|never|except|excluding|but|skip|leave|ignore|keep|unless)\b|n't\b`)
+	mlListRe          = mustCompileLazy(`(?i)\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+`)
+	mlManifestPlaceRe = mustCompileLazy(`(?i)\b(?:manifest|folders|directories|it)\s+(?:to|into|in|inside)\s+(?:the\s+)?["']?([\w/-]+)`)
+	mlManifestEndRe   = mustCompileLazy(`(?i)(\S+)\s+(to|into|in|inside|as|called|named)\s+(?:(?:the|an?|my)\s+)?["']?([\w/-]+)["']?(?:\s+(?:folders?|director(?:y|ies)))?\s*$`)
+	mlMovedToRe       = mustCompileLazy(`^(?:moved|copied|moving|copying|went|goes|going|sent|added)$`)
 	mlHereRe          = mustCompileLazy(`(?i)\b(?:in|from)\s+(?:(?:the\s+)?current\s+(?:folder|directory)|this\s+(?:folder|directory)|here)\b`)
 	mlFileExtRe       = mustCompileLazy(`^\.([A-Za-z0-9]{1,8})$`)
 	mlFileNameRe      = mustCompileLazy(`^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.[A-Za-z0-9]{1,8}$`)
@@ -383,6 +388,8 @@ type folderRelocation struct {
 	patterns     []string // quoted glob patterns
 }
 
+var imageExts = []string{"png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "tif", "tiff", "svg"}
+
 // fileTypeWords maps the way people name a kind of file to its extensions.
 var fileTypeWords = map[string][]string{
 	"csv": {"csv"}, "csvs": {"csv"}, "json": {"json"}, "jsonl": {"jsonl"}, "xml": {"xml"},
@@ -392,17 +399,18 @@ var fileTypeWords = map[string][]string{
 	"word": {"docx", "doc"}, "docx": {"docx"}, "doc": {"doc"},
 	"powerpoint": {"pptx", "ppt"}, "pptx": {"pptx"}, "ppt": {"ppt"},
 	"png": {"png"}, "jpg": {"jpg", "jpeg"}, "jpeg": {"jpg", "jpeg"}, "gif": {"gif"},
-	"image": {"png", "jpg", "jpeg", "gif", "webp", "heic"}, "images": {"png", "jpg", "jpeg", "gif", "webp", "heic"},
+	"image": imageExts, "images": imageExts,
 	"photo": {"jpg", "jpeg", "png", "heic"}, "photos": {"jpg", "jpeg", "png", "heic"},
 }
 
-// relocateFillerWords may surround the file types in a request without changing
-// which files it means.
-var relocateFillerWords = map[string]bool{
-	"a": true, "an": true, "the": true, "all": true, "any": true, "every": true, "each": true, "of": true,
-	"and": true, "or": true, "both": true, "file": true, "files": true, "document": true, "documents": true,
-	"spreadsheet": true, "spreadsheets": true, "stray": true, "loose": true, "summary": true,
-	"with": true, "extension": true, "extensions": true,
+// relocateWords may surround the file types in a request without changing which files
+// it means. A thing says what is moved, and one or many of it.
+var relocateWords = map[string]string{
+	"a": "one", "an": "one", "the": "one",
+	"all": "many", "any": "many", "every": "many", "each": "many", "both": "many",
+	"file": "thing", "document": "thing", "spreadsheet": "thing",
+	"files": "things", "documents": "things", "spreadsheets": "things",
+	"of": "other", "stray": "other", "loose": "other", "with": "other", "extension": "other", "extensions": "other",
 }
 
 // parseFolderRelocations reads every copy and move request in the text. It
@@ -494,8 +502,9 @@ func isManifestClause(text string) bool {
 	return mlRelocateLinkRe.MatchString(strings.Trim(after, "\"' ")) || mlAboutManifestRe.MatchString(after) || mlManifestNoteRe.MatchString(after)
 }
 
-// relocationPatterns turns "every PDF file in the current folder" into quoted
-// glob patterns, or reports false when it does not know one of the words.
+// relocationPatterns turns "every PDF file in the current folder" into quoted glob
+// patterns. It reports false when it does not know one of the words, or when a part of
+// the list says neither a type nor a name.
 func relocationPatterns(what string) ([]string, bool) {
 	var out []string
 	seen := map[string]bool{}
@@ -505,29 +514,105 @@ func relocationPatterns(what string) ([]string, bool) {
 			out = append(out, fmt.Sprintf("%q", pattern))
 		}
 	}
-	addType := func(ext string) {
-		add("*." + strings.ToLower(ext))
-		add("*." + strings.ToUpper(ext))
-	}
-	what = mlHereRe.ReplaceAllString(what, " ") // any other place is an unknown word
-	for _, word := range strings.FieldsFunc(what, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
-		if n := len(word); n > 2 && (word[0] == '"' || word[0] == '\'') && word[n-1] == word[0] {
-			word = word[1 : n-1]
-		}
-		low := strings.ToLower(word)
-		if m := mlFileExtRe.FindStringSubmatch(word); m != nil {
-			addType(m[1])
-		} else if mlFileNameRe.MatchString(word) {
-			add(word)
-		} else if exts := fileTypeWords[low]; exts != nil {
-			for _, ext := range exts {
-				addType(ext)
+	items := mlListRe.Split(mlHereRe.ReplaceAllString(what, " "), -1) // any other place is an unknown word
+	for _, item := range items {
+		var names, exts []string
+		has := map[string]bool{}
+		last := ""
+		for _, word := range strings.Fields(item) {
+			if n := len(word); n > 2 && (word[0] == '"' || word[0] == '\'') && word[n-1] == word[0] {
+				word = word[1 : n-1]
 			}
-		} else if !relocateFillerWords[low] {
-			return nil, false
+			low := strings.ToLower(word)
+			types := fileTypeWords[low]
+			if m := mlFileExtRe.FindStringSubmatch(low); m != nil {
+				types = []string{m[1]}
+			}
+			switch {
+			case types != nil:
+				// "PNG images" are the images that are PNG files.
+				if exts != nil {
+					types = slices.DeleteFunc(slices.Clone(types), func(ext string) bool { return !slices.Contains(exts, ext) })
+				}
+				if exts = types; len(exts) == 0 {
+					return nil, false
+				}
+				has["many"] = has["many"] || low != "xls" && strings.HasSuffix(low, "s")
+			case mlFileNameRe.MatchString(word):
+				names = append(names, word)
+			case relocateWords[low] != "":
+				has[relocateWords[low]] = true
+			case low == "summary" && last == "text": // "text summary files" are any text files
+			default:
+				return nil, false
+			}
+			last = low
+		}
+		many := has["many"] || has["things"]
+		switch {
+		case names != nil: // "the PDF file a.pdf" is one file
+			for _, name := range names {
+				if exts != nil && !slices.Contains(exts, strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))) {
+					return nil, false
+				}
+				add(name)
+			}
+		case exts != nil:
+			if has["one"] && !many && (has["thing"] || len(items) == 1) {
+				return nil, false // "the PDF file" does not say which one
+			}
+			for _, ext := range exts {
+				add("*." + ext)
+				add("*." + strings.ToUpper(ext))
+				add("*." + strings.ToUpper(ext[:1]) + ext[1:])
+			}
+		case has["thing"] || has["things"]:
+			return nil, false // "documents and images": which documents?
 		}
 	}
 	return out, len(out) > 0
+}
+
+// manifestPath finds where the words about the manifest say it goes, as a quoted path.
+// It is "" when they do not say, and ok is false when they name a place that is not
+// one of the two folders or a file that is not text.
+func manifestPath(clause, dir1, dir2 string) (file string, ok bool) {
+	if homeFileRe.MatchString(clause) {
+		return "", false
+	}
+	// Of several files there, the one called a manifest wins, then the last.
+	for _, lit := range maskEnglishLiterals(clause, true).Strings {
+		f, _ := inferFileFormatAndStem(lit)
+		if f == "" {
+			continue
+		}
+		if f != "text" {
+			return "", false
+		}
+		if !strings.Contains(strings.ToLower(file), "manifest") {
+			file = lit
+		}
+	}
+	if file != "" {
+		return file, true
+	}
+	if mlAnyFileRe.MatchString(clause) {
+		return "", false
+	}
+	for _, m := range mlManifestPlaceRe.FindAllStringSubmatch(clause, -1) {
+		for _, dir := range []string{dir1, dir2} {
+			if strings.EqualFold(strings.TrimRight(m[1], "/"), dir) {
+				return fmt.Sprintf("%q", dir+"/manifest.txt"), true
+			}
+		}
+	}
+	if m := mlManifestEndRe.FindStringSubmatch(clause); m != nil {
+		before, link, place := strings.ToLower(m[1]), strings.ToLower(m[2]), strings.ToLower(m[3])
+		describes := fileTypeWords[place] != nil || mlMovedToRe.MatchString(before) ||
+			strings.HasPrefix(link, "in") && link != "into" && before != "manifest" && before != "it"
+		return "", describes
+	}
+	return "", true
 }
 
 func buildMultilineFolderOrganize(list []*semNode, mask NeuralMask, norm string) ([]string, string, bool) {
@@ -541,20 +626,9 @@ func buildMultilineFolderOrganize(list []*semNode, mask NeuralMask, norm string)
 	if !ok {
 		return nil, "", false
 	}
-	// Only the words about the manifest say where it goes. Of several files
-	// there, the one called a manifest wins, then the last.
-	manifestFile := ""
-	for _, lit := range MaskEnglishLiterals(manifestClause).Strings {
-		f, _ := inferFileFormatAndStem(lit)
-		if f == "" {
-			continue
-		}
-		if f != "text" {
-			return nil, "", false
-		}
-		if !strings.Contains(strings.ToLower(manifestFile), "manifest") {
-			manifestFile = lit
-		}
+	manifestFile, ok := manifestPath(manifestClause, dir1, dir2)
+	if !ok {
+		return nil, "", false
 	}
 	if manifestFile == "" {
 		manifestFile = fmt.Sprintf("%q", steps[len(steps)-1].folder+"/manifest.txt")

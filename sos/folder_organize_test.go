@@ -310,3 +310,53 @@ func TestEnglishFolderOrganizeAcceptsManifestWordings(t *testing.T) {
 		}
 	}
 }
+
+// "PNG images" once moved every image, and "the PDF file a.pdf" every PDF.
+func TestEnglishFolderOrganizeMovesOnlyWhatIsNamed(t *testing.T) {
+	files := []string{"a.pdf", "summary.pdf", "Scan.Pdf", "logo.png", "me.jpg", "clip.gif", "notes.txt", "todo.txt", "run.log", "b.csv", "c.docx"}
+	for what, want := range map[string]string{
+		"all PNG images": "logo.png", "JPG photos": "me.jpg", "PNG and GIF images": "clip.gif logo.png", "all images": "clip.gif logo.png me.jpg",
+		"all PDF files": "Scan.Pdf a.pdf summary.pdf", "the PDF file a.pdf": "a.pdf", "the text files notes.txt and todo.txt": "notes.txt todo.txt",
+		"notes.txt and any .log files": "notes.txt run.log", "Word documents": "c.docx", "all files with a .pdf or a .csv extension": "Scan.Pdf a.pdf b.csv summary.pdf",
+		"stray log or text summary files": "notes.txt run.log todo.txt",
+		// Refused: the words do not say which files, or say something this cannot tell.
+		"all summary PDFs": "", "summary CSV files": "", "all documents and images": "", "the PDF file": "", "a PDF file": "", "PDF files with images": "", "the CSV file notes.txt": "",
+	} {
+		dir, err := organizeFolder(t, "Create a papers folder and a backups folder.\nMove "+what+" into papers.\nCopy all JSON files into backups.\nSave a manifest to manifest.txt.\n", files...)
+		if err != nil {
+			if want != "" {
+				t.Errorf("%s: %v", what, err)
+			}
+			continue
+		}
+		var got []string
+		entries, _ := os.ReadDir(filepath.Join(dir, "papers"))
+		for _, e := range entries {
+			got = append(got, e.Name())
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: moved %q, want %q", what, got, want)
+		}
+	}
+}
+
+// The manifest goes where the words say, or the request is refused.
+func TestEnglishFolderOrganizeManifestPlace(t *testing.T) {
+	for manifest, want := range map[string]string{
+		"Save a manifest of both folders to inventory.final.txt.": "inventory.final.txt", "Save a manifest to LIST.TXT.": "LIST.TXT",
+		"Save a manifest to papers.": "papers/manifest.txt", "Save a manifest of both folders in the papers folder.": "papers/manifest.txt",
+		"Save a manifest listing the files moved to papers.": "backups/manifest.txt", "Save a manifest in plain text.": "backups/manifest.txt",
+		"Save a manifest to reports.": "", "Save a manifest called inventory.": "", "Save a manifest to list.lst.": "", "Save a manifest to ~/list.txt.": "",
+	} {
+		dir, err := organizeFolder(t, "Create a papers folder and a backups folder.\nMove all PDF files into papers.\nCopy all JSON files into backups.\n"+manifest+"\n", "a.pdf")
+		if err != nil {
+			if want != "" {
+				t.Errorf("%s: %v", manifest, err)
+			}
+			continue
+		}
+		if raw, _ := os.ReadFile(filepath.Join(dir, want)); want == "" || !strings.HasPrefix(string(raw), "# Manifest") {
+			t.Errorf("%s: no manifest in %q", manifest, want)
+		}
+	}
+}
