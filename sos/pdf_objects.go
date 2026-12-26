@@ -179,7 +179,7 @@ func (d *pdfDoc) decoded(o pdfObj) []byte {
 	}
 	out := o.stream
 	if strings.Contains(o.body, "FlateDecode") {
-		if inflated, err := inflatePDFStream(o.stream); err == nil {
+		if inflated, err := inflatePDFStream(o.stream, d.budget.left); err == nil {
 			out = inflated
 		}
 	}

@@ -224,3 +224,33 @@ func TestPDFTightRowsWithEmptyCellsStayRows(t *testing.T) {
 		})
 	}
 }
+
+// Each row leaves a different column empty, so they cannot be one wrapped row.
+func TestPDFTightRowsWithDifferentEmptyCellsStayRows(t *testing.T) {
+	for _, body := range [][][]string{
+		{{"Alice", "", "London"}, {"Bob", "Finance", ""}},
+		{{"2026-12-01", "", "$50.00"}, {"2026-12-02", "Office", ""}},
+		{{"Alice", "Finance", "London"}, {"Bob", "", "Paris"}},
+	} {
+		for _, gap := range []int{14, 24} {
+			var cells []placedText
+			y := 100
+			for i, row := range append([][]string{{"name", "department", "office"}}, body...) {
+				if i == 1 {
+					y += gap
+				} else if i > 1 {
+					y += 14
+				}
+				for k, text := range row {
+					if text != "" {
+						cells = append(cells, placedText{k * 150, y, text})
+					}
+				}
+			}
+			rows, err := decodePDFTables(skiaTablePDF(cells...))
+			if err != nil || len(rows) != 2 {
+				t.Errorf("header gap %d, %v: got %#v, %v", gap, body, rows, err)
+			}
+		}
+	}
+}

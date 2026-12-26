@@ -153,6 +153,9 @@ func TestEnglishPipelineRerunsWithSeveralOutputs(t *testing.T) {
 		{read + ", and create a Word report called report.docx for the rows in expenses.csv.", []string{"report.docx"}},
 		{read + ", and save the filtered rows in software.csv.", []string{"software.csv"}},
 		{"Take expenses.csv, keep only Software entries and put them in a file called software.csv.", []string{"software.csv"}},
+		{"Save all Software entries in expenses.csv to software.csv and to software.json.", []string{"software.csv", "software.json"}},
+		{read + ", and save it to a CSV file called software.csv.", []string{"software.csv"}},
+		{read + ". Create a CSV report called software.csv, and combine and save a JSON copy to software.json.", []string{"software.csv", "software.json"}},
 		{"Convert expenses.csv to software.xlsx.", []string{"software.xlsx"}},
 		{"Turn expenses.csv into software.xlsx.", []string{"software.xlsx"}},
 	} {

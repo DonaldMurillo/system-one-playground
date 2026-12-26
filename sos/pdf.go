@@ -124,7 +124,7 @@ func decodePDFLines(data []byte, budget *pdfBudget) ([]pdfLine, error) {
 	for _, sm := range scanPDFStreams(data) {
 		body := sm.data
 		if strings.Contains(sm.dict, "/FlateDecode") {
-			if inflated, err := inflatePDFStream(sm.data); err == nil {
+			if inflated, err := inflatePDFStream(sm.data, budget.left); err == nil {
 				body = inflated
 			}
 			if !budget.spend(len(body)) {
@@ -155,7 +155,9 @@ func decodePDFLines(data []byte, budget *pdfBudget) ([]pdfLine, error) {
 	return lines, nil
 }
 
-func inflatePDFStream(raw []byte) ([]byte, error) {
+// inflatePDFStream expands a stream to at most one byte past limit, enough for
+// the caller to see that it went over.
+func inflatePDFStream(raw []byte, limit int) ([]byte, error) {
 	candidates := [][]byte{
 		raw,
 		bytes.TrimLeft(raw, "\r\n"),
@@ -168,7 +170,7 @@ func inflatePDFStream(raw []byte) ([]byte, error) {
 			lastErr = err
 			continue
 		}
-		out, readErr := io.ReadAll(io.LimitReader(r, 32<<20))
+		out, readErr := io.ReadAll(io.LimitReader(r, int64(limit)+1))
 		_ = r.Close()
 		if readErr == nil && len(out) > 0 {
 			return out, nil

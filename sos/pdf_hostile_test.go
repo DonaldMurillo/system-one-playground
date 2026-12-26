@@ -235,3 +235,16 @@ func TestPDFHostileTablesStayBounded(t *testing.T) {
 		})
 	}
 }
+
+// A long stream is read to its end or refused, never cut short.
+func TestPDFLongStreamIsNotCutShort(t *testing.T) {
+	content := "BT /F1 12 Tf 10 700 Td (First part) Tj ET\n" + strings.Repeat(" ", 2<<20) + "\nBT /F1 12 Tf 10 680 Td (Second part) Tj ET\n"
+	raw := pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>", pdfDeflated("", content))
+	if lines, err := decodePDFLines(raw, &pdfBudget{left: 3 << 20, runs: pdfMaxRuns}); err != nil || len(lines) != 2 {
+		t.Errorf("within the limit: got %d lines, %v", len(lines), err)
+	}
+	if lines, err := decodePDFLines(raw, &pdfBudget{left: 1 << 20, runs: pdfMaxRuns}); err == nil {
+		t.Errorf("over the limit: got %d lines and no error", len(lines))
+	}
+}

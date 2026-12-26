@@ -18,6 +18,7 @@ var (
 	opLaterTargetRe = mustCompileLazy(`(?i)\b(?:to|as|into|in|called|named)\s+["']?[\w./-]+\.\w+`)
 	opThenTargetRe  = mustCompileLazy(`(?i)^["']?\s+(?:to|as|into)\s`)
 	opThenFileRe    = mustCompileLazy(`(?i)^["']?\s+(?:to|as|into)\s+(?:[\w-]+\s+){0,6}?["']?[\w./-]+\.\w+`)
+	opAndTargetRe   = mustCompileLazy(`(?i)^["']?\s*,?\s+and\s+(?:also\s+)?(?:(?:save|export|write|output)\s+(?:(?:it|them)\s+)?)?(?:to|as|into)\s`)
 	opSentenceEndRe = mustCompileLazy(`^["']?\s*(?:[.!?](?:\s|$)|$)`)
 	// "create a Word report called " or "build a deck saved as ". The object must
 	// not name where data comes from, or "make totals from a file called " would
@@ -74,7 +75,7 @@ func isOfficeSaveTarget(before, after string) bool {
 		return opSavedThingRe.MatchString(object) || opFileMentionRe.MatchString(before) && !opFileMentionRe.MatchString(object) && opSentenceEndRe.MatchString(after)
 	}
 	if opFileMentionRe.MatchString(object) {
-		return !opComparisonRe.MatchString(object) && !opLaterTargetRe.MatchString(after) && !opFanOutFolderRe.MatchString(before+after)
+		return !opComparisonRe.MatchString(object) && (!opLaterTargetRe.MatchString(after) || opAndTargetRe.MatchString(after)) && !opFanOutFolderRe.MatchString(before+after)
 	}
 	return true
 }

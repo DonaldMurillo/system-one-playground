@@ -527,6 +527,19 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 		}
 		break
 	}
+	alone := 0 // bands that hold one row for certain
+	for _, band := range bands {
+		wide, several := 0, 0
+		for _, l := range band {
+			wide = maxInt(wide, len(l.cells))
+			if len(l.cells) >= 2 {
+				several++
+			}
+		}
+		if several == 1 && wide >= width-1 {
+			alone++
+		}
+	}
 	var out []pdfLine
 	for _, band := range bands {
 		widest, cells := 0, 0
@@ -543,11 +556,8 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 		merged := band[widest]
 		merged.cells = append([]pdfCell(nil), merged.cells...)
 		var columns []pdfCell // stacked lines share a column when they overlap
-		alike, repeats := false, false
+		alike, distinct := comparePDFRows(band)
 		for _, l := range band {
-			shared, repeat := comparePDFRows(columns, l.cells)
-			alike = alike || shared >= 2
-			repeats = repeats || shared >= 2 && repeat
 			for _, c := range l.cells {
 				k := -1
 				for i := range columns {
@@ -565,9 +575,10 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 				columns[k].x1 = math.Max(columns[k].x1, c.x1)
 			}
 		}
-		// Lines alike in two or more columns could each be a row. Repeats say so,
-		// and a band that leaves a column empty has nothing to say otherwise.
-		if repeats || alike && len(columns) < width {
+		// Lines alike in two or more columns could each be a row. They are taken
+		// for one that wraps only when it fills every column and enough other
+		// rows show how far apart rows are.
+		if distinct || alike && (len(columns) < width || alone < 3) {
 			out = append(out, band...)
 			continue
 		}
@@ -578,21 +589,35 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 	return out
 }
 
-// comparePDFRows counts the columns a line shares with the row above it, and
-// reports whether one of them holds the same text twice or a value under a
-// value. Wrapped cells do neither, except for a date broken after its hyphen.
-func comparePDFRows(row, line []pdfCell) (shared int, repeat bool) {
-	for _, c := range line {
-		for _, above := range row {
-			if c.x0 < above.x1 && c.x1 > above.x0 {
-				shared++
-				repeat = repeat || c.text == above.text || !strings.HasSuffix(above.text, "-") &&
-					startsWithPDFValue([]pdfCell{c}) && startsWithPDFValue([]pdfCell{above})
-				break
+// comparePDFRows looks for signs that lines close together are separate rows.
+// They are alike when two share several columns. They are distinct when two hold
+// the same text or a value under a value, unless a date broke after its hyphen,
+// or when each fills a column the other leaves empty: a wrapped cell starts with
+// its row, ends with it, or sits in the middle, so that cannot happen in one row.
+func comparePDFRows(band []pdfLine) (alike, distinct bool) {
+	for i, l := range band {
+		for _, above := range band[:i] {
+			if len(l.cells) < 2 || len(above.cells) < 2 {
+				continue
 			}
+			shared, same := 0, false
+			for _, c := range l.cells {
+				for _, a := range above.cells {
+					if c.x0 < a.x1 && c.x1 > a.x0 {
+						shared++
+						same = same || c.text == a.text
+						distinct = distinct || !strings.HasSuffix(a.text, "-") &&
+							startsWithPDFValue([]pdfCell{c}) && startsWithPDFValue([]pdfCell{a})
+						break
+					}
+				}
+			}
+			alike = alike || shared >= 2
+			distinct = distinct || shared >= 2 && same ||
+				shared > 0 && shared < len(l.cells) && shared < len(above.cells)
 		}
 	}
-	return shared, repeat
+	return alike, distinct
 }
 
 // sortPDFLinesDown puts nearby lines in order down the page. A cell centred
