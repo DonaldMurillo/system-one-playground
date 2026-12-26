@@ -97,20 +97,33 @@ func decodePDF(data []byte) (string, error) {
 }
 
 func decodePDFLines(data []byte, budget *pdfBudget) ([]pdfLine, error) {
+	return decodeTaggedPDFLines(data, budget, nil)
+}
+
+// decodeTaggedPDFLines also fills tags with the tables the document describes.
+func decodeTaggedPDFLines(data []byte, budget *pdfBudget, tags *pdfTags) ([]pdfLine, error) {
 	if !bytes.Contains(data[:minInt(len(data), 1024)], []byte("%PDF-")) {
 		return nil, fmt.Errorf("invalid pdf: missing %%PDF- header")
 	}
 	identity := pdfMatrix{1, 0, 0, 1, 0, 0}
 	fallback := &pdfFont{guess: true, spans: &pdfCodeRanges{}, cmap: newPDFCMap(), codeLen: 1, widths: pdfHelveticaWidths(), defWidth: 0.5, budget: budget}
 	doc := parsePDFDoc(data, budget)
+	if tags != nil {
+		tags.load(doc)
+	}
 	var lines []pdfLine
 	for i, page := range doc.pages() {
-		p := &pdfInterpreter{doc: doc, fallback: fallback, budget: budget}
+		p := &pdfInterpreter{doc: doc, fallback: fallback, budget: budget, mark: pdfNoMark}
 		p.interpret(doc.content(page), page.resources, identity, 0)
 		if err := budget.err(); err != nil {
 			return nil, err
 		}
-		lines = append(lines, layoutPDFRuns(p.runs, i)...)
+		if tags != nil {
+			if tags.collect(page.num, p.runs, budget); len(tags.tables) == 0 {
+				tags.drawn.collect(i, p.runs)
+			}
+		}
+		lines = append(lines, layoutPDFRuns(p.runs, i, budget)...)
 	}
 	if err := budget.err(); err != nil {
 		return nil, err
@@ -141,12 +154,12 @@ func decodePDFLines(data []byte, budget *pdfBudget) ([]pdfLine, error) {
 	for _, candidates := range [][][]byte{bodies, {data}} {
 		for i, body := range candidates {
 			if bytes.Contains(body, []byte("BT")) {
-				p := &pdfInterpreter{fallback: fallback, budget: budget}
+				p := &pdfInterpreter{fallback: fallback, budget: budget, mark: pdfNoMark}
 				p.interpret(body, "", identity, 0)
 				if err := budget.err(); err != nil {
 					return nil, err
 				}
-				lines = append(lines, layoutPDFRuns(p.runs, i)...)
+				lines = append(lines, layoutPDFRuns(p.runs, i, budget)...)
 			}
 		}
 		if len(lines) > 0 {
@@ -380,25 +393,51 @@ func delimitedPDFCells(line string) int {
 	return n
 }
 
+// countPipedPDFLines counts the lines that pipes divide into cells: a table made
+// of plain text, whatever small table the document's tags describe.
+func countPipedPDFLines(lines []pdfLine) int {
+	n := 0
+	for _, l := range lines {
+		if len(l.cells) == 1 && l.hasPipe() && !isPDFSeparator(l.cells[0].text) {
+			n++
+		}
+	}
+	return n
+}
+
 // decodePDFTables extracts tabular records across all pages of a PDF document
-// using pure Go stdlib. Supports columns set by position on the page,
+// using pure Go stdlib. Supports tables the document describes in its tags,
+// columns set by position on the page,
 // pipe-delimited ("A | B | C"), tab-delimited, and multi-space-aligned text,
 // skips repeated page headers on pages 2+, and coerces currency, accounting,
 // and percentage numbers.
 func decodePDFTables(data []byte) ([]any, error) {
-	lines, err := decodePDFLines(data, newPDFBudget())
+	var tags pdfTags
+	lines, err := decodeTaggedPDFLines(data, newPDFBudget(), &tags)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := pdfTableRows(lines, newPDFBudget())
+	rows, err := tags.tableRows(newPDFBudget())
 	if err != nil {
 		return nil, err
+	}
+	if len(rows) == 0 {
+		rows = tags.drawn.rows()
+	}
+	tagged := len(rows) >= 2 && len(rows) >= countPipedPDFLines(lines)
+	if !tagged {
+		if rows, err = pdfTableRows(lines, newPDFBudget()); err != nil {
+			return nil, err
+		}
 	}
 	if len(rows) < 2 {
 		return []any{}, nil
 	}
 
 	hIdx, headers := detectTabularHeaderRow(rows)
+	if tagged {
+		hIdx, headers = detectTabularHeaderRow(rows[:1])
+	}
 	headerSig := strings.ToLower(strings.Join(headers, "|"))
 
 	var out []any

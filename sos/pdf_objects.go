@@ -44,11 +44,14 @@ type pdfFont struct {
 	widths   map[int]float64 // code -> advance in ems
 	spans    *pdfCodeRanges  // advances given for a whole range of codes
 	defWidth float64         // advance in ems for codes with no listed width
+	macRoman bool            // codes past 127 are Mac OS Roman, as macOS writes them
+	windows  bool            // codes 128 to 159 are characters, as in Windows Latin-1
 	guess    bool            // the PDF does not say which font applies
 	budget   *pdfBudget
 }
 
 type pdfPage struct {
+	num       int   // object number
 	contents  []int // object numbers of the content streams, in order
 	resources string
 }
@@ -85,7 +88,7 @@ func parsePDFDoc(data []byte, budget *pdfBudget) *pdfDoc {
 			continue
 		}
 		body, stream, next := splitPDFObject(data, at+len("obj"), lastEnd)
-		d.objs[num] = pdfObj{body: strings.TrimSpace(body), stream: stream}
+		d.objs[num] = pdfObj{body: trimPDFSpace(body), stream: stream}
 		pos = next
 	}
 	// Object streams hold further dictionaries (PDF 1.5+).
@@ -205,6 +208,12 @@ func (d *pdfDoc) decoded(o pdfObj) []byte {
 	return out
 }
 
+// trimPDFSpace removes what a PDF counts as white space. Unlike strings.TrimSpace,
+// it is quick even when all of a huge text goes.
+func trimPDFSpace(s string) string {
+	return strings.Trim(s, "\x00\t\n\f\r ")
+}
+
 func (d *pdfDoc) expandObjectStream(o pdfObj) {
 	raw := string(d.decoded(o))
 	count := pdfInt(d.resolve(d.value(o.body, "N")))
@@ -232,10 +241,10 @@ func (d *pdfDoc) expandObjectStream(o pdfObj) {
 			}
 		}
 		// Offsets may run backwards, so that every object holds the same text.
-		if !d.budget.spend((end - first - off) / 16) {
+		if !d.budget.spend((end - first - off) / 4) {
 			return
 		}
-		d.objs[num] = pdfObj{body: strings.TrimSpace(raw[first+off : end])}
+		d.objs[num] = pdfObj{body: trimPDFSpace(raw[first+off : end])}
 	}
 }
 
@@ -291,7 +300,7 @@ func (d *pdfDoc) pages() []pdfPage {
 			contents = o.body // an indirect array of streams
 		}
 		if d.budget.spend(pdfFormCost) {
-			out = append(out, pdfPage{contents: d.refs(contents), resources: d.resolve(inherited)})
+			out = append(out, pdfPage{num: num, contents: d.refs(contents), resources: d.resolve(inherited)})
 		}
 	}
 	for _, num := range d.numbers() {
@@ -367,7 +376,7 @@ func (d *pdfDoc) loadFont(dict string) *pdfFont {
 		}
 		cid, ok := d.descendants[list]
 		if !ok {
-			cid = d.resolve(strings.TrimSpace(strings.Trim(strings.TrimSpace(d.resolve(list)), "[]")))
+			cid = d.resolve(trimPDFSpace(strings.Trim(trimPDFSpace(d.resolve(list)), "[]")))
 			d.descendants[list] = cid
 		}
 		if dw := pdfNumber(d.resolve(d.value(cid, "DW"))); len(dw) == 1 {
@@ -389,6 +398,12 @@ func (d *pdfDoc) loadFont(dict string) *pdfFont {
 		f.widths, f.spans = table.widths, table.spans
 		return f
 	}
+	encoding := d.resolve(d.value(dict, "Encoding"))
+	if strings.HasPrefix(encoding, "<<") {
+		encoding = d.value(encoding, "BaseEncoding")
+	}
+	f.macRoman = pdfName(encoding) == "MacRomanEncoding"
+	f.windows = pdfName(encoding) == "WinAnsiEncoding"
 	scale := 0.001
 	if pdfName(d.value(dict, "Subtype")) == "Type3" {
 		if m, ok := d.matrix(d.value(dict, "FontMatrix")); ok {
@@ -434,7 +449,7 @@ func (d *pdfDoc) loadFont(dict string) *pdfFont {
 
 // parsePDFCIDWidths reads a /W array: "c [w1 w2 ...]" and "first last w".
 func parsePDFCIDWidths(src string, f *pdfFont) {
-	src = strings.TrimSpace(src)
+	src = trimPDFSpace(src)
 	src = strings.TrimSuffix(strings.TrimPrefix(src, "["), "]")
 	src = strings.NewReplacer("[", " [ ", "]", " ] ").Replace(src)
 	var pending []float64
@@ -486,7 +501,7 @@ func (f *pdfFont) decode(raw []byte, size, charSpace, wordSpace float64) (string
 	var b strings.Builder
 	var plain []byte // bytes the font does not map, read together as text
 	flush := func() {
-		b.WriteString(pdfLatinText(string(plain)))
+		b.WriteString(pdfLatinText(string(plain), f.windows))
 		plain = plain[:0]
 	}
 	adv := 0.0
@@ -502,6 +517,9 @@ func (f *pdfFont) decode(raw []byte, size, charSpace, wordSpace float64) (string
 		if s, ok := f.cmap.lookup(char, f.budget); ok {
 			flush()
 			b.WriteString(pdfLigatures.Replace(s))
+		} else if f.codeLen == 1 && f.macRoman {
+			flush()
+			b.WriteString(pdfLigatures.Replace(string(pdfMacRoman(raw[i]))))
 		} else if f.codeLen == 1 {
 			plain = append(plain, raw[i])
 		}
@@ -550,7 +568,7 @@ func (f *pdfFont) guessText(raw []byte) string {
 	if len(raw) >= 2 && len(raw)%2 == 0 && (raw[0] == 0 || raw[0] == 0xFE && raw[1] == 0xFF) {
 		return decodePDFUTF16(raw)
 	}
-	return pdfLatinText(string(raw))
+	return pdfLatinText(string(raw), false)
 }
 
 // decodePDFUTF16 decodes big-endian UTF-16, the form ToUnicode maps use.
@@ -565,14 +583,33 @@ func decodePDFUTF16(raw []byte) string {
 	return string(utf16.Decode(units))
 }
 
-// pdfLatinText keeps valid UTF-8 and reads anything else as Latin-1.
-func pdfLatinText(s string) string {
+// The characters of Mac OS Roman from code 128, and of Windows Latin-1 from 128 to
+// 159, where Latin-1 itself has only control codes.
+var (
+	pdfMacRomanHigh = []rune("ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»…\u00a0ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ\uf8ffÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ")
+	pdfWindowsHigh  = []rune("€\ufffd‚ƒ„…†‡ˆ‰Š‹Œ\ufffdŽ\ufffd\ufffd‘’“”•–—˜™š›œ\ufffdžŸ")
+)
+
+func pdfMacRoman(c byte) rune {
+	if c < 128 {
+		return rune(c)
+	}
+	return pdfMacRomanHigh[c-128]
+}
+
+// pdfLatinText keeps valid UTF-8 and reads anything else as Latin-1, or the
+// Windows form of it.
+func pdfLatinText(s string, windows bool) string {
 	if utf8.ValidString(s) {
 		return s
 	}
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
-		b.WriteRune(rune(s[i]))
+		if c := s[i]; windows && c >= 128 && c < 160 {
+			b.WriteRune(pdfWindowsHigh[c-128])
+		} else {
+			b.WriteRune(rune(c))
+		}
 	}
 	return b.String()
 }
@@ -587,13 +624,13 @@ func pdfHex(raw []byte) string {
 }
 
 func pdfName(v string) string {
-	return strings.TrimPrefix(strings.TrimSpace(v), "/")
+	return strings.TrimPrefix(trimPDFSpace(v), "/")
 }
 
 // pdfInt reads a whole number, or 0. Longer text is no number, and strconv would
 // copy all of it into its error.
 func pdfInt(v string) int {
-	if v = strings.TrimSpace(v); len(v) > pdfMaxNumber {
+	if v = trimPDFSpace(v); len(v) > pdfMaxNumber {
 		return 0
 	}
 	n, _ := strconv.Atoi(v)
@@ -610,7 +647,7 @@ func pdfNumber(v string) []float64 {
 
 func pdfNumbers(v string) []float64 {
 	var out []float64
-	for _, tok := range strings.Fields(strings.Trim(strings.TrimSpace(v), "[]")) {
+	for _, tok := range strings.Fields(strings.Trim(trimPDFSpace(v), "[]")) {
 		n, err := strconv.ParseFloat(tok, 64)
 		if err != nil {
 			return nil
@@ -653,7 +690,7 @@ func pdfDictEach(dict string, fn func(name, val string)) {
 			nameEnd++
 		}
 		valEnd := skipPDFValue(dict, nameEnd)
-		fn(dict[i+1:nameEnd], strings.TrimSpace(dict[nameEnd:valEnd]))
+		fn(dict[i+1:nameEnd], trimPDFSpace(dict[nameEnd:valEnd]))
 		i = valEnd
 	}
 }

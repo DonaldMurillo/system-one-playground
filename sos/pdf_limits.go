@@ -22,6 +22,7 @@ const (
 	pdfWidthCost   = 32  // charged per character width kept
 	pdfMaxNumber   = 64  // longest text of one number
 	pdfRowCost     = 256 // charged per line looked at for a table
+	pdfLineCost    = 128 // charged per line of text put together
 	pdfLookupBytes = 64  // bytes of a table's key charged as one
 	pdfLargeObject = 1 << 10
 

@@ -1,0 +1,208 @@
+package sos
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// taggedCell is a cell of a tagged table: its element and its lines of text.
+type taggedCell struct {
+	attributes string // "/S /TD" and what else the element says
+	x, y       int
+	lines      []string
+}
+
+// taggedPDF writes tables as browsers do: the text on a page, each cell's under a
+// number of its own, and beside it a tree of tables, rows, and cells.
+func taggedPDF(tables ...[][]taggedCell) []byte {
+	var page strings.Builder
+	objs := []string{"<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 5 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
+		"<< /Type /Page /Contents 4 0 R >>", "", ""}
+	add := func(body string) string {
+		objs = append(objs, body)
+		return fmt.Sprintf("%d 0 R ", len(objs))
+	}
+	mark, all := 0, ""
+	for _, rows := range tables {
+		trs := ""
+		for _, row := range rows {
+			tds := ""
+			for _, c := range row {
+				fmt.Fprintf(&page, "/P <</MCID %d >>BDC\n", mark)
+				for i, line := range c.lines {
+					fmt.Fprintf(&page, "BT /F1 12 Tf %d %d Td (%s) Tj ET\n", c.x, c.y-14*i, line)
+				}
+				page.WriteString("EMC\n")
+				tds += add(fmt.Sprintf("<< /Type /StructElem %s /Pg 3 0 R /K %d >>", c.attributes, mark))
+				mark++
+			}
+			trs += add("<< /Type /StructElem /S /TR /K [" + tds + "] >>")
+		}
+		all += add("<< /Type /StructElem /S /Table /K [" + trs + "] >>")
+	}
+	objs[3] = pdfStream("", page.String())
+	objs[4] = "<< /Type /StructTreeRoot /RoleMap << /Cell /TD >> /K [" + all + "] >>"
+	return pdfWith(objs...)
+}
+
+func taggedVendors(t *testing.T, raw []byte) []any {
+	t.Helper()
+	rows, err := decodePDFTables(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+var taggedNames = []taggedCell{{"/S /TH /ID (a)", 50, 700, []string{"date"}}, {"/S /TH /ID (b)", 150, 700, []string{"vendor or", "payee"}}, {"/S /TH /ID (c)", 350, 700, []string{"amount"}}}
+
+// Nothing on the page tells these rows apart: lines and rows are equally close.
+func TestPDFTagsSayWhichLinesAreOneCell(t *testing.T) {
+	got := taggedVendors(t, taggedPDF([][]taggedCell{taggedNames,
+		{{"/S /TD", 50, 672, []string{"2026-12-", "01"}}, {"/S /Cell", 150, 672, []string{"Figment Design", "Tools"}}, {"/S /TD", 350, 672, []string{"$9.00"}}},
+		{{"/S /TD", 50, 644, []string{"2026-12-", "02"}}, {"/S /TD", 150, 644, []string{"Harbor", "Office"}}, {"/S /TD", 350, 644, []string{"$8.00"}}}}))
+	want := []any{
+		map[string]any{"date": "2026-12-01", "vendor or payee": "Figment Design Tools", "amount": 9.0},
+		map[string]any{"date": "2026-12-02", "vendor or payee": "Harbor Office", "amount": 8.0},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v", got)
+	}
+}
+
+// Browsers leave empty cells out. The next cell names its heading, or it is placed
+// by where it stands.
+func TestPDFTagsMayLeaveOutEmptyCells(t *testing.T) {
+	const under = "/S /TD /A [<< /O /Table /Headers [(c)] >> << /O /Table /RowSpan 1 >>]"
+	for _, amount := range []taggedCell{{under, 150, 672, []string{"$9.00"}}, {"/S /TD", 350, 672, []string{"$9.00"}}} {
+		got := taggedVendors(t, taggedPDF([][]taggedCell{taggedNames, {{"/S /TD", 50, 672, []string{"2026-12-01"}}, amount},
+			{{"/S /TD", 50, 644, []string{"2026-12-02"}}, {"/S /TD", 150, 644, []string{"Harbor"}}, {"/S /TD", 350, 644, []string{"$8.00"}}}}))
+		want := map[string]any{"date": "2026-12-01", "vendor or payee": "", "amount": 9.0}
+		if len(got) != 2 || !reflect.DeepEqual(got[0], want) {
+			t.Errorf("%s: got %v", amount.attributes, got)
+		}
+	}
+}
+
+// A cell over several rows belongs to each, but its amount counts once.
+func TestPDFTagsWithCellsOverSeveralRows(t *testing.T) {
+	const two = "/S /TD /A << /O /Table /RowSpan 2 >>"
+	got := taggedVendors(t, taggedPDF([][]taggedCell{taggedNames,
+		{{"/S /TD", 50, 672, []string{"2026-12-01"}}, {two, 150, 672, []string{"Harbor"}}, {two, 350, 672, []string{"$9.00"}}},
+		{{"/S /TD", 50, 644, []string{"2026-12-02"}}}}))
+	want := []any{
+		map[string]any{"date": "2026-12-01", "vendor or payee": "Harbor", "amount": 9.0},
+		map[string]any{"date": "2026-12-02", "vendor or payee": "Harbor", "amount": ""},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v", got)
+	}
+}
+
+func TestPDFTagsKeepOtherTablesOut(t *testing.T) {
+	row := func(day int) []taggedCell {
+		return []taggedCell{{"/S /TD", 50, 600 - 28*day, []string{fmt.Sprintf("2026-12-0%d", day)}}, {"/S /TD", 150, 600 - 28*day, []string{"Harbor"}}, {"/S /TD", 350, 600 - 28*day, []string{"$9.00"}}}
+	}
+	other := [][]taggedCell{{{"/S /TH", 50, 760, []string{"name"}}, {"/S /TH", 150, 760, []string{"role"}}}, {{"/S /TD", 50, 740, []string{"Ann"}}, {"/S /TD", 150, 740, []string{"Lead"}}}}
+	got := taggedVendors(t, taggedPDF(other, [][]taggedCell{taggedNames, row(1), row(2)}, [][]taggedCell{row(3)}, [][]taggedCell{taggedNames, row(4)}))
+	if len(got) != 4 {
+		t.Fatalf("got %d rows: %v", len(got), got)
+	}
+	for i, r := range got {
+		if r := r.(map[string]any); r["date"] != fmt.Sprintf("2026-12-0%d", i+1) || len(r) != 3 {
+			t.Errorf("row %d: got %v", i, r)
+		}
+	}
+}
+
+// The names at the top of every page are one cell each, with its text marked on
+// every page.
+func TestPDFTagsWithNamesOnEveryPage(t *testing.T) {
+	page := func(day int) string {
+		return pdfStream("", skiaMarked(0, 100, "date")+skiaMarked(1, 100, "vendor")+skiaMarked(2, 130, fmt.Sprintf("2026-12-0%d", day))+skiaMarked(3, 130, "Harbor"))
+	}
+	cell := func(kind string, mark int, pages ...int) string {
+		k := ""
+		for _, p := range pages {
+			k += fmt.Sprintf("<< /Type /MCR /Pg %d 0 R /MCID %d >> ", p, mark)
+		}
+		return "<< /S /" + kind + " /K [" + k + "] >> "
+	}
+	got := taggedVendors(t, pdfWith("<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 7 0 R >>", "<< /Type /Pages /Kids [3 0 R 4 0 R] >>",
+		"<< /Type /Page /Contents 5 0 R >>", "<< /Type /Page /Contents 6 0 R >>", page(1), page(2),
+		"<< /K << /S /Table /K [<< /S /TR /K ["+cell("TH", 0, 3, 4)+cell("TH", 1, 3, 4)+"] >> << /S /TR /K ["+cell("TD", 2, 3)+cell("TD", 3, 3)+
+			"] >> << /S /TR /K ["+cell("TD", 2, 4)+cell("TD", 3, 4)+"] >>] >> >>"))
+	want := []any{map[string]any{"date": "2026-12-01", "vendor": "Harbor"}, map[string]any{"date": "2026-12-02", "vendor": "Harbor"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v", got)
+	}
+}
+
+func skiaMarked(mark, y int, text string) string {
+	return fmt.Sprintf("/P << /MCID %d >> BDC BT /F1 14 Tf %d %d Td (%s) Tj ET EMC\n", mark, 100+mark%2*200, 700-y, text)
+}
+
+// A small tagged table does not hide a larger one made of plain text.
+func TestPDFTagsBesideATableOfPlainText(t *testing.T) {
+	raw := taggedPDF([][]taggedCell{{{"/S /TD", 50, 760, []string{"Account"}}, {"/S /TD", 150, 760, []string{"12345"}}}, {{"/S /TD", 50, 740, []string{"Holder"}}, {"/S /TD", 150, 740, []string{"Ann"}}}})
+	text := "BT /F1 12 Tf 50 600 Td (date | vendor | amount) Tj 0 -20 Td (2026-12-01 | Harbor | 9) Tj 0 -20 Td (2026-12-02 | Zeta | 8) Tj ET\n/P <</MCID 0 >>BDC"
+	raw = []byte(strings.Replace(string(raw), "/P <</MCID 0 >>BDC", text, 1))
+	got := taggedVendors(t, raw)
+	if len(got) < 2 || got[0].(map[string]any)["vendor"] != "Harbor" {
+		t.Errorf("got %v", got)
+	}
+}
+
+// Without tags, the order of drawing shows the cells of rows set close together.
+func TestPDFCellsDrawnWholeStayWhole(t *testing.T) {
+	cells := []placedText{{0, 100, "date"}, {100, 100, "vendor"}, {300, 100, "category"}, {420, 100, "amount"}}
+	y := 118
+	for i := 1; i <= 3; i++ {
+		cells = append(cells, placedText{0, y + 8, fmt.Sprintf("2026-12-0%d", i)}, placedText{100, y, "Figment Design Tools"}, placedText{100, y + 16, "Greater Boston Ltd"},
+			placedText{300, y, "Office supplies"}, placedText{300, y + 16, "and equipment"}, placedText{420, y + 8, "$9.00"})
+		y += 34
+	}
+	rows, err := decodePDFTables(skiaTablePDF(cells...))
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("got %v, %v", rows, err)
+	}
+	for i, row := range rows {
+		want := map[string]any{"date": fmt.Sprintf("2026-12-0%d", i+1), "vendor": "Figment Design Tools Greater Boston Ltd", "category": "Office supplies and equipment", "amount": 9.0}
+		if !reflect.DeepEqual(row, want) {
+			t.Errorf("row %d: got %v", i, row)
+		}
+	}
+}
+
+func TestPDFMacRomanText(t *testing.T) {
+	font := "/Font << /F1 << /Type /Font /Subtype /TrueType /Encoding /MacRomanEncoding >> >>"
+	if got, err := decodePDF(onePagePDF("BT /F1 12 Tf 50 700 Td (Caf\\216 A\\226o \\333 5) Tj ET", font)); err != nil || got != "Café Año € 5" {
+		t.Errorf("got %q, %v", got, err)
+	}
+	if got, err := decodePDF(onePagePDF("BT /F1 12 Tf 50 700 Td (Caf\\351 \\200 5) Tj ET", strings.ReplaceAll(font, "MacRoman", "WinAnsi"))); err != nil || got != "Café € 5" {
+		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+func TestPDFHostileTagsStayBounded(t *testing.T) {
+	many := strings.Repeat
+	tree := func(root string, more ...string) []byte {
+		return pdfWith(append([]string{"<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 5 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
+			"<< /Type /Page /Contents 4 0 R >>", pdfStream("", many("/P << /MCID 0 >> BDC BT /F1 12 Tf 50 700 Td (x) Tj ET EMC\n", 20000)), root}, more...)...)
+	}
+	cell := "<< /S /TD /A << /ColSpan 1000 /RowSpan 1000 >> /Pg 3 0 R /K [" + many("0 ", 50) + "] >> "
+	for name, raw := range map[string][]byte{
+		"an element inside itself":  tree("<< /K 6 0 R >>", "<< /S /Table /K [6 0 R 7 0 R] >>", "<< /S /TR /K [6 0 R 7 0 R] >>"),
+		"elements nested deeply":    tree("<< /K " + many("<< /S /Table /K ", 100000) + many(">> ", 100000) + ">>"),
+		"wide cells over many rows": tree("<< /K << /S /Table /K [" + many("<< /S /TR /K ["+many(cell, 5)+"] >> ", 2000) + "] >> >>"),
+		"many marks for one text":   tree("<< /K << /S /Table /K << /S /TR /K [" + many("<< /S /TD /Pg 3 0 R /K ["+many("0 ", 1000)+"] >> ", 2000) + "] >> >> >>"),
+		"a cell of very many lines": pdfWith("<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 5 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
+			"<< /Type /Page /Contents 4 0 R >>", pdfDeflated("", "BT /F1 12 Tf 10 700 Td\n"+many("/P << /MCID 1 >> BDC 0 -15 Td (abcdefghijklmnopqrst) Tj EMC\n", 300000)+"ET"),
+			"<< /K << /S /Table /K << /S /TR /K [<< /S /TD /Pg 3 0 R /K 1 >> << /S /TD /Pg 3 0 R /K 2 >>] >> >> >>"),
+		"marked text never closed": onePagePDF(many("/P << /MCID 1 >> BDC ", 200000)+"BT /F1 12 Tf (x) Tj ET", ""),
+	} {
+		t.Run(name, func(t *testing.T) { _ = decodeTablesBounded(t, raw) })
+	}
+}

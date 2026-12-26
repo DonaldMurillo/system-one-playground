@@ -66,7 +66,8 @@ func (l pdfLine) pipesBetweenCells() bool {
 type pdfRun struct {
 	x0, x1, y, size float64
 	text            string
-	block           int // which BT..ET block showed it
+	block           int32 // which BT..ET block showed it
+	mark            int32 // the number of the marked text it is part of, or pdfNoMark
 }
 
 type pdfMatrix [6]float64
@@ -104,7 +105,44 @@ type pdfInterpreter struct {
 	fallback *pdfFont // used when the PDF does not name a font we can find
 	budget   *pdfBudget
 	runs     []pdfRun
-	block    int
+	block    int32
+	mark     int32   // of the text being shown
+	marks    []int32 // of the marked text around it
+	deeper   int     // marked text opened past the depth that is kept
+}
+
+// openMark starts a piece of marked text; closeMark ends the latest one.
+func (p *pdfInterpreter) openMark(mark int32) {
+	if len(p.marks) >= pdfMaxMarkDepth {
+		p.deeper++
+		return
+	}
+	p.marks = append(p.marks, p.mark)
+	p.mark = mark
+}
+
+func (p *pdfInterpreter) closeMark() {
+	if p.deeper > 0 {
+		p.deeper--
+	} else if n := len(p.marks); n > 0 {
+		p.mark, p.marks = p.marks[n-1], p.marks[:n-1]
+	}
+}
+
+// markOf returns the number that BDC gives the text, or else the one around it.
+func (p *pdfInterpreter) markOf(args []pdfOperand, resources string) int32 {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i].tok == "/MCID" {
+			return int32(minInt(pdfInt(args[i+1].tok), math.MaxInt32))
+		}
+	}
+	if n := len(args); n > 1 && p.doc != nil && strings.HasPrefix(args[n-1].tok, "/") {
+		named := p.doc.entries(p.doc.resolve(p.doc.value(resources, "Properties")))
+		if id := p.doc.value(p.doc.resolve(named[args[n-1].tok[1:]]), "MCID"); id != "" {
+			return int32(minInt(pdfInt(id), math.MaxInt32))
+		}
+	}
+	return p.mark
 }
 
 // interpret runs a content stream's text operators, tracking positions.
@@ -144,7 +182,7 @@ func (p *pdfInterpreter) interpret(stream []byte, resources string, ctm pdfMatri
 		}
 		p.runs = append(p.runs, pdfRun{
 			x0: x, x1: x + adv*dir, y: y,
-			size: math.Abs(st.size) * dir, text: text, block: p.block,
+			size: math.Abs(st.size) * dir, text: text, block: p.block, mark: p.mark,
 		})
 		tm = pdfMatrix{1, 0, 0, 1, adv, 0}.mul(tm)
 	}
@@ -179,6 +217,16 @@ func (p *pdfInterpreter) interpret(stream []byte, resources string, ctm pdfMatri
 			if m, ok := matrix(); ok {
 				st.ctm = m.mul(st.ctm)
 			}
+		case "BMC":
+			p.openMark(p.mark)
+		case "BDC":
+			mark := p.mark
+			if depth == 0 { // a form's marks are numbered on their own
+				mark = p.markOf(args, resources)
+			}
+			p.openMark(mark)
+		case "EMC":
+			p.closeMark()
 		case "BT":
 			inText = true
 			p.block++
@@ -338,7 +386,7 @@ func (g *pdfRunGroup) occupied(r pdfRun, current bool) bool {
 }
 
 // layoutPDFRuns groups positioned runs into lines and the cells within them.
-func layoutPDFRuns(runs []pdfRun, page int) []pdfLine {
+func layoutPDFRuns(runs []pdfRun, page int, budget *pdfBudget) []pdfLine {
 	var groups []*pdfRunGroup
 	for _, r := range runs {
 		if r.text == "" {
@@ -357,6 +405,9 @@ func layoutPDFRuns(runs []pdfRun, page int) []pdfLine {
 			}
 		}
 		if home == nil {
+			if !budget.spend(pdfLineCost) {
+				return nil
+			}
 			home = &pdfRunGroup{y: r.y, size: r.size}
 			groups = append(groups, home)
 		}
@@ -556,7 +607,7 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 				// Rows two line heights apart are never taken for one, so only
 				// closer ones can be as tight as this.
 				rest := lines[from+i:]
-				if body, _ := pdfRowPitch(rest, width); body < 1.25*math.Abs(band[i].y-band[header].y) && body < 2*band[i].size && fullPDFLines(rest, width) > 1 {
+				if body, _ := pdfRowPitch(rest, width); body < 1.25*math.Abs(band[i].y-band[header].y) && body < 2*band[i].size && fullPDFLinesMeet(rest, width) {
 					return lines // every row is this close
 				}
 				i = topOfPDFRow(band, header, i)
@@ -629,21 +680,28 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 	return out
 }
 
-// fullPDFLines counts the lines that fill every column.
-func fullPDFLines(lines []pdfLine, width int) int {
-	n := 0
+// fullPDFLinesMeet reports whether a page has two lines that fill every column,
+// which is what it takes to see how far apart rows are.
+func fullPDFLinesMeet(lines []pdfLine, width int) bool {
+	last := -1 // the page of the last full line
 	for _, l := range lines {
-		if len(l.cells) == width {
-			n++
+		if len(l.cells) != width {
+			continue
 		}
+		if l.page == last {
+			return true
+		}
+		last = l.page
 	}
-	return n
+	return false
 }
 
 // topOfPDFRow finds where the first row starts in a band that opens with the
 // heading, given the row's line of values. Lines of a cell centred beside the
-// values are as far above them as below, and clear of the heading. Otherwise a
-// gap that is clearly the widest divides the heading from the row.
+// values are as far above them as below, and clear of the heading: in their own
+// column when the distances match exactly, or else on the page. A line
+// too far below the heading's text in its own column belongs to the row as well.
+// Otherwise a gap that is clearly the widest divides the heading from the row.
 func topOfPDFRow(band []pdfLine, header, values int) int {
 	gap := func(k int) float64 { return math.Abs(band[k].y - band[k-1].y) }
 	top := values
@@ -655,12 +713,18 @@ func topOfPDFRow(band []pdfLine, header, values int) int {
 		if below == len(band) || math.Abs(band[below].y-band[values].y) > up+0.2*band[k].size || !overlapPDFCells(band[k], band[below]) {
 			break
 		}
-		if gap(k) > 1.2*gap(k+1) {
+		exact := math.Abs(math.Abs(band[below].y-band[values].y)-up) <= 0.05*band[k].size
+		if gap(k) > 1.2*gap(k+1) || exact && pdfColumnGap(band, k, -1) >= 0.95*pdfColumnGap(band, k, 1) {
 			top = k
 		}
 	}
 	if top < values {
 		return top
+	}
+	for k := header + 1; k < values; k++ {
+		if clearOfPDFHeading(band[header:k], band[k]) {
+			return k
+		}
 	}
 	widest := 1.2 * gap(values)
 	for k := header + 1; k < values; k++ {
@@ -669,6 +733,35 @@ func topOfPDFRow(band []pdfLine, header, values int) int {
 		}
 	}
 	return top
+}
+
+// pdfColumnGap returns how far line k is from the next one in direction step that
+// has text above or below its own.
+func pdfColumnGap(band []pdfLine, k, step int) float64 {
+	for i := k + step; i >= 0 && i < len(band); i += step {
+		if overlapPDFCells(band[i], band[k]) {
+			return math.Abs(band[i].y - band[k].y)
+		}
+	}
+	return math.Inf(1)
+}
+
+// clearOfPDFHeading reports whether every cell of l is further below the heading's
+// text in its column than a wrapped heading would be.
+func clearOfPDFHeading(heading []pdfLine, l pdfLine) bool {
+	for _, c := range l.cells {
+		clear := false
+		for i := len(heading) - 1; i >= 0; i-- {
+			if above := heading[i]; overlapPDFCells(above, pdfLine{cells: []pdfCell{c}}) {
+				clear = math.Abs(l.y-above.y) >= 1.65*math.Min(l.size, above.size)
+				break
+			}
+		}
+		if !clear {
+			return false
+		}
+	}
+	return true
 }
 
 // overlapPDFCells reports whether two lines have cells above one another.

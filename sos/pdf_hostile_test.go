@@ -72,6 +72,28 @@ func decodeBounded(t *testing.T, raw []byte) error {
 	return nil
 }
 
+func decodeTablesBounded(t *testing.T, raw []byte) error {
+	t.Helper()
+	var before, after goruntime.MemStats
+	goruntime.ReadMemStats(&before)
+	done := make(chan error, 1)
+	go func() {
+		_, err := decodePDFTables(raw)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		goruntime.ReadMemStats(&after)
+		if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; mb > 1500 {
+			t.Errorf("a %d-byte file allocated %d MB", len(raw), mb)
+		}
+		return err
+	case <-time.After(20 * time.Second):
+		t.Fatalf("a %d-byte file was still being read after 20s", len(raw))
+	}
+	return nil
+}
+
 func TestPDFObjectStreamOffsetsCannotOverflow(t *testing.T) {
 	for _, header := range []string{"10 9223372036854775807  ", "10 0 11 9223372036854775807 "} {
 		body := header + "<< /Type /Catalog >>"
@@ -203,6 +225,13 @@ func TestPDFHostileFilesStayBounded(t *testing.T) {
 			"<< /Type /Page /Contents 4 0 R >>", pdfStream("", "BT /F0 12 Tf (A) Tj ET"), overlappingObjects(8000, "<< /X ("+many("x", 6<<20)+") >>")), true},
 		{"objects that are all the same run of spaces", pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
 			"<< /Type /Page /Contents 4 0 R >>", pdfStream("", "BT /F0 12 Tf (A) Tj ET"), overlappingObjects(8000, many(" ", 6<<20))), true},
+		{"objects that are all the same run of wide spaces", pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
+			"<< /Type /Page /Contents 4 0 R >>", pdfStream("", "BT /F0 12 Tf (A) Tj ET"), overlappingObjects(8000, many("\u00a0", 3<<20))), true},
+		{"many fonts sharing one huge run of wide spaces", pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
+			"<< /Type /Page /Contents 4 0 R /Resources 5 0 R >>", pdfStream("", "BT /F0 12 Tf (A) Tj ET"), "",
+			many("\u00a0", bigSize), pdfDeflated("/Type /ObjStm /N 1 /First 4", "5 0 "+numberedFonts(20000, "/FirstChar 6 0 R"))), false},
+		{"text on far too many lines", pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
+			"<< /Type /Page /Contents 4 0 R >>", pdfDeflated("", "BT /F1 12 Tf "+many("0 -15 Td (abcdefghij) Tj\n", 120000)+"ET")), true},
 		{"many fonts sharing one huge descendant", pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
 			"<< /Type /Page /Contents 4 0 R /Resources 5 0 R >>", pdfStream("", "BT /F0 12 Tf (A) Tj ET"), "", "",
 			pdfDeflated("/Type /ObjStm /N 1 /First 4", "5 0 "+numberedFonts(20000, "/Subtype /Type0 /DescendantFonts [6 0 R]")),

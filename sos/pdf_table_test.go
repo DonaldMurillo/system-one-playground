@@ -57,12 +57,16 @@ type placedText struct {
 // skiaTablePDF places text the way Chrome does: a flipped page scaled by 0.75,
 // 14-unit type, and each cell's lines written before the next cell.
 func skiaTablePDF(cells ...placedText) []byte {
+	return onePagePDF(skiaPage(cells...), "")
+}
+
+func skiaPage(cells ...placedText) string {
 	var b strings.Builder
 	b.WriteString(".24 0 0 -.24 0 792 cm 3.125 0 0 3.125 115.625 115.625 cm\n")
 	for _, c := range cells {
 		fmt.Fprintf(&b, "BT /F1 14 Tf 1 0 0 -1 %d %d Tm (%s) Tj ET\n", c.x, c.y, c.text)
 	}
-	return onePagePDF(b.String(), "")
+	return b.String()
 }
 
 func TestPDFWrappedCells(t *testing.T) {
@@ -267,6 +271,74 @@ func TestPDFWrappedFirstRowOfAShortTable(t *testing.T) {
 		rows, err := decodePDFTables(skiaTablePDF(all...))
 		if err != nil || len(rows) != n+1 || rows[0].(map[string]any)["vendor"] != "Figment Design Tools Greater Boston Ltd" {
 			t.Errorf("%d rows: got %#v, %v", n+1, rows, err)
+		}
+	}
+}
+
+// Rows on different pages say nothing about how close the rows are.
+func TestPDFWrappedFirstRowWhenTheNextRowsAreOnTwoPages(t *testing.T) {
+	first := []placedText{{0, 100, "date"}, {100, 100, "vendor"}, {300, 100, "category"}, {420, 100, "amount"},
+		{100, 127, "Figment Design Tools"}, {100, 143, "Greater Boston Ltd"}, {0, 135, "2026-12-02"}, {300, 135, "Office"}, {420, 135, "$9.00"},
+		{0, 175, "2026-12-03"}, {100, 175, "Harbor"}, {300, 175, "Office"}, {420, 175, "$9.00"}}
+	second := []placedText{{0, 100, "2026-12-04"}, {100, 100, "Northwind"}, {300, 100, "Office"}, {420, 100, "$9.00"}}
+	rows, err := decodePDFTables(pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 4 0 R] >>",
+		"<< /Type /Page /Contents 5 0 R >>", "<< /Type /Page /Contents 6 0 R >>",
+		pdfStream("", skiaPage(first...)), pdfStream("", skiaPage(second...))))
+	var got []any
+	for _, row := range rows {
+		got = append(got, row.(map[string]any)["vendor"])
+	}
+	if want := []any{"Figment Design Tools Greater Boston Ltd", "Harbor", "Northwind"}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+// Three centred lines put the values beside the middle one; aligned at the bottom,
+// beside the last. The lines above them still belong to the row.
+func TestPDFFirstRowWithValuesBesideALowerLine(t *testing.T) {
+	wrapped := []placedText{{300, 113, "of expense"}}
+	payee := []placedText{{100, 113, "or payee"}}
+	for name, tc := range map[string]struct {
+		heading []placedText
+		vendor  []int // where its lines are
+		values  int
+	}{
+		"centred, wrapped heading":        {wrapped, []int{127, 143, 159}, 143},
+		"centred, vendor heading wraps":   {payee, []int{129, 145, 161}, 145},
+		"centred, plain heading":          {nil, []int{118, 134, 150}, 134},
+		"bottom, wrapped heading":         {wrapped, []int{127, 143}, 143},
+		"bottom, plain heading":           {nil, []int{127, 143}, 143},
+		"four lines, wrapped heading":     {wrapped, []int{127, 143, 159, 175}, 151},
+		"top, vendor heading wraps":       {payee, []int{127, 143}, 127},
+		"top, three lines, wraps":         {payee, []int{129, 145, 161}, 129},
+		"top, wrapped heading, one line":  {wrapped, []int{127}, 127},
+		"centred on two, wrapped heading": {wrapped, []int{127, 143}, 135},
+	} {
+		parts := []string{"Figment Design Tools", "and Type Foundry of", "Greater Boston Ltd", "Massachusetts"}
+		cells := append([]placedText{{0, 100, "date"}, {100, 100, "vendor"}, {300, 100, "category"}, {420, 100, "amount"}}, tc.heading...)
+		for i, y := range tc.vendor {
+			cells = append(cells, placedText{100, y, parts[i]})
+		}
+		for i, y := range []int{tc.values, 215, 255, 295} {
+			cells = append(cells, placedText{0, y, fmt.Sprintf("2026-12-%02d", i+2)}, placedText{300, y, "Office"}, placedText{420, y, "$9.00"})
+			if i > 0 {
+				cells = append(cells, placedText{100, y, "Harbor"})
+			}
+		}
+		rows, err := decodePDFTables(skiaTablePDF(cells...))
+		if err != nil || len(rows) != 4 {
+			t.Errorf("%s: got %v, %v", name, rows, err)
+			continue
+		}
+		vendor, category := "vendor", "category"
+		if len(tc.heading) > 0 && tc.heading[0].x == 100 {
+			vendor = "vendor or payee"
+		} else if len(tc.heading) > 0 {
+			category = "category of expense"
+		}
+		row := rows[0].(map[string]any)
+		if row[vendor] != strings.Join(parts[:len(tc.vendor)], " ") || row[category] != "Office" {
+			t.Errorf("%s: got %v", name, row)
 		}
 	}
 }
