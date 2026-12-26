@@ -123,7 +123,14 @@ func (g *IntentGraph) undoPartialPlans(nodes []*semNode, before map[int]unplanne
 	return out
 }
 
+// homeFileRe finds a file in the home folder, "~/a.csv". The language has no such
+// shortcut, so a plan would put the file somewhere else.
+var homeFileRe = mustCompileLazy(`(?:^|[\s"'“‘(,])~/`)
+
 func planIsPartial(text, plan, dir string) bool {
+	if homeFileRe.MatchString(text) {
+		return true
+	}
 	known := map[string]bool{}
 	for _, m := range opFileMentionRe.FindAllStringSubmatch(text, -1) {
 		if st, err := os.Stat(filepath.Join(dir, m[1])); err == nil && st.Mode().IsRegular() {
@@ -200,11 +207,12 @@ const (
 const (
 	placeWords    = `(?:reports|backups?|archives?|exports|documents|docs|outputs|te?mp|shared|public|storage|dropbox|cloud|s3|server|usb|director(?:y|ies)|drive|desktop|downloads)`
 	placeKinds    = `(?:(?:new|old|main|home|project|output|archive|backup|shared|public|network|external|local|company|team|google|cloud|hard|usb)\s+)?`
-	startPlaceRe  = `^(?:google\s+drive|dropbox|onedrive|icloud)\b|^(?:(?:the|my|our|your)\s+)?` + placeKinds + placeWords + `(?:\s*[;.]|,?\s+(?:to|into|as|at|under|and\s+(?:an?|the|another|call|name|save|write))\s)`
-	middlePlaceRe = `\b(?:(?:in|into|to|on|onto|at)\s+(?:my|our|your)\s+` + placeKinds + placeWords + `|(?:in|into|on|onto|to)\s+(?:google\s+drive|dropbox|onedrive|icloud)|on\s+the\s+desktop|(?-i:(?:in|into|to)\s+Downloads|on(?:to)?\s+Desktop))` + placeEnd +
+	placeServices = `(?:google\s+drive|dropbox|onedrive|icloud)`
+	startPlaceRe  = `^` + placeServices + placeEnd + `|^(?:(?:the|my|our|your)\s+)?` + placeKinds + placeWords + `(?:\s*[;.]|,?\s+(?:to|into|as|at|under|and\s+(?:an?|the|another|call|name|save|write))\s)`
+	middlePlaceRe = `\b(?:(?:in|into|to|on|onto|at)\s+(?:my|our|your)\s+` + placeKinds + placeWords + `|(?:in|into)\s+` + placeServices + `|(?:csv|json|file|copy|spreadsheet|workbook|sheet|xlsx|pdf|backup|document)\s+on(?:to)?\s+(?:` + placeServices + `|(?:the\s+)?desktop)|(?-i:(?:in|into|to)\s+Downloads))` + placeEnd +
 		`|\b(?:in|into|to)\s+the\s+` + placeKinds + placeWords + `(?:\s*[,;.]|\s+(?:to|into|as|at|under|called|named|titled|saved)\b|\s*$)`
 	folderRe = `(?:^|\b(?:in|into|to|under|inside|within)\s+)(?:(?:the|my|our|your|an?|another|this|that)\s+)?` + placeKinds + `(?:[\w'’-]+\s+)?(?:sub)?folders?` + placeEnd
-	placeEnd = `(?:\s*[,;.]|\s+(?:to|into|as|at|under|called|named|titled|saved|for|with|and)\b|\s*$)`
+	placeEnd = `(?:\s*[,;.]|\s+(?:to|into|as|at|under|called|named|titled|saved|for|with|and\s+(?:an?|the|another|call|name|save|write|e-?mail|send|share|sort|keep|zip|delete))\b|\s*$)`
 )
 
 const tableFileWords = `(?:files?|xlsx?|docx?|pptx?|tsv|jsonl?|md|spreadsheet|workbook|sheet|document|report|page|table|list|copy|deck|presentation|slides|summary|export|memo|note|log|feed|dashboard|dataset|csv|text|pdf|excel|word|powerpoint|html|markdown)`
@@ -371,15 +379,15 @@ func (g *IntentGraph) isFileMoveNode(n *semNode) bool {
 // a.csv to b.csv and c.json", which ask for a table saved under the new names. When
 // the rest is about the first file, as in "and delete the original", it is a copy.
 var (
-	copyThenWorkRe   = mustCompileLazy(`(?i)^\s*(?:please\s+)?copy\s+(?:over\s+)?(?:the\s+)?(?:file\s+)?["'“‘]?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["'”’]?\s+(?:file\s+)?(?:over\s+)?(?:to|into|as)\s+`)
+	copyThenWorkRe   = mustCompileLazy(`(?i)^\s*(?:please\s+)?copy\s+(?:over\s+)?(?:the\s+)?(?:file\s+)?["'“‘]?([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})["'”’]?\s+(?:file\s+)?(?:over\s+)?(?:to|into|as)\s+`)
 	thenWorkRe       = mustCompileLazy(`(?i)^["')”’\]]*(?:\s+file)?(?:\s*,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+|\s+)`)
 	copyThenSourceRe = mustCompileLazy(`(?i)\b(?:delet|remov|eras|discard|trash|dropp?|archiv|zipp?|compress|back(?:ing)?\s+up|open|replac|overwrit|renam|mov)(?:e|ing)?\s+(?:(?:the|that|this|its|my)\s+)?(?:(?:original|source|old|first|copy)(?:\s+(?:one|copy|csv|version))?(?:\s*[,.;]|\s*$|\s+(?:and|then|to|as|from|in|into|when|once|after|file)\b)|it\b|files?\b|both\b|["'“‘]?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\b)`)
 	copyThenSendRe   = mustCompileLazy(`(?i)(?:,|\b(?:and|then))\s+(?:(?:and|then)\s+)*(?:e-?mail|send|forward|share|upload)\s+(?:it|them|this|both|(?:to\s+)?(?:me|us|him|her|everyone|everybody|(?:the|my|our)\s+(?:[\w-]+\s+)?(?:team|group|staff|office|managers?|boss|clients?|customers?|accountant)))\b`)
 )
 
 func mentionsFileMove(text string) bool {
-	if m := copyThenWorkRe.FindStringIndex(text); m != nil {
-		if words, file, end, ok := copyTarget(text[m[1]:]); ok && !strings.Contains(text[:m[1]], file) && !asksForMoreThanACopy(words) {
+	if m := copyThenWorkRe.FindStringSubmatchIndex(text); m != nil {
+		if words, file, end, ok := copyTarget(text[m[1]:]); ok && file != text[m[2]:m[3]] && !asksForMoreThanACopy(words) {
 			rest := text[m[1]+end:]
 			if then := thenWorkRe.FindStringIndex(rest); then != nil {
 				if copyThenSourceRe.MatchString(rest[then[1]:]) || copyThenSendRe.MatchString(rest) {

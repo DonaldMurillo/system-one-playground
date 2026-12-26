@@ -1136,6 +1136,9 @@ func (st *intentPassState) matchStraightEnglish(stepID string, n *semNode, mask 
 
 	case len(mask.Strings) > 1 && intentRelocateFileRe.MatchString(norm),
 		len(mask.Strings) > 0 && intentRelocateIntoRe.MatchString(mask.Masked):
+		if homeFileRe.MatchString(n.text) {
+			return false
+		}
 		verb, src, dst := "", mask.Strings[0], ""
 		if m := intentRelocateIntoRe.FindStringSubmatch(mask.Masked); m != nil {
 			// One of the two spellings, in the author's case.

@@ -550,6 +550,10 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 		"Copy sales.csv to “out.csv” and sort by amount.":                                                                                          `sort sales by amount`,
 		"Move “sales.csv” to “moved.csv”.":                                                                                                         `move file "sales.csv" to "moved.csv"`,
 		"Copy ‘sales.csv’ to ‘out.csv’.":                                                                                                           `copy file "sales.csv" to "out.csv"`,
+		"Copy sales.csv to a report on Dropbox and Google Drive usage called out.docx.":                                                            `in "out.docx"`,
+		"Copy sales.csv to a report on Dropbox and Google Drive called out.docx.":                                                                  `in "out.docx"`,
+		"Copy sales.csv to a guide to Dropbox for beginners called out.docx.":                                                                      `in "out.docx"`,
+		"Copy sales.csv to Dropbox usage notes called out.docx.":                                                                                   `in "out.docx"`,
 		"Copy sales.csv to a report by folder called out.docx.":                                                                                    `in "out.docx"`,
 		"Copy sales.csv to a CSV; save the paid rows as out.csv.":                                                                                  `keep sales where status == "paid"`,
 		"Copy sales.csv to a report; save the paid rows as out.docx.":                                                                              `keep sales where status == "paid"`,
@@ -564,6 +568,33 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("name,status,amount,date\nA,paid,3,12/01/2026\nB,open,4,12/02/2026\n"), 0o644)
 		if a, err := analyzeAssisted(src+"\n", dir); err != nil || !strings.Contains(a.Canonical, `read "sales.csv"`) && !strings.Contains(want, " file ") || !strings.Contains(a.Canonical, want) {
 			t.Errorf("%s: %v\n%s", src, err, a.Canonical)
+		}
+	}
+	// Names with more dots, endings in capitals, and whole paths.
+	dir, dotted := t.TempDir(), t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("name,status,amount\nA,paid,3\nB,open,4\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dotted, "sales.v2.csv"), []byte("name,status,amount\nA,paid,3\nB,open,4\n"), 0o644)
+	for name, want := range map[string]string{"sales.v2.csv": `copy file "sales.csv" to "sales.v2.csv"`, "old.sales.2026-12.csv": `to "old.sales.2026-12.csv"`, "OUT.CSV": `to "OUT.CSV"`, "/tmp/out.csv": `to "/tmp/out.csv"`, "sales.v2.xlsx": `as xlsx in "sales.v2.xlsx"`, "sales.v2.csv and sort by amount descending": `in "sales.v2.csv"`} {
+		if a, err := analyzeAssisted("Copy sales.csv to "+name+".\n", dir); err != nil || !strings.Contains(a.Canonical, want) {
+			t.Errorf("%s: %v\n%s", name, err, a.Canonical)
+		}
+	}
+	if a, err := analyzeAssisted("Move sales.v2.csv to old.sales.csv.\n", dotted); err != nil || !strings.Contains(a.Canonical, `move file "sales.v2.csv" to "old.sales.csv"`) {
+		t.Errorf("a source with two dots: %v\n%s", err, a.Canonical)
+	}
+	// The language has no shortcut for the home folder.
+	for _, src := range []string{"Copy sales.csv to ~/out.csv.", "Move sales.csv to \"~/out.csv\".", "Read sales.csv and save the paid rows to ~/a/out.csv.", "Sort ~/sales.csv by amount and save it to out.csv."} {
+		if a, err := analyzeAssisted(src+"\n", dir); err == nil || !strings.Contains(err.Error(), "home folder") {
+			t.Errorf("%s: %v\n%s", src, err, a.Canonical)
+		}
+	}
+	// One name may be part of the other.
+	for _, name := range []string{"raw_sales.csv", "archive/sales.csv", "sales.csv.csv"} {
+		dir := t.TempDir()
+		_ = os.MkdirAll(filepath.Join(dir, "archive"), 0o755)
+		_ = os.WriteFile(filepath.Join(dir, name), []byte("name,amount\nA,3\nB,4\n"), 0o644)
+		if a, err := analyzeAssisted("Copy "+name+" to sales.csv and sort by amount descending.\n", dir); err != nil || !strings.Contains(a.Canonical, "by amount descending") || !strings.Contains(a.Canonical, `in "sales.csv"`) {
+			t.Errorf("%s: %v\n%s", name, err, a.Canonical)
 		}
 	}
 	for _, src := range []string{"Copy the a.csv file and the b.csv file to docs.", "Copy the a.csv and b.csv files to docs.", "Copy every PDF file into docs.", "Move all the files to docs.", "Copy sales.csv and my notes to docs.", "Copy the newest file to docs.", "Copy the rows from both files to all.csv.", "Copy a.csv and b.csv to docs.", "Copy sales.csv and my notes to out.csv.", "Copy sales.csv and the notes file to out.csv.", "Copy sales.csv, notes.txt to out.csv."} {

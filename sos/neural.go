@@ -72,7 +72,7 @@ var (
 	neuralDurationTokenRe = mustCompileLazy(`^(?:\d+(?:\.\d+)?(?:ns|us|ms|s|m|h|d))+`)
 	neuralNumberTokenRe   = mustCompileLazy(`^-?\d+(?:\.\d+)?`)
 	neuralBareURLRe       = mustCompileLazy(`^https?://[^\s,;"'<>()]+`)
-	neuralBareFilenameRe  = mustCompileLazy(`^(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-]+\.(?:json|jsonl|ndjson|csv|tsv|xlsx|docx|pptx|pdf|eml|mbox|ics|html|htm|zip|txt|log|md|yaml|yml|toml|xml|sos)\b`)
+	neuralBareFilenameRe  = mustCompileLazy(`^/?(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?i:json|jsonl|ndjson|csv|tsv|xlsx|docx|pptx|pdf|eml|mbox|ics|html|htm|zip|txt|log|md|yaml|yml|toml|xml|sos)\b`)
 	neuralPlaceholderRe   = mustCompileLazy(`\$(STR|DUR|NUM)(\d+)`)
 
 	// Unquoted natural-English enum/value patterns (applied only to unquoted
@@ -315,8 +315,8 @@ func MaskEnglishLiterals(text string) NeuralMask {
 
 		// 2.5 Bare unquoted filenames with common data/text extensions
 		// (e.g. orders.json, events.jsonl, reports/summary.txt, top_customers.csv).
-		prevFileOK := i == 0 || (!isMaskWordByte(text[i-1]) && text[i-1] != '.' && text[i-1] != '/' && text[i-1] != '$')
-		if prevFileOK && (isMaskWordByte(ch) || ch == '.') {
+		prevFileOK := i == 0 || (!isMaskWordByte(text[i-1]) && text[i-1] != '.' && text[i-1] != '/' && text[i-1] != '~' && text[i-1] != '$')
+		if prevFileOK && (isMaskWordByte(ch) || ch == '.' || ch == '/') {
 			if loc := neuralBareFilenameRe.FindStringIndex(text[i:]); loc != nil {
 				end := i + loc[1]
 				nextContinuesPath := end < n && (isMaskWordByte(text[end]) || text[end] == '/' || (text[end] == '.' && end+1 < n && isMaskWordByte(text[end+1])))

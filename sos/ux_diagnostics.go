@@ -275,7 +275,9 @@ func DiagnoseEnglishLine(line, dir string) (string, []QuickFix) {
 		}
 	}
 
-	if mentionsFileMove(trimmed) {
+	if homeFileRe.MatchString(trimmed) {
+		hints = append(hints, `"~" does not stand for your home folder here: write the whole path, such as /home/me/a.csv.`)
+	} else if mentionsFileMove(trimmed) {
 		hints = append(hints, `write a file move as its own line with a full destination, such as: Move a.csv to archive/a.csv.`)
 	}
 
