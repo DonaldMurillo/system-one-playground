@@ -224,6 +224,9 @@ func TestEnglishFolderOrganizeRefusesExtraWorkBesideTheFolders(t *testing.T) {
 		"Create a documents folder for papers and logs folder and a spreadsheets folder.\n",
 		"Create a documents folder, a logs folder, and a spreadsheets folder.\n",
 		"Create a documents folder and a spreadsheets folder for data and a logs directory.\n",
+		"Create a documents directory, a logs directory, and a spreadsheets folder.\n",
+		"Create documents, logs, and spreadsheets directories.\n",
+		"Create a documents directory and a logs directory and a spreadsheets folder.\n",
 	} {
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "a.pdf"), []byte("x"), 0o644)

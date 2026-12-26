@@ -207,6 +207,38 @@ func TestPDFFirstRowWithOneCellStaysARow(t *testing.T) {
 	}
 }
 
+// A first row close to the heading must not stop later rows from joining up.
+func TestPDFWrappedRowBelowACloseFirstRow(t *testing.T) {
+	cells := []placedText{{0, 100, "date"}, {100, 100, "vendor"}, {300, 100, "category"}, {420, 100, "amount"},
+		{100, 206, "Greater Boston Ltd"}}
+	vendors := []string{"Harbor", "Northwind", "Figment Design Tools", "AVA Travel", "Zeta"}
+	for i, y := range []int{124, 157, 190, 239, 272} {
+		cells = append(cells, placedText{0, y, fmt.Sprintf("2026-12-%02d", i+2)}, placedText{100, y, vendors[i]},
+			placedText{300, y, "Office"}, placedText{420, y, "$9.00"})
+	}
+	rows, err := decodePDFTables(skiaTablePDF(cells...))
+	if err != nil || len(rows) != 5 {
+		t.Fatalf("got %#v, %v", rows, err)
+	}
+	vendors[2] = "Figment Design Tools Greater Boston Ltd"
+	for i, row := range rows {
+		if got := row.(map[string]any)["vendor"]; got != vendors[i] {
+			t.Errorf("row %d: got %q, want %q", i, got, vendors[i])
+		}
+	}
+}
+
+func TestPDFNameThatStartsWithADigitWraps(t *testing.T) {
+	rows, err := decodePDFTables(skiaTablePDF(
+		placedText{0, 100, "vendor"}, placedText{200, 100, "category"}, placedText{350, 100, "amount"},
+		placedText{0, 133, "Harbor"}, placedText{200, 133, "Office"}, placedText{350, 133, "$84.20"},
+		placedText{0, 166, "1Password"}, placedText{0, 187, "Enterprise"}, placedText{200, 166, "Software"}, placedText{350, 166, "$312.75"},
+		placedText{0, 220, "Zeta"}, placedText{200, 220, "Office"}, placedText{350, 220, "$9.00"}))
+	if err != nil || len(rows) != 3 || rows[1].(map[string]any)["vendor"] != "1Password Enterprise" {
+		t.Errorf("got %#v, %v", rows, err)
+	}
+}
+
 func TestPDFTwoColumnRowsMayLeaveOneEmpty(t *testing.T) {
 	cells := []placedText{{0, 100, "name"}, {200, 100, "notes"}}
 	want := [][2]string{{"Ann", "Done"}, {"Bob", ""}, {"Cat", "Late"}, {"", "No name"}, {"Eve", ""}, {"Fay", "Done"}}

@@ -17,9 +17,10 @@ var (
 	mlRelocateRe      = mustCompileLazy(`(?i)\b(copy|move)\b(.*?)\s(?:into|over\s+to|to)\s+(?:the\s+|an?\s+)?([A-Za-z_][A-Za-z0-9_/-]*)(?:\s+(?:folder|directory)\b)?(,?\s+(?:without\s+(?:deleting|removing|moving|touching|changing)|(?:and|but|while)\s+(?:keep|leave|keeping|leaving))\s+(?:the\s+)?originals?\b(?:\s+(?:in\s+place|where\s+they\s+are|alone)\b)?)?`)
 	mlRelocateVerbRe  = mustCompileLazy(`(?i)\b(?:copy|copies|copied|copying|move|moves|moved|moving)\b`)
 	mlRelocateLinkRe  = mustCompileLazy(`(?i)^(?:[\s,;:]|\b(?:and|then|also|next|please|first|finally|after\s+that|afterwards)\b)*$`)
-	mlFolderClauseRe  = mustCompileLazy(`(?i)^[\s,]*(?:please\s+|first,?\s+)?(?:create|make)\b.*?\bfolders?\b(?:\s+if\s+(?:they|it)\s+(?:don't|do\s+not|doesn't|does\s+not)\s+(?:already\s+)?exist(?:\s+yet)?\b)?`)
-	mlFolderRestRe    = mustCompileLazy(`(?i)^(?:\s+(?:for|to\s+(?:hold|store|keep)|with)\s[\w' -]+?)?(?:\s*,?\s+and\s+(?:an?\s+|the\s+|another\s+)?[\w/-]+\s+folder(?:\s+(?:for|to\s+(?:hold|store|keep)|with)\s[\w' -]+)?)?(?:\s+if\s+(?:they|it)\s+(?:don't|do\s+not|doesn't|does\s+not)\s+(?:already\s+)?exist(?:\s+yet)?)?\s*$`)
-	mlFolderPairRe    = mustCompileLazy(`(?i)^[\s,]*(?:please\s+|first,?\s+)?(?:create|make)\s+(?:(?:an?|the|new|two)\s+)*[\w/-]+\s*,?\s+and\s+(?:(?:an?|the|new)\s+)*[\w/-]+\s+folders\b`)
+	mlFolderClauseRe  = mustCompileLazy(`(?i)^[\s,]*(?:please\s+|first,?\s+)?(?:create|make)\b.*?\b(?:folders?|director(?:y|ies))\b(?:\s+if\s+(?:they|it)\s+(?:don't|do\s+not|doesn't|does\s+not)\s+(?:already\s+)?exist(?:\s+yet)?\b)?`)
+	mlFolderRestRe    = mustCompileLazy(`(?i)^(?:\s+(?:for|to\s+(?:hold|store|keep)|with)\s[\w' -]+?)?(?:\s*,?\s+and\s+(?:an?\s+|the\s+|another\s+)?[\w/-]+\s+(?:folder|directory)(?:\s+(?:for|to\s+(?:hold|store|keep)|with)\s[\w' -]+)?)?(?:\s+if\s+(?:they|it)\s+(?:don't|do\s+not|doesn't|does\s+not)\s+(?:already\s+)?exist(?:\s+yet)?)?\s*$`)
+	mlFolderPairRe    = mustCompileLazy(`(?i)^[\s,]*(?:please\s+|first,?\s+)?(?:create|make)\s+(?:(?:an?|the|new|two)\s+)*[\w/-]+\s*,?\s+and\s+(?:(?:an?|the|new)\s+)*[\w/-]+\s+(?:folders|directories)\b`)
+	mlFolderManyRe    = mustCompileLazy(`(?i)\b(?:folders|directories)\b`)
 	mlFolderWordRe    = mustCompileLazy(`(?i)\b(?:folders?|director(?:y|ies))\b`)
 	mlManifestStartRe = mustCompileLazy(`(?i)^(?:[\s,;:]|\b(?:and|then|also|next|please|finally|after\s+that|afterwards)\b)*(?:save|write|generate|create|make|produce|build|output|list|record)\b.*\bmanifest\b`)
 	mlSecondStepRe    = mustCompileLazy(`(?i)\S\s+(?:save|write|generate|create|make|produce)\b|(?:,|\b(?:and|then))\s*(?:(?:and|then|also|please)\s+)*(?:print|open|run|show|build)\b`)
@@ -423,7 +424,7 @@ func parseFolderRelocations(text, dir1, dir2 string) (steps []folderRelocation, 
 		if clause := mlFolderClauseRe.FindString(rest); clause != "" {
 			rest = rest[len(clause):]
 			// Only the two folders are created, so a third must not go missing.
-			plural := strings.Contains(strings.ToLower(clause), "folders")
+			plural := mlFolderManyRe.MatchString(clause)
 			if folders || plural && !mlFolderPairRe.MatchString(clause) {
 				return nil, "", false
 			}

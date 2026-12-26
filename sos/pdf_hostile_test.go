@@ -111,6 +111,20 @@ func manyFontsPDF(font, shared string) []byte {
 	return onePagePDF("BT /F1 12 Tf (A) Tj ET", "/Font << "+names.String()+">>", pdfStream("", ""), shared)
 }
 
+// numberedFonts is a resource dictionary of n fonts, each ending in its number.
+func numberedFonts(n int, font string) string {
+	var b strings.Builder
+	b.WriteString("<< /Font << ")
+	for i := 0; i < n; i++ {
+		sep := " /X "
+		if strings.HasSuffix(font, "-") {
+			sep = ""
+		}
+		fmt.Fprintf(&b, "/F%d << %s%s%d >> ", i, font, sep, i)
+	}
+	return b.String() + ">> >>"
+}
+
 func TestPDFHostileFilesStayBounded(t *testing.T) {
 	const bigSize = 1 << 20
 	spaces := strings.Repeat(" ", bigSize)
@@ -162,6 +176,19 @@ func TestPDFHostileFilesStayBounded(t *testing.T) {
 			func(i int) string {
 				return fmt.Sprintf("<< /Type /Page /Contents 5 0 R /Resources << /X %d /Font 4 0 R >> >>", i)
 			}), false},
+		{"many fonts sharing one width list", pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
+			"<< /Type /Page /Contents 4 0 R /Resources 5 0 R >>", pdfStream("", "BT /F0 12 Tf (A) Tj ET"), "",
+			"["+many("500 ", 256)+"]", pdfDeflated("/Type /ObjStm /N 1 /First 4", "5 0 "+numberedFonts(20000, "/Widths 6 0 R"))), false},
+		{"many fonts without widths", pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
+			"<< /Type /Page /Contents 4 0 R /Resources 5 0 R >>", pdfStream("", "BT /F0 12 Tf (A) Tj ET"), "",
+			pdfDeflated("/Type /ObjStm /N 1 /First 4", "5 0 "+numberedFonts(20000, "/Subtype /Type1"))), false},
+		{"many fonts with their own first code", pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
+			"<< /Type /Page /Contents 4 0 R /Resources 5 0 R >>", pdfStream("", "BT /F0 12 Tf (A) Tj ET"), "",
+			"["+many("500 ", 256)+"]", pdfDeflated("/Type /ObjStm /N 1 /First 4", "5 0 "+numberedFonts(20000, "/Widths 6 0 R /FirstChar -"))), true},
+		{"number that is really a huge object", pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
+			"<< /Type /Page /Contents 4 0 R /Resources 5 0 R >>", pdfStream("", "BT /F0 12 Tf (A) Tj ET"), "",
+			many("1", bigSize), pdfDeflated("/Type /ObjStm /N 1 /First 4", "5 0 "+numberedFonts(20000, "/FirstChar 6 0 R"))), false},
+		{"strings that never close", []byte("%PDF-1.5\n1 0 obj\n" + many("(", 1<<20) + "\nendobj\n"), false},
 		{"streams that never end", append([]byte("%PDF-1.5\n"), many("1 0 obj <<>>stream\nendobj\n", 1<<18)...), false},
 	}
 	for _, tc := range cases {

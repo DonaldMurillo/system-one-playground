@@ -2,6 +2,7 @@ package sos
 
 import (
 	"bytes"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,7 +22,9 @@ type pdfDoc struct {
 	// Tables that fonts may share: character maps by reference, widths by text.
 	cmaps        map[string]*pdfCMap
 	widths       map[string]*pdfFont
-	simpleWidths map[string][]float64
+	simpleWidths map[string]map[int]float64
+	descendants  map[string]string
+	helvetica    map[int]float64
 }
 
 type pdfObj struct {
@@ -60,7 +63,7 @@ func parsePDFDoc(data []byte, budget *pdfBudget) *pdfDoc {
 	d := &pdfDoc{
 		objs: map[int]pdfObj{}, budget: budget,
 		fontSets: map[string]map[string]*pdfFont{}, fontsBy: map[string]*pdfFont{},
-		cmaps: map[string]*pdfCMap{}, widths: map[string]*pdfFont{}, simpleWidths: map[string][]float64{},
+		cmaps: map[string]*pdfCMap{}, widths: map[string]*pdfFont{}, simpleWidths: map[string]map[int]float64{}, helvetica: pdfHelveticaWidths(), descendants: map[string]string{},
 		dicts: map[string]map[string]string{}, arrays: map[string][]int{},
 	}
 	lastEnd := bytes.LastIndex(data, []byte("endstream"))
@@ -127,13 +130,15 @@ func splitPDFObject(data []byte, start, lastEnd int) (string, []byte, int) {
 	if i := bytes.Index(data[start:], []byte("endobj")); i >= 0 {
 		end = start + i
 	}
+	unclosed := 0
 	for i := start; i < end; {
-		if data[i] == '(' {
+		if data[i] == '(' && unclosed < 16 { // each one that never closes costs a full scan
 			// A string can hold any keyword, so step over it whole.
 			if next := skipPDFString(data[:end], i); next > 0 {
 				i = next
 				continue
 			}
+			unclosed++
 		}
 		if data[i] != 's' || !bytes.HasPrefix(data[i:end], []byte("stream")) ||
 			!bytes.HasSuffix(bytes.TrimRight(data[start:i], " \t\r\n\f\x00"), []byte(">>")) {
@@ -196,8 +201,8 @@ func (d *pdfDoc) decoded(o pdfObj) []byte {
 
 func (d *pdfDoc) expandObjectStream(o pdfObj) {
 	raw := string(d.decoded(o))
-	count, _ := strconv.Atoi(strings.TrimSpace(d.resolve(d.value(o.body, "N"))))
-	first, _ := strconv.Atoi(strings.TrimSpace(d.resolve(d.value(o.body, "First"))))
+	count := pdfInt(d.resolve(d.value(o.body, "N")))
+	first := pdfInt(d.resolve(d.value(o.body, "First")))
 	if first <= 0 || first > len(raw) {
 		return
 	}
@@ -337,19 +342,24 @@ func (d *pdfDoc) loadFont(dict string) *pdfFont {
 	if pdfName(d.value(dict, "Subtype")) == "Type0" {
 		f.codeLen = 2
 		f.defWidth = 1
-		desc := d.resolve(d.value(dict, "DescendantFonts"))
-		cid := d.resolve(strings.Trim(strings.TrimSpace(desc), "[]"))
-		if dw, err := strconv.ParseFloat(strings.TrimSpace(d.resolve(d.value(cid, "DW"))), 64); err == nil {
-			f.defWidth = dw / 1000
-		}
-		w := d.resolve(d.value(cid, "W"))
-		table, ok := d.widths[w]
+		list := d.value(dict, "DescendantFonts")
+		cid, ok := d.descendants[list]
 		if !ok {
+			cid = d.resolve(strings.TrimSpace(strings.Trim(strings.TrimSpace(d.resolve(list)), "[]")))
+			d.descendants[list] = cid
+		}
+		if dw := pdfNumber(d.resolve(d.value(cid, "DW"))); len(dw) == 1 {
+			f.defWidth = dw[0] / 1000
+		}
+		ref := d.value(cid, "W")
+		table, ok := d.widths[ref]
+		if !ok {
+			w := d.resolve(ref)
 			table = &pdfFont{widths: f.widths, spans: f.spans, budget: d.budget}
 			if d.budget.spend(pdfTableCost * len(w)) {
 				parsePDFCIDWidths(w, table)
 			}
-			d.widths[w] = table
+			d.widths[ref] = table
 		}
 		f.widths, f.spans = table.widths, table.spans
 		return f
@@ -360,29 +370,36 @@ func (d *pdfDoc) loadFont(dict string) *pdfFont {
 			scale = m[0]
 		}
 	}
-	widths := d.resolve(d.value(dict, "Widths"))
-	ws, ok := d.simpleWidths[widths]
+	first := pdfInt(d.resolve(d.value(dict, "FirstChar")))
+	list := d.value(dict, "Widths")
+	key := fmt.Sprint(first, scale, list)
+	table, ok := d.simpleWidths[key]
 	if !ok {
-		if !d.budget.spend(pdfTableCost * len(widths)) {
+		src := d.resolve(list)
+		if !d.budget.spend(pdfTableCost * len(src)) {
 			return f
 		}
-		ws = pdfNumbers(widths)
-		d.simpleWidths[widths] = ws
-	}
-	if len(ws) == 0 {
-		if strings.Contains(d.value(dict, "BaseFont"), "Courier") {
-			f.defWidth = 0.6
-		} else {
-			f.widths = pdfHelveticaWidths()
+		ws := pdfNumbers(src)
+		if !d.budget.spend(pdfWidthCost * minInt(len(ws), 256)) {
+			return f
 		}
-		return f
+		if len(ws) > 0 {
+			table = map[int]float64{}
+		}
+		if first >= 0 { // no character has a negative code
+			for i := 0; i < len(ws) && first < 256-i; i++ {
+				table[first+i] = ws[i] * scale
+			}
+		}
+		d.simpleWidths[key] = table
 	}
-	first, _ := strconv.Atoi(strings.TrimSpace(d.resolve(d.value(dict, "FirstChar"))))
-	if first < 0 || first > 255 {
-		return f // no character has such a code
-	}
-	for i := 0; i < len(ws) && first+i < 256; i++ {
-		f.widths[first+i] = ws[i] * scale
+	switch {
+	case table != nil:
+		f.widths = table
+	case strings.Contains(d.value(dict, "BaseFont"), "Courier"):
+		f.defWidth = 0.6
+	default:
+		f.widths = d.helvetica
 	}
 	return f
 }
@@ -543,6 +560,24 @@ func pdfHex(raw []byte) string {
 
 func pdfName(v string) string {
 	return strings.TrimPrefix(strings.TrimSpace(v), "/")
+}
+
+// pdfInt reads a whole number, or 0. Longer text is no number, and strconv would
+// copy all of it into its error.
+func pdfInt(v string) int {
+	if v = strings.TrimSpace(v); len(v) > pdfMaxNumber {
+		return 0
+	}
+	n, _ := strconv.Atoi(v)
+	return n
+}
+
+// pdfNumber reads one number, or nothing.
+func pdfNumber(v string) []float64 {
+	if len(v) > pdfMaxNumber {
+		return nil
+	}
+	return pdfNumbers(v)
 }
 
 func pdfNumbers(v string) []float64 {

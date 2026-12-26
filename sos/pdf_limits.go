@@ -19,6 +19,8 @@ const (
 	pdfStreamCost  = 64  // charged per stream opened, on top of its bytes
 	pdfRangeCost   = 24  // charged per range of character codes
 	pdfTableCost   = 4   // charged per byte of a font's width or character table
+	pdfWidthCost   = 32  // charged per character width kept
+	pdfMaxNumber   = 64  // longest text of one number
 	pdfLargeObject = 1 << 10
 
 	pdfMaxTableCells = 4 << 20 // rows times columns

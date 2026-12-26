@@ -85,8 +85,8 @@ var (
 	ccReadFolderRe      = mustCompileLazy(`(?i)\b(?:read|load|open|combine|collect)\s+(?:all|every)\s+\.?(csv|tsv|json|jsonl|xlsx|excel|docx|pdf|eml|text)\s+files?\s+(?:in|from)\s+(?:the\s+)?(?:folder\s+|directory\s+)?(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./-]+))(?:\s+(?:folder|directory))?(?:\s+matching\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_*?.-]+)))?`)
 	ccAddColumnRe       = mustCompileLazy(`(?i)^(?:add\s+(?:a\s+)?(?:new\s+|computed\s+)?column\s+(?:called\s+|named\s+)?|compute\s+column\s+)([A-Za-z_][A-Za-z0-9_]*)\s+(?:as|equal\s+to|=)\s+(.+)$`)
 	ccAddColumnNatRe    = mustCompileLazy(`(?i)^add\s+(?:a\s+)?(?:computed\s+|new\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+column\s+(?:as|equal\s+to|=)\s+(.+)$`)
-	// "of a.csv", "from the file a.csv", and "of the rows in a.csv", up to the name.
-	ccReadsFileRe       = mustCompileLazy(`(?i)\b(?:(?:of|from|about|using|with|on|for|by|against|comparing)|(?:of|from|about|using|with|for)\s[^,;]*?\s(?:in|on|from))\s+(?:(?:an?|the|this|that|all|my|our)\s+)?(?:(?:[a-z]+\s+){0,2}(?:file|source|dataset|spreadsheet|workbook|sheet|table|list|data|csv|json|excel)\s+)?(?:(?:called|named)\s+)?["']?$`)
+	// "of a.csv", "from the file a.csv", and "the rows in a.csv", up to the name.
+	ccReadsFileRe       = mustCompileLazy(`(?i)\b(?:(?:of|from|about|using|with|on|for|by|against|comparing)|(?:of|from|about|using|with|for)\s[^,;]*?\s(?:in|on|from)|(?:rows?|entries|records|lines|items|data|contents|table|list)\s+(?:in|exported\s[^,;]*?(?:to|as)))\s+(?:(?:an?|the|this|that|all|my|our)\s+)?(?:(?:[a-z]+\s+){0,2}(?:file|source|dataset|spreadsheet|workbook|sheet|table|list|data|csv|json|excel)\s+)?(?:(?:called|named)\s+)?["']?$`)
 	ccDateBeforeTodayRe = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:before\s+today|in\s+the\s+past|overdue)\b`)
 	ccDateAfterTodayRe  = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:after\s+today|in\s+the\s+future|upcoming)\b`)
 	ccDateWithinDaysRe  = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?within\s+(?:the\s+)?last\s+(\d+)\s+days?\b`)

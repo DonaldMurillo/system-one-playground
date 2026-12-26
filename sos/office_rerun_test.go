@@ -177,6 +177,7 @@ func TestEnglishPipelineRerunsWithSeveralOutputs(t *testing.T) {
 		{read + ", and create a Word report called report.docx and a JSON file called software.json.", []string{"report.docx", "software.json"}},
 		{"Convert expenses.csv to software.xlsx.", []string{"software.xlsx"}},
 		{"Turn expenses.csv into software.xlsx.", []string{"software.xlsx"}},
+		{read + ", and save the filtered rows in software.csv and a Word report report.docx.", []string{"software.csv", "report.docx"}},
 	} {
 		t.Run(tc.src, func(t *testing.T) {
 			dir := t.TempDir()
@@ -227,6 +228,12 @@ func TestEnglishPipelineNeverSwapsSourceAndOutput(t *testing.T) {
 		"Read software.csv. Write a summary of the expenses in expenses.csv. Save the result to summary.docx.",
 		"Read software.csv. Write a report from expenses.csv. Save the result to summary.docx.",
 		"Read software.csv. Write a report about the spreadsheet expenses.csv. Save the result to summary.docx.",
+		"Read software.csv. Export the rows in expenses.csv. Save the result to summary.docx.",
+		"Read software.csv. Write a summary of the rows from expenses.csv. Save the result to summary.docx.",
+		"Read software.csv, keep only Software entries, and create a report of the rows exported to expenses.csv. Save it to summary.csv.",
+		"Read software.csv, keep only Software entries, and create a report of rows exported to expenses.csv. Save it to summary.csv.",
+		"Read software.csv, keep only Software entries, and write a summary of the rows exported last week to expenses.csv. Save the result to summary.csv.",
+		"Read software.csv. Write a summary of the rows exported last week to expenses.csv. Save the result to summary.docx.",
 		"Read software.csv. Write a report on the file called expenses.csv. Save the result to summary.docx.",
 	} {
 		dir := t.TempDir()
@@ -248,6 +255,9 @@ func TestEnglishPipelineNeverJoinsWithAnOutput(t *testing.T) {
 		"combine and save to software.csv, also software.json, and to report.docx.",
 		"combine and save to software.csv, plus software.json, plus report.docx.",
 		"combine and save it as software.csv, then as software.json.",
+		"combine and save the filtered rows in software.csv and a Word report report.docx.",
+		"combine and save the rows in software.csv.",
+		"combine and save to report.docx, plus software.csv.",
 	} {
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "expenses.csv"), []byte(rerunExpenses), 0o644)
@@ -260,9 +270,22 @@ func TestEnglishPipelineNeverJoinsWithAnOutput(t *testing.T) {
 	}
 }
 
+func TestEnglishPipelineNeverReadsWhatItUpdates(t *testing.T) {
+	const src = "Update software.csv: read expenses.csv, keep only Software entries, and combine and save to software.csv and software.json.\n"
+	dir := t.TempDir()
+	for _, f := range []string{"expenses.csv", "software.csv", "software.json"} {
+		_ = os.WriteFile(filepath.Join(dir, f), []byte(rerunExpenses), 0o644)
+	}
+	if a, err := analyzeAssisted(src, dir); err == nil && strings.Contains(a.Canonical, `read "software`) {
+		t.Errorf("an output is read:\n%s", a.Canonical)
+	}
+}
+
 func TestEnglishPipelineStillJoinsTwoSources(t *testing.T) {
 	for _, src := range []string{
 		"Join invoices.csv with accounts.csv using AccountID and save to joined.csv.",
+		"Read invoices.csv and accounts.csv, combine them by AccountID, and save to joined.csv.",
+		"Save the rows in invoices.csv, joined with accounts.csv using AccountID, to joined.csv. Join on AccountID.",
 		"Create joined.csv, and combine invoices.csv and accounts.csv using AccountID.",
 		"To create joined.csv, combine invoices.csv with accounts.csv using AccountID.",
 	} {

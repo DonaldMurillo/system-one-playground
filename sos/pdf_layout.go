@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // pdfCell is one piece of text on a line that the page sets apart from its
@@ -528,23 +529,32 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 			return lines
 		}
 	}
-	heading := -1 // the band that holds the first full line
+	heading := -1  // the band that holds the first full line
+	apart := false // that band also held a row, now split off
+	from := 0      // where the band starts in lines
 	for at, band := range bands {
 		header := 0
 		for header < len(band) && len(band[header].cells) < width {
 			header++
 		}
 		if header == len(band) {
+			from += len(band)
 			continue
 		}
 		heading = at
 		// The first full line is the header. Values this close to it belong to
 		// rows of their own, not to a wrapped heading.
 		if !startsWithPDFValue(band[header].cells) {
-			for _, l := range band[header+1:] {
-				if startsWithPDFValue(l.cells) {
-					return lines
+			for i := header + 1; i < len(band); i++ {
+				if !startsWithPDFValue(band[i].cells) {
+					continue
 				}
+				if body, _ := pdfRowPitch(lines[from+i:], width); body < 1.25*math.Abs(band[i].y-band[header].y) {
+					return lines // every row is this close
+				}
+				bands = append(bands[:at:at], append([][]pdfLine{band[:i:i], band[i:]}, bands[at+1:]...)...)
+				apart = true
+				break
 			}
 		}
 		break
@@ -579,7 +589,7 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 		merged.cells = append([]pdfCell(nil), merged.cells...)
 		var columns []pdfCell // stacked lines share a column when they overlap
 		alike, distinct := comparePDFRows(band)
-		distinct = distinct || at == heading && rowUnderPDFHeading(band, width)
+		distinct = distinct || at == heading && (apart || rowUnderPDFHeading(band, width))
 		for _, l := range band {
 			for _, c := range l.cells {
 				k := -1
@@ -829,7 +839,7 @@ func shortPDFRows(lines []pdfLine) map[int]bool {
 
 // sharePDFRow tells the lines of a wrapped cell from a note printed close to the
 // table. A note starts in the first column, where it runs into the next one or
-// sits beside a lone date or number, which would not wrap.
+// sits beside a lone date or number, which would not wrap. "1Password" might.
 func sharePDFRow(a, b pdfLine, first, second float64) bool {
 	if len(a.cells) < len(b.cells) {
 		a, b = b, a
@@ -843,7 +853,7 @@ func sharePDFRow(a, b pdfLine, first, second float64) bool {
 	}
 	second = math.Min(second, a.cells[1].x0)
 	if note := b.cells[0]; len(b.cells) == 1 && note.x0 < second {
-		return note.x1 <= second && (!startsWithPDFValue(a.cells[:1]) || strings.Contains(a.cells[0].text, " "))
+		return note.x1 <= second && (!startsWithPDFValue(a.cells[:1]) || strings.IndexFunc(a.cells[0].text, func(r rune) bool { return r == ' ' || unicode.IsLetter(r) }) >= 0)
 	}
 	return true
 }
