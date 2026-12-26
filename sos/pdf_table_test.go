@@ -727,6 +727,10 @@ func TestPDFRowsThatLookLikePageNotes(t *testing.T) {
 			"[map[December 2026: status:Open vendor:Acme] map[December 2026:8 status:Paid vendor:Beta] map[December 2026:7 status:Paid vendor:Zeta]]"},
 		"an amount alone on the next page": {[][]placedText{{{0, 100, "vendor"}, {170, 100, "amount"}, {0, 133, "Acme"}, {170, 133, "$1.00"}, {0, 166, "Beta"}, {170, 166, "$2.00"}}, {{0, 60, "vendor"}, {170, 60, "amount"}, {170, 93, "$5.00"}, {0, 126, "Harbor"}, {170, 126, "$3.00"}}},
 			"[map[amount:1 vendor:Acme] map[amount:2 vendor:Beta] map[amount:5 vendor:] map[amount:3 vendor:Harbor]]"},
+		"one row on the last page, below a page number and the names": {[][]placedText{{{0, 20, "Page 1"}, {0, 100, "vendor"}, {120, 100, "role"}, {250, 100, "amount"}, {0, 145, "Acme"}, {120, 145, "Free"}, {250, 145, "$1.00"}, {0, 164, "Beta"}, {120, 164, "North"}, {120, 180, "America"}, {250, 164, "$2.00"}, {0, 199, "Zeta"}, {120, 199, "Paid"}, {250, 199, "$3.00"}, {0, 218, "Figment"}, {120, 218, "Paid"}, {250, 218, "$5.00"}}, {{0, 20, "Page 2"}, {0, 60, "vendor"}, {120, 60, "role"}, {250, 60, "amount"}, {0, 105, "Harbor"}, {250, 105, "$4.00"}}},
+			"[map[amount:1 role:Free vendor:Acme] map[amount:2 role:North America vendor:Beta] map[amount:3 role:Paid vendor:Zeta] map[amount:5 role:Paid vendor:Figment] map[amount:4 role: vendor:Harbor]]"},
+		"a word and years beside an empty corner, drawn line by line": {[][]placedText{{{120, 100, "metric"}, {220, 100, "2025"}, {320, 100, "2026"}, {0, 133, "Figment Design"}, {120, 133, "Rev"}, {220, 133, "$2.00"}, {320, 133, "$3.00"}, {0, 149, "Tools"}, {0, 185, "Harbor"}, {120, 185, "Rev"}, {220, 185, "$9.00"}, {320, 185, "$17.00"}}},
+			"[map[2025:2 2026:3 metric:Rev] map[2025:9 2026:17 metric:Rev]]"},
 		"a total far below keeps its place": {[][]placedText{append(page(names, "vendor|amount", "Acme|$9.00", "Beta|$8.00"), page(250, "Total|$17.00")...)}, "[map[amount:9 vendor:Acme] map[amount:8 vendor:Beta] map[amount:17 vendor:Total]]"},
 	} {
 		raw := []byte(nil)

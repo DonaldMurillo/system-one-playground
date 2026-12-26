@@ -948,7 +948,7 @@ func trimPDFPageNotes(rows, above [][]pdfDrawnCell, width int, named bool) (out,
 			if from > 0 && len(page) == 2 && len(last) == 1 && last[0].x0 > next[0].x1 && same(next, rows[0]) && startsPDFCell(next, last[0]) {
 				break // the rest of a cell of the page before
 			}
-			if from > 0 && len(page) == 2 && !number(last, next) && same(next, rows[0]) && pdfDrawnGap(last, next) <= 1.1*pdfDrawnGap(rows[0], rows[1]) {
+			if from > 0 && !number(last, next) && same(next, rows[0]) && pdfDrawnGap(last, next) <= 1.1*pdfDrawnGap(rows[0], rows[1]) {
 				break // as far below the names as the first row is
 			}
 			if number(last, next) || apart(last, next, 2.5) {

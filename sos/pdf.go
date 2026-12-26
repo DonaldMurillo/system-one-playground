@@ -428,10 +428,8 @@ func namesPDFYears(row, next []string) bool {
 			others++
 		}
 	}
-	if pdfYearRe.MatchString(strings.TrimSpace(row[0])) { // beside an empty corner
-		return years > 1 && len(next) <= len(row)+1 && others > 1
-	}
-	return years > 1 && len(next) <= len(row)
+	corner := len(next) == len(row)+1 || pdfYearRe.MatchString(strings.TrimSpace(row[0]))
+	return years > 1 && len(next) <= len(row)+1 && (!corner || others > 1)
 }
 
 // decodePDFTables extracts tabular records across all pages of a PDF document
