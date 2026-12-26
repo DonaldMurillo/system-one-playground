@@ -419,6 +419,22 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 		"Copy sales.csv to out.csv and keep the original.":                                              `in "out.csv"`,
 		"Move the sales.csv file to archive/sales.csv.":                                                 `move file "sales.csv" to "archive/sales.csv"`,
 		"Copy the rows from the sales.csv file where status is paid to paid.csv.":                       `keep sales where status == "paid"`,
+		"Copy sales.csv, quickly filter to rows where status is paid. Save to out.csv.":                 "keep sales where status",
+		"Make a copy of sales.csv without the open rows to out.csv.":                                    `keep sales where status != "open"`,
+		"Copy sales.csv to an Excel workbook called out.xlsx.":                                          `in "out.xlsx"`,
+		"Copy sales.csv to a spreadsheet called out.xlsx.":                                              `in "out.xlsx"`,
+		"Copy sales.csv to a new Excel file out.xlsx.":                                                  `in "out.xlsx"`,
+		"Copy sales.csv to a Word report called out.docx.":                                              `in "out.docx"`,
+		"Copy sales.csv to an HTML report called out.html.":                                             `in "out.html"`,
+		"Copy sales.csv to a new spreadsheet, out.xlsx.":                                                `in "out.xlsx"`,
+		"Copy sales.csv to two files, out.csv and out.json.":                                            `in "out.json"`,
+		"Write sales.csv, sort by amount, to a new spreadsheet, out.xlsx.":                              "sort sales by amount",
+		"Copy sales.csv to both out.csv and out.json.":                                                  `in "out.json"`,
+		"Copy sales.csv to a clean spreadsheet named out.csv.":                                          `copy file "sales.csv" to "out.csv"`,
+		"To prepare sales.csv, deduplicate by name and save to clean.csv.":                              "unique",
+		"To update sales.csv, deduplicate by name and save to clean.csv.":                               "unique",
+		"To prepare sales.csv, filter rows by --status option and save to out.csv.":                     "keep sales where",
+		"To update sales.csv, filter rows by --status option and save to out.csv.":                      "keep sales where",
 	} {
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("name,status,amount,date\nA,paid,3,12/01/2026\nB,open,4,12/02/2026\n"), 0o644)
@@ -431,9 +447,25 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 			t.Errorf("%s: not taken for a move of files", src)
 		}
 	}
-	for _, src := range []string{"Copy sales.csv to out.csv and delete the original.", "Copy sales.csv to out.csv and remove it.", "Copy sales.csv to out.csv, deleting the original.", "Copy sales.csv to out.csv, zipping the original.", "Copy sales.csv to out.csv, archiving sales.csv.", "Copy sales.csv to out.csv, renaming the original to old.csv.", "Copy sales.csv to out.csv, moving it to archive.", "Copy sales.csv to out.csv, then rename it to old.csv.", "Copy sales.csv to out.csv and copy notes.txt to backup."} {
+	for _, src := range []string{"Copy sales.csv to out.csv and delete the original.", "Copy sales.csv to out.csv and remove it.", "Copy sales.csv to out.csv, deleting the original.", "Copy sales.csv to out.csv, zipping the original.", "Copy sales.csv to out.csv, archiving sales.csv.", "Copy sales.csv to out.csv, renaming the original to old.csv.", "Copy sales.csv to out.csv, moving it to archive.", "Copy sales.csv to out.csv, then rename it to old.csv.", "Copy sales.csv to out.csv and copy notes.txt to backup.", "Copy sales.csv to a folder called backup.", "Copy sales.csv to the backup folder.", "Copy sales.csv to backup and the file notes.csv."} {
 		if !mentionsFileMove(src) {
 			t.Errorf("%s: the rest is about files", src)
+		}
+	}
+}
+
+// A file moved to a name for another format would not open under it.
+func TestEnglishMoveDoesNotChangeTheFormat(t *testing.T) {
+	for _, dst := range []string{"out.xlsx", "an Excel workbook called out.xlsx", "a PDF report called out.pdf", "the Excel file out.xlsx", "a Markdown file called out.md"} {
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("name,status\nA,paid\n"), 0o644)
+		if a, err := analyzeAssisted("Move sales.csv to "+dst+".\n", dir); err == nil {
+			t.Errorf("%s:\n%s", dst, a.Canonical)
+		}
+	}
+	for src, want := range map[string]string{"Rename sales.csv to sales.json.": `move file "sales.csv" to "sales.json"`, "Move notes.txt to notes.md.": `move file "notes.txt" to "notes.md"`} {
+		if a, err := analyzeAssisted(src+"\n", t.TempDir()); err != nil || !strings.Contains(a.Canonical, want) {
+			t.Errorf("%s: %v\n%s", src, err, a.Canonical)
 		}
 	}
 }
@@ -483,6 +515,7 @@ func TestEnglishMergeOnALowercaseKey(t *testing.T) {
 		"To refresh joined.csv, read sales.csv, keep only rows where status is paid, and save to joined.csv.",
 		"To refresh ./joined.csv, read sales.csv, keep only rows where status is paid, and save to ./joined.csv.",
 		"To refresh joined.csv, deduplicate sales.csv by name and save to joined.csv.",
+		"To refresh joined.csv, read sales.csv and keep only rows where status is paid.",
 	} {
 		first, err := compile(src)
 		if err != nil || !strings.Contains(first, `joined.csv"`) {
@@ -494,6 +527,10 @@ func TestEnglishMergeOnALowercaseKey(t *testing.T) {
 		if again, err := compile(src, "joined.csv"); err != nil || again != first {
 			t.Errorf("%s: a second run is %v\n%s", src, err, again)
 		}
+	}
+	src := "To refresh joined.csv, read sales.csv, combine totals by status, and save a report to summary.docx."
+	if again, err := compile(src, "joined.csv"); err == nil && strings.Contains(again, `read "joined.csv"`) {
+		t.Errorf("%s: a second run reads its output\n%s", src, again)
 	}
 	for _, src := range []string{
 		"Merge invoices.csv and accounts.csv with notes.txt on sku and save to out.csv.",

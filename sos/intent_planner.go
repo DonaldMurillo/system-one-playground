@@ -194,7 +194,11 @@ const (
 	fileOpCopyRole = "fs.copy_file"
 )
 
-var fileMoveMentionRe = mustCompileLazy(`(?i)\b(move|rename|copy)\s+(?:(?:the\s+)?(?:file\s+)?["']?([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})["']?(?:\s+file)?|it|them|the\s+(?:file|original))\s+(?:over\s+)?(?:to|into|as)\s+(?:(?:the|a)\s+)?(?:new\s+)?(?:(?:csv\s+|json\s+|text\s+|pdf\s+)?file\s+(?:(?:called|named)\s+)?)?["']?([A-Za-z0-9_./-]*)`)
+// copyTargetWords may introduce the name of the file to copy to: "a new Excel workbook
+// called ".
+const copyTargetWords = `(?:(?:the|an?|another|our|my|both|two|three)\s+)?(?:(?:new|clean|fresh|separate|second|different|single|simple|plain|backup|archive|shared|final|short|extra|tab-separated|comma-separated|csv|json|text|pdf|excel|word|html|markdown)\s+){0,3}(?:(?:files?|spreadsheet|workbook|sheet|document|report|page|table|copy)\b,?\s+)?(?:(?:called|named|titled)\s+)?`
+
+var fileMoveMentionRe = mustCompileLazy(`(?i)\b(move|rename|copy)\s+(?:(?:the\s+)?(?:file\s+)?["']?([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})["']?(?:\s+file)?|it|them|the\s+(?:file|original))\s+(?:over\s+)?(?:to|into|as)\s+` + copyTargetWords + `["']?([A-Za-z0-9_./-]*)`)
 
 // What a sentence asks to copy or move stands between the verb and "to". It is
 // several files, or one that is not named, when these say so; anything else is one
@@ -206,7 +210,7 @@ var (
 	anyFileRe      = mustCompileLazy(`(?i)\bfiles?\b`)
 	namedFileRe    = mustCompileLazy(`(?i)[\w/-][\w./-]*\.[a-z0-9]{1,8}\b`)
 	sentenceEndRe  = mustCompileLazy(`[.!?;](?:\s|$)|\n`)
-	fileAndMoreRe  = mustCompileLazy(`(?i)[\w/-][\w./-]*\.[a-z0-9]{1,8}["']?(?:\s+file)?\s*(?:,\s*and\b|,|\band\b|\bor\b|\bplus\b|&)\s*(?:(?:then|just|first|please|next|now|finally|simply|kindly)\b,?\s*)*["']?([\w./-]+)`)
+	fileAndMoreRe  = mustCompileLazy(`(?i)[\w/-][\w./-]*\.[a-z0-9]{1,8}["']?(?:\s+file)?\s*(?:,\s*and\b|,|\band\b|\bor\b|\bplus\b|&)\s*(?:(?:then|just|first|please|next|now|maybe|simply|\w{2,}[a-oq-z]ly),?\s+)*["']?([\w./-]+)`)
 	anotherThingRe = mustCompileLazy(`(?i)^(?:all\s+|both\s+)?(?:the|my|our|an?|another|this|that|these|those)\s`)
 	partOfTableRe  = mustCompileLazy(`(?i)^[^,]*\b(?:rows?|records?|entries|lines|columns?|data|values?|top|first|last|\w+(?:est|s)\s+(?:by|per|for\s+each))\b`)
 	tableWorkRe    = mustCompileLazy(`(?i)^(?:(?:sort|order|rank|keep|filter|sav|export|writ|stor|remov|drop|exclud|delet|discard|add|group|summari[sz]|total|calculat|comput|count|sum|limit|tak|select|choos|convert|join|merg|combin|chang|turn|put|plac|clean|format|reformat|standardi[sz]|normali[sz]|find|extract|get|pull|pick|renam|replac|round|trim|strip|upper-?cas|lower-?cas|capitali[sz]|split|fill|pars|mark|revers|updat|reorder|dedup|deduplicat|skip|show|fix|set|mak|us|appl|correct|adjust|cast|mov|translat|multipl|divid|subtract|compar|label|tag|flag|highlight|leav|shorten|tidy|narrow|reduc|restrict)[bdglmnprt]?(?:e|es|ed|ing|s|y|ies|ied)?|also|only|with|without|where|when|but|in|by|on|\w{3,}ing)$`)
@@ -257,7 +261,7 @@ func (g *IntentGraph) isFileMoveNode(n *semNode) bool {
 // a.csv to b.csv and c.json", which ask for a table saved under the new names. When
 // the rest is about the first file, as in "and delete the original", it is a copy.
 var (
-	copyThenWorkRe   = mustCompileLazy(`(?i)^\s*(?:please\s+)?copy\s+(?:over\s+)?(?:the\s+)?(?:file\s+)?["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["']?\s+(?:file\s+)?(?:over\s+)?(?:to|into|as)\s+(?:(?:the|a)\s+)?(?:new\s+)?(?:(?:csv\s+|json\s+|text\s+|pdf\s+)?file\s+(?:(?:called|named)\s+)?)?["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["']?(?:\s+file)?(?:\s*,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+|\s+)`)
+	copyThenWorkRe   = mustCompileLazy(`(?i)^\s*(?:please\s+)?copy\s+(?:over\s+)?(?:the\s+)?(?:file\s+)?["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["']?\s+(?:file\s+)?(?:over\s+)?(?:to|into|as)\s+` + copyTargetWords + `["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["']?(?:\s+file)?(?:\s*,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+|\s+)`)
 	copyThenSourceRe = mustCompileLazy(`(?i)\b(?:delet|remov|eras|discard|trash|dropp?|archiv|zipp?|compress|back(?:ing)?\s+up|open|replac|overwrit|renam|mov)(?:e|ing)?\s+(?:(?:the|that|this|its|my)\s+)?(?:original|source|old|first|copy|it\b|files?\b|both\b|[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\b)`)
 )
 
@@ -273,6 +277,14 @@ func mentionsFileMove(text string) bool {
 	}
 	return false
 }
+
+// convertsFile reports whether two names stand for data in different formats, so that a
+// file under the new name must be written anew.
+func convertsFile(a, b string) bool {
+	return !sameFileExt(a, b) && dataFileRe.MatchString(strings.Trim(a, `"`)) && (dataFileRe.MatchString(strings.Trim(b, `"`)) || strings.EqualFold(filepath.Ext(strings.Trim(b, `"`)), ".md"))
+}
+
+var dataFileRe = mustCompileLazy(`(?i)\.(?:csv|tsv|json|jsonl|xlsx|docx|pptx|pdf|html)$`)
 
 func sameFileExt(a, b string) bool {
 	return strings.EqualFold(filepath.Ext(strings.Trim(a, `"`)), filepath.Ext(strings.Trim(b, `"`)))

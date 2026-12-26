@@ -63,7 +63,7 @@ var (
 	intentMathFirstRe        = mustCompileLazy(`^(?:compute|calculate)\s+([A-Za-z_][A-Za-z0-9_]*)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\s+(times|multiplied by|plus|added to|minus|divided by)\s+([A-Za-z_][A-Za-z0-9_]*)$`)
 	intentWaitDurRe          = mustCompileLazy(`^(?:pause|sleep|wait|hold on|delay(?:\s+execution)?)\s+(?:(?:for|by)\s+)?\$DUR0$`)
 	intentWaitUnitRe         = mustCompileLazy(`^(?:pause|sleep|wait|hold on|delay(?:\s+execution)?)\s+(?:(?:for|by)\s+)?\$NUM0\s+(seconds?|minutes?|milliseconds?|ms)$`)
-	intentRelocateFileRe     = mustCompileLazy(`^(move|copy|rename)\s+(?:the\s+)?(?:file\s+)?\$STR0\s+(?:file\s+)?(?:over\s+)?(?:to|into|as)\s+(?:(?:the|a)\s+)?(?:new\s+)?(?:(?:csv\s+|json\s+|text\s+|pdf\s+)?file\s+(?:(?:called|named)\s+)?)?\$STR1(?:\s+file)?$`)
+	intentRelocateFileRe     = mustCompileLazy(`^(move|copy|rename)\s+(?:the\s+)?(?:file\s+)?\$STR0\s+(?:file\s+)?(?:over\s+)?(?:to|into|as)\s+` + copyTargetWords + `\$STR1(?:\s+file)?$`)
 	intentRelocateIntoRe     = mustCompileLazy(`(?i)^\s*(move|copy)\s+(?:the\s+)?(?:file\s+)?\$STR0\s+(?:file\s+)?(?:into\s+(?:the\s+|a\s+)?((?:[A-Za-z0-9_]|\$NUM\d)(?:[A-Za-z0-9_/-]|\$NUM\d)*)(?:\s+(?:folder|directory))?|to\s+(?:the\s+|a\s+)?((?:[A-Za-z0-9_]|\$NUM\d)(?:[A-Za-z0-9_/-]|\$NUM\d)*)\s+(?:folder|directory))\s*\.?\s*$`)
 	intentNotAFolderRe       = mustCompileLazy(`(?i)^(?:it|them|there|trash|bin|desktop|downloads|home|folder|directory|parent|current|same)$`)
 	intentRemoveFileRe       = mustCompileLazy(`^(?:delete|remove|get rid of|trash|unlink|erase)\s+(?:the\s+)?file\s+\$STR0$`)
@@ -1148,8 +1148,10 @@ func (st *intentPassState) matchStraightEnglish(stepID string, n *semNode, mask 
 		} else {
 			verb, dst = intentRelocateFileRe.FindStringSubmatch(norm)[1], mask.Strings[1]
 			// Without an extension the destination may be a folder, and "copy
-			// a.csv to a.xlsx" asks for a conversion rather than a duplicate.
-			if filepath.Ext(strings.Trim(dst, `"`)) == "" || verb == "copy" && !sameFileExt(src, dst) {
+			// a.csv to a.xlsx" asks for a conversion rather than a duplicate. Moved
+			// there, the file would not open.
+			if filepath.Ext(strings.Trim(dst, `"`)) == "" || verb == "copy" && !sameFileExt(src, dst) ||
+				verb == "move" && convertsFile(src, dst) {
 				return false
 			}
 		}

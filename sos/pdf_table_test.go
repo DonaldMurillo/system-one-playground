@@ -478,7 +478,7 @@ func TestPDFPageNotesAwayFromTheColumns(t *testing.T) {
 		"[map[amount:9 vendor:Figment] map[amount:8 vendor:Harbor] map[amount:7 vendor:Zeta]]":       two,
 		"[map[amount:9 date:2026-12-01 vendor:Figment] map[amount:8 date:2026-12-02 vendor:Harbor]]": one,
 	} {
-		if rows, err := decodePDFTables(raw); err != nil || fmt.Sprint(rows) != want {
+		if rows, err := decodePDFTables(raw); err != nil || fmt.Sprint(rows) != strings.TrimSpace(want) {
 			t.Errorf("got %v, %v, want %s", rows, err, want)
 		}
 	}
@@ -585,10 +585,64 @@ func TestPDFPlainHeadersAndFooters(t *testing.T) {
 	for want, cells := range map[string][]placedText{
 		"[map[amount:9 vendor:Figment] map[amount:8 vendor:Harbor] map[amount:17 vendor:Total]]": {{0, 100, "vendor"}, {350, 100, "amount"}, {0, 120, "Figment"}, {350, 120, "$9.00"},
 			{0, 140, "Harbor"}, {350, 140, "$8.00"}, {0, 200, "Total"}, {350, 200, "$17.00"}},
-		"[map[Feb:3 Jan:2] map[Feb:5 Jan:4]]": {{120, 100, "Jan"}, {350, 100, "Feb"}, {0, 133, "North"}, {120, 133, "2"}, {350, 133, "3"}, {0, 166, "South"}, {120, 166, "4"}, {350, 166, "5"}},
+		"[map[Feb:3 Jan:2] map[Feb:5 Jan:4]]":  {{120, 100, "Jan"}, {350, 100, "Feb"}, {0, 133, "North"}, {120, 133, "2"}, {350, 133, "3"}, {0, 166, "South"}, {120, 166, "4"}, {350, 166, "5"}},
+		" [map[Feb:3 Jan:2] map[Feb:5 Jan:4]]": {{120, 100, "Jan"}, {350, 100, "Feb"}, {0, 125, "North"}, {0, 141, "America"}, {120, 133, "2"}, {350, 133, "3"}, {0, 175, "South"}, {120, 175, "4"}, {350, 175, "5"}},
+		"[map[amount:9 vendor:Figment]]":       {{0, 50, "Acme Corp"}, {350, 50, "December 2026"}, {0, 100, "vendor"}, {350, 100, "amount"}, {0, 133, "Figment"}, {350, 133, "$9.00"}, {0, 700, "Confidential"}, {350, 700, "Page 1 of 1"}},
 	} {
-		if rows, err := decodePDFTables(skiaTablePDF(cells...)); err != nil || fmt.Sprint(rows) != want {
+		if rows, err := decodePDFTables(skiaTablePDF(cells...)); err != nil || fmt.Sprint(rows) != strings.TrimSpace(want) {
 			t.Errorf("got %v, %v, want %s", rows, err, want)
+		}
+	}
+}
+
+// Rows of a table that look like notes of a page, and notes above and below plain ones.
+func TestPDFRowsThatLookLikePageNotes(t *testing.T) {
+	const names, year = 100, "Acme Corp|December 2026"
+	page := func(top int, lines ...string) (cells []placedText) {
+		for i, line := range lines {
+			for k, text := range strings.Split(line, "|") {
+				cells = append(cells, placedText{k * 170, top + 33*i, text})
+			}
+		}
+		return cells
+	}
+	printed := func(cells []placedText, count string) []placedText {
+		return append(cells, placedText{0, 20, "12/26/26, 1:00 PM"}, placedText{250, 20, "Team"}, placedText{0, 1000, "https://example.com/team"}, placedText{600, 1000, count})
+	}
+	above := func(cells []placedText, y int, line string) []placedText { return append(page(y, line), cells...) }
+	people := []string{"name|role", "Alice|Engineer", "Bob|Designer"}
+	for name, c := range map[string]struct {
+		pages [][]placedText
+		want  string
+	}{
+		"words before the first amount": {[][]placedText{page(names, "vendor|status|amount", "Acme|Pending|TBD", "Beta|Pending|TBD", "Harbor|Paid|$8.00", "Zeta|Paid|$7.00")},
+			"[map[amount:TBD status:Pending vendor:Acme] map[amount:TBD status:Pending vendor:Beta] map[amount:8 status:Paid vendor:Harbor] map[amount:7 status:Paid vendor:Zeta]]"},
+		"words on the second page": {[][]placedText{page(names, "vendor|status|amount", "Acme|Paid|$10.00", "Beta|Paid|$20.00"), page(names, "Gamma|Paid|$30.00", "Delta|Paid|$40.00", "Epsilon|Pending|TBD", "Zeta|Paid|$50.00")},
+			"[map[amount:10 status:Paid vendor:Acme] map[amount:20 status:Paid vendor:Beta] map[amount:30 status:Paid vendor:Gamma] map[amount:40 status:Paid vendor:Delta] map[amount:TBD status:Pending vendor:Epsilon] map[amount:50 status:Paid vendor:Zeta]]"},
+		"plain words printed by Chrome": {[][]placedText{printed(page(names, people...), "1/1")}, "[map[name:Alice role:Engineer] map[name:Bob role:Designer]]"},
+		"years as names on both pages": {[][]placedText{page(names, "category|2025|2026", "Rent|10|20", "Power|30|40"), page(names, "category|2025|2026", "Water|50|60", "Gas|70|80")},
+			"[map[2025:10 2026:20 category:Rent] map[2025:30 2026:40 category:Power] map[2025:50 2026:60 category:Water] map[2025:70 2026:80 category:Gas]]"},
+		"days as names on both pages": {[][]placedText{page(names, "customer|current|30-day", "Acme|10|20", "Beta|30|40"), page(names, "customer|current|30-day", "Gamma|50|60", "Delta|70|80")},
+			"[map[30-day:20 current:10 customer:Acme] map[30-day:40 current:30 customer:Beta] map[30-day:60 current:50 customer:Gamma] map[30-day:80 current:70 customer:Delta]]"},
+		"short dates": {[][]placedText{page(names, "date|vendor|amount", "12/30|Acme|$1.00", "12/31|Beta|$2.00", "1/1|Gamma|$3.00", "1/2|Delta|$4.00")},
+			"[map[amount:1 date:12/30 vendor:Acme] map[amount:2 date:12/31 vendor:Beta] map[amount:3 date:1/1 vendor:Gamma] map[amount:4 date:1/2 vendor:Delta]]"},
+		"short dates and words":         {[][]placedText{page(names, "date|task", "12/31|Plan", "1/1|Rest")}, "[map[date:12/31 task:Plan] map[date:1/1 task:Rest]]"},
+		"a title far above plain words": {[][]placedText{above(page(names, people...), 30, year)}, "[map[name:Alice role:Engineer] map[name:Bob role:Designer]]"},
+		"room below names of plain words": {[][]placedText{append(page(80, "vendor|status"), page(names+33, "Acme|Open", "Beta|Pending", "Zeta|Paid")...)},
+			"[map[status:Open vendor:Acme] map[status:Pending vendor:Beta] map[status:Paid vendor:Zeta]]"},
+		"room below the names, and a blank": {[][]placedText{append(page(80, "vendor|status|amount"), page(names+33, "Acme|Open|due", "Beta|Paid|$8.00", "Zeta|Paid|$7.00")...)},
+			"[map[amount:due status:Open vendor:Acme] map[amount:8 status:Paid vendor:Beta] map[amount:7 status:Paid vendor:Zeta]]"},
+		"a total far below keeps its place": {[][]placedText{append(page(names, "vendor|amount", "Acme|$9.00", "Beta|$8.00"), page(250, "Total|$17.00")...)}, "[map[amount:9 vendor:Acme] map[amount:8 vendor:Beta] map[amount:17 vendor:Total]]"},
+	} {
+		raw := []byte(nil)
+		if len(c.pages) == 1 {
+			raw = onePagePDF(skiaPage(c.pages[0]...), "")
+		} else {
+			raw = pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 4 0 R] >>", "<< /Type /Page /Contents 5 0 R >>", "<< /Type /Page /Contents 6 0 R >>",
+				pdfStream("", skiaPage(c.pages[0]...)), pdfStream("", skiaPage(c.pages[1]...)))
+		}
+		if rows, err := decodePDFTables(raw); err != nil || fmt.Sprint(rows) != c.want {
+			t.Errorf("%s: got %v, %v", name, rows, err)
 		}
 	}
 }

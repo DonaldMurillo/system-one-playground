@@ -18,7 +18,7 @@ var (
 	opSaveTargetRe  = mustCompileLazy(`(?i)\b(sav(?:e|es|ed|ing)|export(?:s|ed|ing)?|writ(?:e|es|ing|ten)|output|convert|turn|put|stored?|dump(?:ed)?|send)\b((?:[^.!?\n]|\.\w)*?)\b(to|as|into|in)\s+(?:` + opNewFileWords + `["']?[\w./-]+\.\w+["']?\s*(?:,\s*(?:and\s+)?|and\s+(?:to\s+)?))*` + opNewFileWords + `["']?$`)
 	opSavedThingRe  = mustCompileLazy(`(?i)^\s*(?:(?:it|them|this|that|these|those|everything|(?:the\s+)?(?:results?|output))\s*)?$`)
 	opComparisonRe  = mustCompileLazy(`(?i)\b(?:compar\w*|against|versus|vs|match\w*|join\w*|merg\w*|link\w*|relat\w*|map\w*|add\w*|append\w*|next)\b`)
-	opLaterTargetRe = mustCompileLazy(`(?i)\b(?:to|as|into|in|called|named)\s+["']?[\w./-]+\.\w+`)
+	opLaterTargetRe = mustCompileLazy(`(?i)\b(?:(?:to|as|into|in|called|named)\s+|(?:to|as|into)\s+` + copyTargetWords + `)["']?[\w./-]+\.\w+`)
 	opThenTargetRe  = mustCompileLazy(`(?i)^["']?\s+(?:to|as|into)\s`)
 	opThenFileRe    = mustCompileLazy(`(?i)^["']?\s+(?:to|as|into)\s+(?:[\w-]+\s+){0,6}?["']?[\w./-]+\.\w+`)
 	opAndTargetRe   = mustCompileLazy(`(?i)^["']?\s*,?\s+and\s+(?:also\s+)?(?:(?:(?:save|export|write|output|store|put|send)\s+(?:[a-z]+\s+){0,4}?)?(?:to|as|into)\s|(?:an?|another)\s+(?:[a-z]+\s+){0,3}(?:called|named|titled)\s)`)
@@ -33,11 +33,13 @@ var (
 	opDirectAfterRe  = mustCompileLazy(`(?i)^["']?\s*(?:$|[.;!?](?:\s|$)|,\s|and\s|from\s|with\s|containing\s)`)
 	opAndCreateRe    = mustCompileLazy(`(?i)^["']?\s*,?\s+and\s+(?:also\s+)?(?:create|save|export|write|build|generate|produce|to|as|into)\b`)
 	// "to refresh a.csv" and "update the totals in a.csv", when more must follow.
-	opRefreshRe   = mustCompileLazy(`(?i)(?:^|[.,!?\n]\s*)(?:please\s+)?(?:to\s+)?(?:refresh|update|rebuild|regenerate|recreate|replace|redo|renew|create|build|generate|make|produce|prepare|get|fill|populate|overwrite|write)\s+((?:[\w-]+\s+){0,7}?)["']?$`)
-	opReadsNextRe = mustCompileLazy(`(?i)^["']?[^\n]*?\b(?:read|reading|open|opening|load|loading|take|taking|filter|filtering|use|using|from)\s+(?:[\w-]+\s+){0,5}?["']?[\w./-]+\.\w+`)
+	opRefreshRe    = mustCompileLazy(`(?i)(?:^|[.,!?\n]\s*)(?:please\s+)?(?:to\s+)?(?:refresh|update|rebuild|regenerate|recreate|replace|redo|renew|create|build|generate|make|produce|prepare|get|fill|populate|overwrite|write)\s+((?:[\w-]+\s+){0,7}?)["']?$`)
+	opReadsNextRe  = mustCompileLazy(`(?i)^["']?[^\n]*?\b(?:read|reading|open|opening|load|loading|take|taking|filter|filtering|use|using|from)\s+(?:[\w-]+\s+){0,5}?["']?[\w./-]+\.\w+`)
+	opMakesRe      = mustCompileLazy(`(?i)\b(?:refresh|rebuild|regenerate|recreate|redo|renew|create|build|generate|make|produce|fill|populate|overwrite|write)\s+(?:[\w-]+\s+){0,7}?["']?$`)
+	opReadsFirstRe = mustCompileLazy(`(?i)^["']?\s*[,:]\s*(?:(?:please|first)\s+)?(?:read|open|load|take|use)\s+(?:[\w-]+\s+){0,5}?["']?[\w./-]+\.\w+`)
 	// "to refresh a.csv, merge b.csv and c.csv" and "to rebuild a.csv, sort b.csv".
 	opPurposeRe   = mustCompileLazy(`(?i)(?:^|[.!?\n]\s*)(?:please\s+)?to\s+[a-z]+\s+(?:[\w-]+\s+){0,7}?["']?$`)
-	opWorksNextRe = mustCompileLazy(`(?i)^["']?\s*,\s*(?:please\s+)?(?:sort|filter|clean|deduplicate|remove|summari[sz]e|group|total|keep)\s`)
+	opWorksNextRe = mustCompileLazy(`(?i)^["']?\s*,\s*(?:please\s+)?(?:sort|filter|clean|deduplicate|remove|summari[sz]e|group|total|keep|format|convert|turn|export|count|rank|order|apply)\s`)
 	opJoinsNextRe = mustCompileLazy(`(?i)^["']?\s*,\s*(?:please\s+)?(?:join|merge|combine|match|compare|reconcile)\s`)
 	// "merge a.csv and b.csv on sku into ", with both files before it.
 	opMergedIntoRe  = mustCompileLazy(`(?i)\b(?:merge|join|combine|match)\b((?:[^.!?\n]|\.\w)*?)\s(?:into|to|as)\s+` + opNewFileWords + `["']?$`)
@@ -52,7 +54,7 @@ var (
 	opNewFileRe = mustCompileLazy(`(?i)\b(?:create|make|build|generate|produce|prepare|draft|save|write|export|output)\s+(?:(?:me|us)\s+)?((?:an?|another|new)(?:\s+[\w-]+){1,8}?)\s+(?:called|named|titled|(?:saved|exported|written)\s+(?:to|as|in|into))\s+["']?$`)
 	// "from a source" and "of the dataset" say where the data comes from.
 	opFromSourceRe  = mustCompileLazy(`(?i)\b(?:(?:from|using)|(?:of|in|on)\s+(?:an?|the|this|that|these|those|my|our|your|their|its))\b`)
-	opJoiningWordRe = mustCompileLazy(`(?i)\b(?:from|using|against|read\w*|open\w*|compar\w*|join\w*|match\w*|merg\w*|combin\w*)\b`)
+	opJoiningWordRe = mustCompileLazy(`(?i)\b(?:from|using|against|read\w*|open\w*|compar\w*|join\w*|match\w*|merg\w*|combin\w*|cop(?:y|ies)\s+of)\b`)
 	// "a.csv and b.csv", "a.csv with the rows in b.csv", and what is no such list.
 	opListedWithRe = mustCompileLazy(`(?i)^["']?\s*(?:,|(?:,\s*)?(?:and|with|plus|against|to|&)\s)\s*(?:[a-z]+\s+){0,5}["']?$`)
 	opNotListedRe  = mustCompileLazy(`(?i)\b(?:it|them|also|an?|cop(?:y|ies)|along|as|into|save\w*|export\w*|writ\w+|output|put|store|dump|send|convert|turn|create|make|build|generate|produce|keep|sort|filter|take|then|update|refresh)\b`)
@@ -211,6 +213,13 @@ func namesOutputFirst(text string) bool {
 	m := opRefreshRe.FindStringSubmatch(text[:start])
 	if m == nil || opJoiningWordRe.MatchString(m[1]) {
 		return false
+	}
+	for _, loc := range mentions[1:] {
+		if other := text[loc[0]:loc[1]]; other != name && isOfficeSaveTarget(text[:loc[0]], other, text[loc[1]:]) {
+			// "To update a.csv, sort it and save to b.csv" reads a.csv. "To refresh
+			// a.csv, read b.csv and save a report to c.docx" does not.
+			return opMakesRe.MatchString(text[:start]) && opReadsFirstRe.MatchString(text[end:])
+		}
 	}
 	after := text[end:]
 	return opReadsNextRe.MatchString(after) || opPurposeRe.MatchString(text[:start]) &&
@@ -457,7 +466,7 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 		full := filepath.Join(dir, f)
 		// A file named as the place to save stays an output on the next run,
 		// when it exists because this script wrote it.
-		if st, err := os.Stat(full); err == nil && !st.IsDir() && !namesOfficeOutput(joined, f, loc[2], loc[3]) {
+		if st, err := os.Stat(full); err == nil && !st.IsDir() && !namesOutput(joined, f) {
 			ext := strings.ToLower(filepath.Ext(f))
 			if ext == ".csv" || ext == ".tsv" || ext == ".xlsx" || ext == ".json" || ext == ".jsonl" || ext == ".docx" || ext == ".pdf" || ext == ".mbox" || ext == ".ics" || ext == ".eml" {
 				if !seenIn[f] {
