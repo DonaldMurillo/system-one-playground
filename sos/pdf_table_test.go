@@ -481,6 +481,42 @@ func TestPDFPageNotesAwayFromTheColumns(t *testing.T) {
 	}
 }
 
+// Notes with fewer cells than the table has columns.
+func TestPDFPageNotesBesideThreeColumns(t *testing.T) {
+	names := []placedText{{0, 100, "date"}, {120, 100, "vendor"}, {350, 100, "amount"}}
+	row := func(y, day int, vendor, amount string) []placedText {
+		return []placedText{{0, y, fmt.Sprintf("2026-12-0%d", day)}, {120, y, vendor}, {350, y, amount}}
+	}
+	account := []placedText{{0, 50, "Account: 12345"}, {350, 50, "Date: 2026-12-01"}}
+	titled := append([]placedText{{0, 20, "Statement"}}, account...)
+	join := func(parts ...[]placedText) (all []placedText) {
+		for _, p := range parts {
+			all = append(all, p...)
+		}
+		return all
+	}
+	rows1, rows2 := join(row(133, 1, "Figment", "$9.00"), row(166, 2, "Harbor", "$8.00")), row(133, 3, "Zeta", "$7.00")
+	number := func(n int) []placedText {
+		return []placedText{{0, 700, "Confidential"}, {350, 700, fmt.Sprintf("Page %d of 2", n)}, {0, 720, "Member FDIC"}}
+	}
+	plain := []placedText{{0, 700, "Confidential"}, {350, 700, "Acme Corp"}}
+	for name, pages := range map[string][2][]placedText{
+		"account, names again":           {join(account, names, rows1), join(account, names, rows2)},
+		"title and account, names again": {join(titled, names, rows1), join(titled, names, rows2)},
+		"account, names once":            {join(account, names, rows1), join(account, rows2)},
+		"title and account, names once":  {join(titled, names, rows1), join(titled, rows2)},
+		"text below the page number":     {join(names, rows1, number(1)), join(names, rows2, number(2))},
+		"a footer without a page number": {join(names, rows1, plain), join(names, rows2, plain)},
+		"all of them":                    {join(titled, names, rows1, number(1)), join(titled, rows2, number(2))},
+	} {
+		rows, err := decodePDFTables(pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 4 0 R] >>", "<< /Type /Page /Contents 5 0 R >>", "<< /Type /Page /Contents 6 0 R >>",
+			pdfStream("", skiaPage(pages[0]...)), pdfStream("", skiaPage(pages[1]...))))
+		if got := fmt.Sprint(rows); err != nil || got != "[map[amount:9 date:2026-12-01 vendor:Figment] map[amount:8 date:2026-12-02 vendor:Harbor] map[amount:7 date:2026-12-03 vendor:Zeta]]" {
+			t.Errorf("%s: got %s, %v", name, got, err)
+		}
+	}
+}
+
 // A footer beside the table changes nothing about a cell drawn line by line.
 func TestPDFFooterBelowACellDrawnLineByLine(t *testing.T) {
 	names := []placedText{{0, 100, "vendor"}, {250, 100, "amount"}}

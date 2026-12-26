@@ -136,7 +136,9 @@ var (
 	fileAndMoreRe  = mustCompileLazy(`(?i)[\w/-][\w./-]*\.[a-z0-9]{1,8}["']?(?:\s+file)?\s*(?:,\s*and\b|,|\band\b|\bor\b|\bplus\b|&)\s*(?:then\s+)?["']?([\w./-]+)`)
 	anotherThingRe = mustCompileLazy(`(?i)^(?:all\s+|both\s+)?(?:the|my|our|an?|another|this|that|these|those)\s`)
 	partOfTableRe  = mustCompileLazy(`(?i)^[^,]*\b(?:rows?|records?|entries|lines|columns?|data|values?|top|first|last|\w+(?:est|s)\s+(?:by|per|for\s+each))\b`)
-	tableWorkRe    = mustCompileLazy(`(?i)^(?:sort|order|rank|keep|filter|save|export|write|store|remove|drop|exclude|delete|discard|add|group|summari[sz]e|total|calculate|compute|count|sum|limit|take|select|choose|convert|join|merge|combine|change|turn|put|place|clean|format|reformat|standardi[sz]e|normali[sz]e|find|extract|get|pull|pick|rename|replace|round|trim|strip|upper-?case|lower-?case|capitali[sz]e|split|fill|parse|mark|reverse|update|also|reorder|dedupe|deduplicate|skip|show|only|with|without|where|when|but|in|by|on)(?:ed|ped|ted|ing|ping|ting|d|s)?$`)
+	tableWorkRe    = mustCompileLazy(`(?i)^(?:(?:sort|order|rank|keep|filter|sav|export|writ|stor|remov|drop|exclud|delet|discard|add|group|summari[sz]|total|calculat|comput|count|sum|limit|tak|select|choos|convert|join|merg|combin|chang|turn|put|plac|clean|format|reformat|standardi[sz]|normali[sz]|find|extract|get|pull|pick|renam|replac|round|trim|strip|upper-?cas|lower-?cas|capitali[sz]|split|fill|pars|mark|revers|updat|reorder|dedup|deduplicat|skip|show|fix|set|mak|us|appl|correct|adjust|cast|mov|translat|multipl|divid|subtract|compar|label|tag|flag|highlight|leav|shorten|tidy|narrow|reduc|restrict)[bdglmnprt]?(?:e|es|ed|ing|s|y|ies|ied)?|also|only|with|without|where|when|but|in|by|on|\w{3,}ing)$`)
+	// "dates as YYYY-MM-DD" and "from highest to lowest" name no place.
+	noPlaceRe = mustCompileLazy(`(?i)^["']?(?:[ymd]{2,4}[-/. ]|(?:the\s+)?iso\b|\d+\s+(?:decimal|digit|place)|(?:lowest|highest|smallest|largest|biggest|oldest|newest|latest|earliest|upper|lower|title)\b|(?:the\s+)?(?:nearest|same)\s|numbers?\b|dates?\b|text\b|currency\b|usd\b)`)
 )
 
 func movesFileSet(text string) bool {
@@ -157,7 +159,7 @@ func movesFileSet(text string) bool {
 		if end := sentenceEndRe.FindStringIndex(rest); end != nil {
 			rest = rest[:end[0]]
 		}
-		toFile := namedFileRe.MatchString(rest)
+		toFile := namedFileRe.MatchString(rest) || noPlaceRe.MatchString(rest)
 		for _, m := range fileAndMoreRe.FindAllStringSubmatchIndex(object, -1) {
 			next := object[m[2]:m[3]]
 			if namedFileRe.MatchString(next) || anotherThingRe.MatchString(object[m[2]:]) && !partOfTableRe.MatchString(object[m[2]:]) || !toFile && !tableWorkRe.MatchString(next) {
@@ -183,7 +185,7 @@ func (g *IntentGraph) isFileMoveNode(n *semNode) bool {
 // the rest is about the first file, as in "and delete the original", it is a copy.
 var (
 	copyThenWorkRe   = mustCompileLazy(`(?i)^\s*(?:please\s+)?copy\s+(?:over\s+)?(?:the\s+)?(?:file\s+)?["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["']?\s+(?:file\s+)?(?:over\s+)?(?:to|into|as)\s+(?:(?:the|a)\s+)?(?:new\s+)?(?:(?:csv\s+|json\s+|text\s+|pdf\s+)?file\s+(?:(?:called|named)\s+)?)?["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["']?(?:\s+file)?(?:\s*,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+|\s+)`)
-	copyThenSourceRe = mustCompileLazy(`(?i)\b(?:delet|remov|eras|discard|trash|dropp?|archiv|zipp?|compress|back(?:ing)?\s+up|open|replac|overwrit)(?:e|ing)?\s+(?:(?:the|that|this|its|my)\s+)?(?:original|source|old|first|copy|it\b|files?\b|both\b|[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\b)`)
+	copyThenSourceRe = mustCompileLazy(`(?i)\b(?:delet|remov|eras|discard|trash|dropp?|archiv|zipp?|compress|back(?:ing)?\s+up|open|replac|overwrit|renam|mov)(?:e|ing)?\s+(?:(?:the|that|this|its|my)\s+)?(?:original|source|old|first|copy|it\b|files?\b|both\b|[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\b)`)
 )
 
 func mentionsFileMove(text string) bool {

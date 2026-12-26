@@ -167,7 +167,7 @@ func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 		return nil
 	}
 	after := rows[end:]
-	rows, d.notes = trimPDFPageNotes(rows[start:end], width)
+	rows, d.notes = trimPDFPageNotes(rows[start:end], rows[maxInt(0, start-8):start], width)
 	for _, row := range after {
 		if isPDFPageNumber(row) && len(rows) > 0 && !isPDFPageNumber(rows[len(rows)-1]) {
 			d.notes = append(d.notes, row)
@@ -205,8 +205,9 @@ func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 
 // trimPDFPageNotes leaves out short rows at the top or bottom of a page that stand
 // further from the table than its rows do from each other, such as "Page 1". Of the
-// rows left out, notes are those that would pass for rows of the table.
-func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) (out, notes [][]pdfDrawnCell) {
+// rows left out, notes are those that would pass for rows of the table. What stands
+// above the table on its first page may come again on others.
+func trimPDFPageNotes(rows, above [][]pdfDrawnCell, width int) (out, notes [][]pdfDrawnCell) {
 	var gaps []float64
 	for i := 1; i < len(rows); i++ {
 		if len(rows[i-1]) == width && len(rows[i]) == width && rows[i-1][0].page == rows[i][0].page {
@@ -214,19 +215,31 @@ func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) (out, notes [][]pdfDrawn
 		}
 	}
 	sort.Float64s(gaps)
-	far := func(note, row []pdfDrawnCell) bool {
-		most := 3 * note[0].size
+	apart := func(a, b []pdfDrawnCell, gapsApart float64) bool {
+		most := 2 * a[0].size
 		if len(gaps) > 0 {
-			most = 1.5 * gaps[len(gaps)/2]
+			most = gaps[len(gaps)/2]
 		}
-		return len(note) < width && pdfDrawnGap(note, row) > most
+		return pdfDrawnGap(a, b) > gapsApart*most
 	}
-	same := func(a, b []pdfDrawnCell) bool {
-		equal := len(a) == width && len(b) == width
-		for i := 0; equal && i < width; i++ {
+	far := func(note, row []pdfDrawnCell) bool {
+		return len(note) < width && apart(note, row, 1.5)
+	}
+	alike := func(a, b []pdfDrawnCell) bool {
+		equal := len(a) == len(b)
+		for i := 0; equal && i < len(a); i++ {
 			equal = a[i].text == b[i].text
 		}
 		return equal
+	}
+	same := func(a, b []pdfDrawnCell) bool { return len(a) == width && alike(a, b) }
+	again := func(row []pdfDrawnCell) bool {
+		for _, a := range above {
+			if alike(a, row) {
+				return true
+			}
+		}
+		return false
 	}
 	names := func(row []pdfDrawnCell) bool { // one of the first rows again
 		for _, first := range rows[:minInt(4, len(rows))] {
@@ -255,21 +268,29 @@ func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) (out, notes [][]pdfDrawn
 		}
 		page := rows[from:to]
 		for len(page) > 1 {
-			last, above := page[len(page)-1], page[len(page)-2]
-			if number(last, above) {
-				notes = append(notes, last)
-			} else if !far(last, above) {
+			last, next := page[len(page)-1], page[len(page)-2]
+			if len(last) == 1 && len(page) > 2 && number(next, page[len(page)-3]) {
+				page = page[:len(page)-1] // more text below the page number
+				continue
+			}
+			if !number(last, next) && !far(last, next) {
 				break
+			}
+			if number(last, next) || apart(last, next, 2.5) {
+				notes = append(notes, last)
 			}
 			page = page[:len(page)-1]
 		}
 		if len(page) > 1 && number(page[0], page[1]) {
 			notes, page = append(notes, page[0]), page[1:]
 		}
+		for from > 0 && len(page) > 1 && again(page[0]) {
+			notes, page = append(notes, page[0]), page[1:]
+		}
 		// Nothing of the table comes before its names on a page.
 		for i := 0; i < minInt(4, len(page)) && len(page[i]) < width; i++ {
 			if i+1 < len(page) && names(page[i+1]) {
-				page = page[i+1:]
+				notes, page = append(notes, page[:i+1]...), page[i+1:]
 				break
 			}
 		}
@@ -277,6 +298,9 @@ func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) (out, notes [][]pdfDrawn
 			notes, page = append(notes, page[0]), page[1:] // what stands above the names is written again too
 		}
 		for len(page) > 1 && far(page[0], page[1]) {
+			if apart(page[0], page[1], 2.5) {
+				notes = append(notes, page[0])
+			}
 			page = page[1:]
 		}
 		out, from = append(out, page...), to

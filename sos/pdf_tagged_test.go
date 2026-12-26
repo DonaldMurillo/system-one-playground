@@ -404,13 +404,43 @@ func TestPDFHostileTagsStayBounded(t *testing.T) {
 		"many cells that reach down":       tree("<< /K << /S /Table /K [<< /S /TR /K [" + many("<< /S /TD /A << /ColSpan 1000 /RowSpan 1000 >> >> ", 7500) + "] >> << /S /TR /K [<< /S /TD /Pg 3 0 R /K 0 >>] >>] >> >>"),
 		"empty headings before a full one": tree("<< /K << /S /Table /K << /S /TR /K [" + many("<< /S /TH /A << /ColSpan 1000 >> >> ", 4500) + "<< /S /TH /Pg 3 0 R /K 0 >>] >> >> >>"),
 		"one id for very many cells":       tree("<< /K << /S /Table /K << /S /TR /K ["+many("<< /S /TH /ID 6 0 R >> ", 500000)+"] >> >> >>", "<"+many("61", 511)+">"),
-		"short names below very many": tree("<< /K << /S /Table /K [<< /S /TR /K [" + many("<< /S /TH /A << /ColSpan 1000 >> >> ", 2000) + many("<< /S /TH /Pg 3 0 R /K 0 >> ", 2) + "] >> " +
-			many("<< /S /TR /K [<< /S /TH /Pg 3 0 R /K 1 >> << /S /TH /Pg 3 0 R /K 2 >>] >> ", 40) + "] >> >>"),
-		"many tables that go on": tree("<< /K [<< /S /Table /K [<< /S /TR /K [" + many("<< /S /TH /Pg 3 0 R /K 0 >> ", 1000) + "] >> << /S /TR /K [<< /S /TD /A << /ColSpan 1000 >> /Pg 3 0 R /K 0 >>] >>] >> " +
-			many("<< /S /Table /K [<< /S /TR /K [<< /S /TD /A << /ColSpan 1000 >> /Pg 3 0 R /K 0 >>] >> "+many("<< /S /TR /K [<< /S /TD /Pg 3 0 R /K 0 >>] >> ", 1999)+"] >> ", 15) + "] >>"),
-		"hex strings never closed": tree("<< /K << /S /Table /K [<< /S /TR /K [" + many("<< /S /TD /A << /Headers ["+many("< ", 50000)+"] >> >> ", 20) + "] >>] >> >>"),
-		"marked text never closed": onePagePDF(many("/P << /MCID 1 >> BDC ", 200000)+"BT /F1 12 Tf (x) Tj ET", ""),
+		"hex strings never closed":         tree("<< /K << /S /Table /K [<< /S /TR /K [" + many("<< /S /TD /A << /Headers ["+many("< ", 50000)+"] >> >> ", 20) + "] >>] >> >>"),
+		"marked text never closed":         onePagePDF(many("/P << /MCID 1 >> BDC ", 200000)+"BT /F1 12 Tf (x) Tj ET", ""),
 	} {
 		t.Run(name, func(t *testing.T) { _ = decodeTablesBounded(t, raw) })
+	}
+	// Each text belongs to one cell, so these need many of them.
+	var texts strings.Builder
+	for i := 0; i < 31100; i++ {
+		fmt.Fprintf(&texts, "/P << /MCID %d >> BDC BT /F1 12 Tf 50 700 Td (x%d) Tj ET EMC\n", i, i)
+	}
+	next := 0
+	cells := func(kind, more string, count int) string {
+		var b strings.Builder
+		for i := 0; i < count; i++ {
+			fmt.Fprintf(&b, "<< /S /%s %s /Pg 3 0 R /K %d >> ", kind, more, next)
+			next++
+		}
+		return b.String()
+	}
+	row := func(cells string) string { return "<< /S /TR /K [" + cells + "] >> " }
+	named := row(many("<< /S /TH /A << /ColSpan 1000 >> >> ", 2000) + cells("TH", "", 2))
+	for i := 0; i < 40; i++ {
+		named += row(cells("TH", "", 2))
+	}
+	next = 0
+	pages := "<< /S /Table /K [" + row(cells("TH", "", 1000)) + row(cells("TD", "/A << /ColSpan 1000 >>", 1)) + "] >> "
+	for i := 0; i < 15; i++ {
+		pages += "<< /S /Table /K [" + row(cells("TD", "/A << /ColSpan 1000 >>", 1))
+		for n := 0; n < 1999; n++ {
+			pages += row(cells("TD", "", 1))
+		}
+		pages += "] >> "
+	}
+	for name, tables := range map[string]string{"short names below very many": "<< /S /Table /K [" + named + "] >>", "many tables that go on": pages} {
+		t.Run(name, func(t *testing.T) {
+			_ = decodeTablesBounded(t, pdfWith("<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 5 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
+				"<< /Type /Page /Contents 4 0 R >>", pdfStream("", texts.String()), "<< /K ["+tables+"] >>"))
+		})
 	}
 }
