@@ -555,7 +555,7 @@ func mergeWrappedPDFRows(lines []pdfLine) []pdfLine {
 				widest = i
 			}
 		}
-		if len(band) == 1 || len(band[widest].cells) < 2 || cells > 512 {
+		if len(band) == 1 || cells > 512 || len(band[widest].cells) < 2 && (heading < 0 || at < heading || !centredPDFRow(band, width)) {
 			out = append(out, band...)
 			continue
 		}
@@ -614,6 +614,34 @@ func rowUnderPDFHeading(band []pdfLine, width int) bool {
 		last = i
 	}
 	return false
+}
+
+// centredPDFRow reports whether lines of one cell each are a row whose cells are
+// centred beside each other: every column is there, and all share a middle.
+func centredPDFRow(band []pdfLine, width int) bool {
+	type column struct {
+		cell        pdfCell
+		top, bottom float64
+	}
+	var columns []column
+	for _, l := range band {
+		c, found := l.cells[0], false
+		for i := range columns {
+			if have := &columns[i]; c.x0 < have.cell.x1 && c.x1 > have.cell.x0 {
+				have.bottom, found = l.y, true
+				break
+			}
+		}
+		if !found {
+			columns = append(columns, column{c, l.y, l.y})
+		}
+	}
+	for _, c := range columns {
+		if math.Abs(c.top+c.bottom-columns[0].top-columns[0].bottom) > 0.6*band[0].size {
+			return false
+		}
+	}
+	return len(columns) == width
 }
 
 // comparePDFRows looks for signs that lines close together are separate rows.

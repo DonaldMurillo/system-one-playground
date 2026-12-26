@@ -156,6 +156,23 @@ func TestPDFFirstColumnWrapsToAnEvenCount(t *testing.T) {
 	}
 }
 
+// No two lines of this row share a baseline.
+func TestPDFTwoColumnRowCentredBesideAWrappedCell(t *testing.T) {
+	for _, ys := range [][]int{{166, 187}, {166, 182}, {166, 187, 208, 229}} {
+		cells := []placedText{{0, 100, "vendor"}, {200, 100, "amount"}, {0, 133, "Harbor"}, {200, 133, "$84.20"},
+			{200, (ys[0] + ys[len(ys)-1]) / 2, "$312.75"}, {0, 280, "Zeta"}, {200, 280, "$9.00"}}
+		var want []string
+		for i, y := range ys {
+			want = append(want, fmt.Sprintf("Line %c", 'A'+i))
+			cells = append(cells, placedText{0, y, want[i]})
+		}
+		rows, err := decodePDFTables(skiaTablePDF(cells...))
+		if err != nil || len(rows) != 3 || !reflect.DeepEqual(rows[1], map[string]any{"vendor": strings.Join(want, " "), "amount": 312.75}) {
+			t.Errorf("lines at %v: got %#v, %v", ys, rows, err)
+		}
+	}
+}
+
 // A heading may sit closer to the first row than the rows do to each other.
 func TestPDFRowNearTheHeadingStaysARow(t *testing.T) {
 	for _, gap := range []int{16, 24} {

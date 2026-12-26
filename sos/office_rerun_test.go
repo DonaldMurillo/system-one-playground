@@ -163,6 +163,18 @@ func TestEnglishPipelineRerunsWithSeveralOutputs(t *testing.T) {
 		{read + ", and create a Word report for Q4 called report.docx.", []string{"report.docx"}},
 		{read + ", and create a Word report with the results called report.docx.", []string{"report.docx"}},
 		{read + ", and save the filtered rows in software.csv and software.json.", []string{"software.csv", "software.json"}},
+		{read + ", and save it to a CSV file called software.csv and a JSON file called software.json.", []string{"software.csv", "software.json"}},
+		{read + ", and save to software.csv and a Word report called report.docx.", []string{"software.csv", "report.docx"}},
+		{read + ", and combine and save to software.csv and a JSON file called software.json.", []string{"software.csv", "software.json"}},
+		{"To refresh software.csv, read expenses.csv, keep only Software entries, and save to software.csv.", []string{"software.csv"}},
+		{"To refresh software.csv, read expenses.csv, keep only Software entries, and combine and save to software.csv and software.json.", []string{"software.csv", "software.json"}},
+		{read + ", and create a Word report for leadership called report.docx.", []string{"report.docx"}},
+		{read + ", and save it to a summary called summary.docx.", []string{"summary.docx"}},
+		{"Save all Software entries in expenses.csv to software.csv and a JSON file called software.json.", []string{"software.csv", "software.json"}},
+		{read + ", and store it in software.csv.", []string{"software.csv"}},
+		{read + ", and save the rows in a file called software.csv and to software.json.", []string{"software.csv", "software.json"}},
+		{read + ", save it, and name the output software.csv.", []string{"software.csv"}},
+		{read + ", and create a Word report called report.docx and a JSON file called software.json.", []string{"report.docx", "software.json"}},
 		{"Convert expenses.csv to software.xlsx.", []string{"software.xlsx"}},
 		{"Turn expenses.csv into software.xlsx.", []string{"software.xlsx"}},
 	} {
@@ -205,6 +217,9 @@ func TestEnglishPipelineNeverSwapsSourceAndOutput(t *testing.T) {
 		"Read software.csv and create a Word report from a file called expenses.csv.",
 		"Read software.csv and create a summary of the report called expenses.csv.",
 		"Save the Software rows to software.csv and expenses.csv.",
+		"Write software.csv, and expenses.csv to joined.csv.",
+		"Read software.csv and send the rows in expenses.csv to joined.csv.",
+		"Read software.csv and save the rows in a file called expenses.csv to joined.csv.",
 	} {
 		dir := t.TempDir()
 		for _, f := range []string{"expenses.csv", "software.csv"} {

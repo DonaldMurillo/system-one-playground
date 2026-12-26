@@ -22,7 +22,10 @@ var (
 	mlFolderPairRe    = mustCompileLazy(`(?i)^[\s,]*(?:please\s+|first,?\s+)?(?:create|make)\s+(?:(?:an?|the|new|two)\s+)*[\w/-]+\s*,?\s+and\s+(?:(?:an?|the|new)\s+)*[\w/-]+\s+folders\b`)
 	mlFolderWordRe    = mustCompileLazy(`(?i)\bfolders?\b`)
 	mlManifestStartRe = mustCompileLazy(`(?i)^(?:[\s,;:]|\b(?:and|then|also|next|please|finally|after\s+that|afterwards)\b)*(?:save|write|generate|create|make|produce|build|output|list|record)\b.*\bmanifest\b`)
-	mlOtherActionRe   = mustCompileLazy(`(?i)\b(?:copy|move|rename|delete|remove|zip|compress|email|send|upload)\b`)
+	mlSecondStepRe    = mustCompileLazy(`(?i)\S\s+(?:save|write|generate|create|make|produce)\b|(?:,|\b(?:and|then))\s*(?:(?:and|then|also|please)\s+)*(?:print|open|run|show|build)\b`)
+	mlAnyFileRe       = mustCompileLazy(`[\w./-]*[\w-]\.[A-Za-z][A-Za-z0-9]{0,7}\b`)
+	mlManifestLeadRe  = mustCompileLazy(`(?i)^(?:[\s,;:]|\b(?:and|then|also|next|please|finally|after\s+that|afterwards)\b)*(?:save|write|generate|create|make|produce|build|output|list|record)\b`)
+	mlOtherActionRe   = mustCompileLazy(`(?i)\b(?:copy|move|rename|delete|remove|erase|trash|unlink|wipe|discard|zip|unzip|compress|email|send|upload)\b`)
 	mlExceptionRe     = mustCompileLazy(`(?i)\b(?:not|never|except|excluding|but|skip|leave|ignore|keep|unless)\b|n't\b`)
 	mlHereRe          = mustCompileLazy(`(?i)\b(?:in|from)\s+(?:(?:the\s+)?current\s+(?:folder|directory)|this\s+(?:folder|directory)|here)\b`)
 	mlFileExtRe       = mustCompileLazy(`^\.([A-Za-z0-9]{1,8})$`)
@@ -449,7 +452,12 @@ func parseFolderRelocations(text, dir1, dir2 string) (steps []folderRelocation, 
 
 // isManifestClause reports whether text asks for the manifest and nothing else.
 func isManifestClause(text string) bool {
-	return mlManifestStartRe.MatchString(text) && !mlOtherActionRe.MatchString(text)
+	if !mlManifestStartRe.MatchString(text) || len(mlAnyFileRe.FindAllString(text, 2)) > 1 {
+		return false
+	}
+	words := mlAnyFileRe.ReplaceAllString(text, "") // a folder may be called "output"
+	lead := mlManifestLeadRe.FindString(words)
+	return !mlOtherActionRe.MatchString(words) && !mlSecondStepRe.MatchString(words[len(lead):])
 }
 
 // relocationPatterns turns "every PDF file in the current folder" into quoted

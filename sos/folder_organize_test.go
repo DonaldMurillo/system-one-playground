@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -219,6 +220,7 @@ func TestEnglishFolderOrganizeRefusesExtraWorkBesideTheFolders(t *testing.T) {
 		"Create documents and logs and spreadsheets folders.\n",
 		"Create documents plus logs and spreadsheets folders.\n",
 		"Create a documents folder and a logs folder and a spreadsheets folder.\n",
+		"Create a documents folder for files and a spreadsheets folder and a logs folder.\n",
 		"Create a documents folder for papers and logs folder and a spreadsheets folder.\n",
 		"Create a documents folder, a logs folder, and a spreadsheets folder.\n",
 	} {
@@ -226,6 +228,15 @@ func TestEnglishFolderOrganizeRefusesExtraWorkBesideTheFolders(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(dir, "a.pdf"), []byte("x"), 0o644)
 		if a, err := analyzeAssisted(create+rest, dir); err == nil {
 			t.Errorf("%q compiled to:\n%s", create, a.Canonical)
+		}
+	}
+	const both = "Create a documents folder and a spreadsheets folder.\n"
+	for _, extra := range []string{", and create a logs folder", ", and erase old.txt", " and make a logs folder", ", then wipe the inbox", " and notes to notes.txt"} {
+		src := both + strings.Replace(rest, "manifest.txt.", "manifest.txt"+extra+".", 1)
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "a.pdf"), []byte("x"), 0o644)
+		if a, err := analyzeAssisted(src, dir); err == nil {
+			t.Errorf("%q compiled to:\n%s", extra, a.Canonical)
 		}
 	}
 }
