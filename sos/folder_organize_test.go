@@ -254,6 +254,7 @@ func TestEnglishFolderOrganizeRefusesExtraWorkInsideTheManifest(t *testing.T) {
 	const tidy = "Create a documents folder and a spreadsheets folder.\nMove every PDF file into documents.\nCopy every CSV file into spreadsheets.\n"
 	for _, manifest := range []string{
 		"Write a manifest, deleting all originals.",
+		"Create a manifest of both folders (deleting all originals) and save it to documents/manifest.txt.",
 		"Create a manifest, emailing it to ops, and save to documents/manifest.txt.",
 		"Create a manifest, deleting all originals, in documents/manifest.txt.",
 		"Create a manifest of both folders, zipping them, in documents/manifest.txt.",

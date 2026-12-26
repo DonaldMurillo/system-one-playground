@@ -2,6 +2,7 @@ package sos
 
 import (
 	"math"
+	"sort"
 	"strings"
 )
 
@@ -163,9 +164,10 @@ func pdfDrawnTable(rows [][]pdfDrawnCell, width int) [][]string {
 	if end-start < 2 || (end-start)*width > pdfMaxTableCells {
 		return nil
 	}
+	rows = trimPDFPageNotes(rows[start:end], width)
 	var out [][]string
 	whole := false // a cell was drawn whole before going back up to the next
-	for at := start; at < end; at++ {
+	for at := range rows {
 		row := fits(rows[at])
 		if row == nil {
 			return nil
@@ -182,7 +184,7 @@ func pdfDrawnTable(rows [][]pdfDrawnCell, width int) [][]string {
 				whole = whole || math.Abs(above.bottom-above.top) > math.Abs(c.top-above.top)+0.3*c.size
 			}
 		}
-		if at > start && !pdfDrawnBelow(rows[at-1], rows[at]) {
+		if at > 0 && !pdfDrawnBelow(rows[at-1], rows[at]) {
 			return nil
 		}
 		out = append(out, row)
@@ -193,11 +195,49 @@ func pdfDrawnTable(rows [][]pdfDrawnCell, width int) [][]string {
 	return out
 }
 
+// trimPDFPageNotes leaves out short rows at the top or bottom of a page that stand
+// further from the table than its rows do from each other, such as "Page 1".
+func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) [][]pdfDrawnCell {
+	var gaps []float64
+	for i := 1; i < len(rows); i++ {
+		if len(rows[i-1]) == width && len(rows[i]) == width && rows[i-1][0].page == rows[i][0].page {
+			gaps = append(gaps, pdfDrawnGap(rows[i-1], rows[i]))
+		}
+	}
+	sort.Float64s(gaps)
+	far := func(note, row []pdfDrawnCell) bool {
+		most := 3 * note[0].size
+		if len(gaps) > 0 {
+			most = 1.5 * gaps[len(gaps)/2]
+		}
+		return len(note) < width && pdfDrawnGap(note, row) > most
+	}
+	var out [][]pdfDrawnCell
+	for from := 0; from < len(rows); {
+		to := from + 1
+		for to < len(rows) && rows[to][0].page == rows[from][0].page {
+			to++
+		}
+		page := rows[from:to]
+		for len(page) > 1 && far(page[len(page)-1], page[len(page)-2]) {
+			page = page[:len(page)-1]
+		}
+		for len(page) > 1 && far(page[0], page[1]) {
+			page = page[1:]
+		}
+		out, from = append(out, page...), to
+	}
+	return out
+}
+
 // pdfDrawnBelow reports whether a row stands clear of the one before it.
 func pdfDrawnBelow(above, row []pdfDrawnCell) bool {
-	if above[0].page != row[0].page {
-		return true
-	}
+	return above[0].page != row[0].page || pdfDrawnGap(above, row) >= 0.8*row[0].size
+}
+
+// pdfDrawnGap returns the distance between the closest lines of two rows, or a
+// negative number when they overlap.
+func pdfDrawnGap(above, row []pdfDrawnCell) float64 {
 	extent := func(cells []pdfDrawnCell) (low, high float64) {
 		low, high = math.Inf(1), math.Inf(-1)
 		for _, c := range cells {
@@ -207,6 +247,5 @@ func pdfDrawnBelow(above, row []pdfDrawnCell) bool {
 	}
 	low, high := extent(above)
 	from, to := extent(row)
-	slack := 0.8 * row[0].size
-	return from >= high+slack || to <= low-slack
+	return math.Max(from-high, low-to)
 }

@@ -387,6 +387,25 @@ func TestPDFFourCentredLinesBelowTheHeading(t *testing.T) {
 	}
 }
 
+// Cells drawn whole make a table, but not every line that fits its columns is part
+// of it.
+func TestPDFLinesNearATableDrawnCellByCell(t *testing.T) {
+	account := []placedText{{0, 50, "Account: 12345"}, {250, 50, "Date: 2026-12-01"}, {0, 100, "vendor"}, {250, 100, "amount"},
+		{0, 133, "Figment Design"}, {0, 149, "Tools Ltd"}, {250, 141, "$9.00"}, {0, 180, "Harbor"}, {250, 180, "$8.00"}}
+	rows, err := decodePDFTables(skiaTablePDF(account...))
+	if got := fmt.Sprint(rows); err != nil || got != "[map[amount:9 vendor:Figment Design Tools Ltd] map[amount:8 vendor:Harbor]]" {
+		t.Errorf("got %s, %v", got, err)
+	}
+	first := []placedText{{0, 100, "date"}, {150, 100, "vendor"}, {350, 100, "amount"}, {0, 133, "2026-12-01"}, {150, 125, "Figment Design"}, {150, 141, "Tools Ltd"}, {350, 133, "$9.00"},
+		{0, 175, "2026-12-02"}, {150, 175, "Harbor"}, {350, 175, "$8.00"}, {0, 700, "Page 1"}}
+	second := []placedText{{0, 100, "2026-12-03"}, {150, 100, "Zeta"}, {350, 100, "$7.00"}, {0, 700, "Page 2"}}
+	rows, err = decodePDFTables(pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 4 0 R] >>",
+		"<< /Type /Page /Contents 5 0 R >>", "<< /Type /Page /Contents 6 0 R >>", pdfStream("", skiaPage(first...)), pdfStream("", skiaPage(second...))))
+	if got := fmt.Sprint(rows); err != nil || got != "[map[amount:9 date:2026-12-01 vendor:Figment Design Tools Ltd] map[amount:8 date:2026-12-02 vendor:Harbor] map[amount:7 date:2026-12-03 vendor:Zeta]]" {
+		t.Errorf("got %s, %v", got, err)
+	}
+}
+
 func TestPDFNameThatStartsWithADigitWraps(t *testing.T) {
 	rows, err := decodePDFTables(skiaTablePDF(
 		placedText{0, 100, "vendor"}, placedText{200, 100, "category"}, placedText{350, 100, "amount"},

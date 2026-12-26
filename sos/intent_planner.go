@@ -128,8 +128,8 @@ var fileMoveMentionRe = mustCompileLazy(`(?i)\b(move|rename|copy)\s+(?:(?:the\s+
 var fileSetMoveRe = mustCompileLazy(`(?i)\b(?:copy|move)\s+(?:[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\s*(?:,|and\b)|(?:[^.!?;\n]|\.\w)*?\bfiles?\b)(?:[^.!?;\n]|\.\w)*?\s(?:to|into)\s`)
 
 // fileDataMoveRe matches a request to copy or move what one file holds: "copy the
-// rows from the file a.csv" or "copy everything in my sales file".
-var fileDataMoveRe = mustCompileLazy(`(?i)\b(?:copy|move)\s+(?:(?:[^.!?;,\n]|\.\w)*?\s(?:from|in|of)\s+(?:[\w-]+\s+){0,3}?file\s+(?:(?:called|named)\s+)?["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\b|(?:[\w-]+\s+){0,4}?(?:rows?|records?|entries|lines|columns?|data|contents?|everything)\s+(?:from|in|of)\s+(?:[\w-]+\s+){0,3}?file\b)`)
+// rows from the file a.csv" or "copy everything in the a.csv file".
+var fileDataMoveRe = mustCompileLazy(`(?i)\b(?:copy|move)\s+(?:(?:[^.!?;,\n]|\.\w)*?\s(?:from|in|of)\s+(?:[\w-]+\s+){0,3}?file\s+(?:(?:called|named)\s+)?["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\b|(?:[\w-]+\s+){0,4}?(?:rows?|records?|entries|lines|columns?|data|contents?|everything)\s+(?:from|in|of)\s+(?:[\w-]+\s+){0,3}?file\b|(?:[^.!?;,\n]|\.\w)*?\s(?:from|in|of)\s+(?:[\w-]+\s+){0,3}?["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["']?\s+file\b)`)
 
 func movesFileSet(text string) bool {
 	return fileSetMoveRe.MatchString(fileDataMoveRe.ReplaceAllString(text, ""))

@@ -746,6 +746,8 @@ func skipPDFValue(s string, i int) int {
 	case s[i] == '(':
 		_, next := readPDFLiteralString([]byte(s), i)
 		return next
+	case s[i] == '<' && !strings.HasPrefix(s[i:], "<<"):
+		return skipPDFHex(s, i)
 	case strings.HasPrefix(s[i:], "<<") || s[i] == '[':
 		depth := 0
 		for i < len(s) {
@@ -764,6 +766,8 @@ func skipPDFValue(s string, i int) int {
 				i++
 			case s[i] == '(':
 				_, i = readPDFLiteralString([]byte(s), i)
+			case s[i] == '<':
+				i = skipPDFHex(s, i)
 			default:
 				i++
 			}
@@ -773,11 +777,25 @@ func skipPDFValue(s string, i int) int {
 		}
 		return i
 	}
-	// A number, reference, keyword, or hex string runs to the next name or end.
+	// A number, reference, or keyword runs to the next name or end.
 	for i < len(s) && s[i] != '/' && !strings.HasPrefix(s[i:], ">>") {
 		i++
 	}
 	return i
+}
+
+// skipPDFHex returns the offset just past the hex string starting at i, or past
+// its first character when it is no such string.
+func skipPDFHex(s string, i int) int {
+	for end := i + 1; end < len(s); end++ {
+		switch c := s[end]; {
+		case c == '>':
+			return end + 1
+		case c > ' ' && !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'):
+			return i + 1
+		}
+	}
+	return i + 1
 }
 
 // pdfHelveticaWidths are the ASCII advances of the built-in Helvetica font,

@@ -140,6 +140,96 @@ func TestPDFTagsWithNamesOnEveryPage(t *testing.T) {
 	}
 }
 
+// taggedRow returns a row of cells at fixed columns, 28 units further down for each
+// line. An empty text is an empty cell, and "-" one the document leaves out. What
+// follows a "|" are attributes.
+func taggedRow(kind string, line int, texts ...string) []taggedCell {
+	var out []taggedCell
+	for i, text := range texts {
+		if text == "-" {
+			continue
+		}
+		c := taggedCell{attributes: "/S /" + kind, x: 50 + 100*i, y: 700 - 28*line}
+		text, spans, _ := strings.Cut(text, "|")
+		if spans != "" {
+			spans, id, ok := strings.Cut(spans, " /ID ")
+			if c.attributes += " /A << /O /Table " + spans + " >>"; ok {
+				c.attributes += " /ID " + id
+			}
+		}
+		if text != "" {
+			c.lines = []string{text}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func TestPDFTagsWithHeadingsOverSeveralColumnsAndRows(t *testing.T) {
+	th := func(line int, texts ...string) []taggedCell { return taggedRow("TH", line, texts...) }
+	td := func(line int, texts ...string) []taggedCell { return taggedRow("TD", line, texts...) }
+	first, second := td(3, "2026-12-01", "Harbor", "$9.00"), td(4, "2026-12-02", "Zeta", "$8.00")
+	names, year, groups := th(1, "date", "vendor", "amount"), th(0, "2026 Q4 Expenses|/ColSpan 3"), th(0, "Item|/ColSpan 2", "-", "Cost|/ColSpan 2")
+	const want = "[map[amount:9 date:2026-12-01 vendor:Harbor] map[amount:8 date:2026-12-02 vendor:Zeta]]"
+	for name, tc := range map[string]struct {
+		table [][]taggedCell
+		want  string
+	}{
+		"title":                 {[][]taggedCell{year, names, first, second}, want},
+		"title of plain cells":  {[][]taggedCell{td(0, "2026 Q4 Expenses|/ColSpan 3"), td(1, "date", "vendor", "amount"), first, second}, want},
+		"title without a year":  {[][]taggedCell{th(0, "Expenses|/ColSpan 3"), names, first, second}, want},
+		"title and names again": {[][]taggedCell{year, names, first, year, names, second}, want},
+		"unit below a name": {[][]taggedCell{th(0, "date|/RowSpan 2", "vendor|/RowSpan 2", "amount"), th(1, "-", "-", "(USD)"), first, second},
+			"[map[amount (USD):9 date:2026-12-01 vendor:Harbor] map[amount (USD):8 date:2026-12-02 vendor:Zeta]]"},
+		"groups, twice": {[][]taggedCell{groups, th(1, "date", "vendor", "tax", "total"), td(2, "2026-12-01", "Harbor", "1", "9"), groups, th(1, "date", "vendor", "tax", "total"), td(3, "2026-12-02", "Zeta", "2", "8")},
+			"[map[date:2026-12-01 tax:1 total:9 vendor:Harbor] map[date:2026-12-02 tax:2 total:8 vendor:Zeta]]"},
+	} {
+		if got := fmt.Sprint(taggedVendors(t, taggedPDF(tc.table))); got != tc.want {
+			t.Errorf("%s: got %s", name, got)
+		}
+	}
+}
+
+// Cells may be missing beside ones that reach down from earlier rows.
+func TestPDFTagsWithEmptyCellsAmongLongOnes(t *testing.T) {
+	names := taggedRow("TH", 0, "date", "vendor", "category", "note")
+	td := func(line int, texts ...string) []taggedCell { return taggedRow("TD", line, texts...) }
+	for name, tc := range map[string]struct {
+		table [][]taggedCell
+		want  string
+	}{
+		"left out before a long cell": {[][]taggedCell{names, td(1, "2026-12-01", "Harbor", "Office|/RowSpan 2", "a"), td(2, "-", "Zeta", "-", "b"), td(3, "2026-12-03", "Acme", "Software", "c")},
+			"[map[category:Office date:2026-12-01 note:a vendor:Harbor] map[category:Office date: note:b vendor:Zeta] map[category:Software date:2026-12-03 note:c vendor:Acme]]"},
+		"left out on both sides": {[][]taggedCell{names, td(1, "2026-12-01", "Harbor", "Office|/RowSpan 2", "a"), td(2, "-", "Zeta"), td(3, "2026-12-03", "Acme", "Software", "c")},
+			"[map[category:Office date:2026-12-01 note:a vendor:Harbor] map[category:Office date: note: vendor:Zeta] map[category:Software date:2026-12-03 note:c vendor:Acme]]"},
+		"before a long cell": {[][]taggedCell{names, td(1, "2026-12-01", "-", "Office|/RowSpan 2", "a"), td(2, "2026-12-02", "Zeta", "-", "b"), td(3, "2026-12-03", "Acme", "Software", "c")},
+			"[map[category:Office date:2026-12-01 note:a vendor:] map[category:Office date:2026-12-02 note:b vendor:Zeta] map[category:Software date:2026-12-03 note:c vendor:Acme]]"},
+		"below a wide title": {[][]taggedCell{taggedRow("TH", 0, "2026 Q4|/ColSpan 4 /ID (t)"), taggedRow("TD", 1, "date", "vendor", "category", "note"), td(2, "2026-12-01", "Harbor", "Office", "a"), td(3, "2026-12-02|/Headers [(t)]", "-", "Travel|/Headers [(t)]", "b|/Headers [(t)]")},
+			"[map[category:Office date:2026-12-01 note:a vendor:Harbor] map[category:Travel date:2026-12-02 note:b vendor:]]"},
+		"only long cells": {[][]taggedCell{names, td(1, "2026-12-01|/RowSpan 2", "Harbor|/RowSpan 2", "Office|/RowSpan 2", "a"), td(2, "-", "-", "-", "")},
+			"[map[category:Office date:2026-12-01 note:a vendor:Harbor] map[category:Office date:2026-12-01 note: vendor:Harbor]]"},
+		"below an empty cell": {[][]taggedCell{taggedRow("TH", 0, "date|/RowSpan 2", "note|/RowSpan 2", "vendor|/RowSpan 2", "cost"), taggedRow("TH", 1, "-", "-", "-", "total"),
+			td(2, "2026-12-01", "", "Harbor", "x"), td(3, "2026-12-02", "Rush", "Zeta", "y"), td(4, "2026-12-03", "-", "Acme", "z")},
+			"[map[cost total:x date:2026-12-01 note: vendor:Harbor] map[cost total:y date:2026-12-02 note:Rush vendor:Zeta] map[cost total:z date:2026-12-03 note: vendor:Acme]]"},
+		"below an empty name": {[][]taggedCell{taggedRow("TH", 0, "date", "", "vendor", "cost"), td(1, "Dec 1", "*", "Harbor", "x"), td(2, "2026-12-03", "-", "Acme", "z")},
+			"[map[cost:x date:Dec 1 vendor:Harbor] map[cost:z date:2026-12-03 vendor:Acme]]"},
+	} {
+		if got := fmt.Sprint(taggedVendors(t, taggedPDF(tc.table))); got != tc.want {
+			t.Errorf("%s: got %s", name, got)
+		}
+	}
+}
+
+func TestPDFTagsNamedInHex(t *testing.T) {
+	names := []taggedCell{{"/S /TH /ID <61>", 50, 700, []string{"date"}}, {"/S /TH /ID <6 2>", 150, 700, []string{"vendor"}}, {"/ID <63>/S /TH", 250, 700, []string{"amount"}}}
+	for _, heading := range []string{"[<63>]", "[<61> <63>]", "[(c)]"} {
+		got := taggedVendors(t, taggedPDF([][]taggedCell{names, {{"/S /TD", 50, 672, []string{"2026-12-01"}}, {"/S /TD /A <</O /Table/Headers " + heading + ">>", 150, 672, []string{"$9.00"}}}}))
+		if want := "[map[amount:9 date:2026-12-01 vendor:]]"; fmt.Sprint(got) != want {
+			t.Errorf("%s: got %v", heading, got)
+		}
+	}
+}
+
 func skiaMarked(mark, y int, text string) string {
 	return fmt.Sprintf("/P << /MCID %d >> BDC BT /F1 14 Tf %d %d Td (%s) Tj ET EMC\n", mark, 100+mark%2*200, 700-y, text)
 }
@@ -201,6 +291,13 @@ func TestPDFHostileTagsStayBounded(t *testing.T) {
 		"a cell of very many lines": pdfWith("<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 5 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>",
 			"<< /Type /Page /Contents 4 0 R >>", pdfDeflated("", "BT /F1 12 Tf 10 700 Td\n"+many("/P << /MCID 1 >> BDC 0 -15 Td (abcdefghijklmnopqrst) Tj EMC\n", 300000)+"ET"),
 			"<< /K << /S /Table /K << /S /TR /K [<< /S /TD /Pg 3 0 R /K 1 >> << /S /TD /Pg 3 0 R /K 2 >>] >> >> >>"),
+		"cells that reach past short rows": tree("<< /K << /S /Table /K [<< /S /TR /K [<< /S /TD /Pg 3 0 R /K 0 >> " + many("<< /S /TD /A << /ColSpan 1000 /RowSpan 1000 >> >> ", 100) + "] >> " +
+			many("<< /S /TR /K [<< /S /TD /Pg 3 0 R /K 0 >>] >> ", 999) + "] >> >>"),
+		"many tables of wide cells": tree("<< /K [" + many("<< /S /Table /K ["+many("<< /S /TR /K [<< /S /TD /A << /ColSpan 1000 >> >>] >> ", 2000)+"] >> ", 40) + "] >>"),
+		"a long cell over many rows": pdfWith("<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 5 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>", "<< /Type /Page /Contents 4 0 R >>",
+			pdfDeflated("", "/P << /MCID 0 >> BDC BT /F1 12 Tf 10 700 Td ("+many("A", 5<<20)+") Tj ET EMC\n/P << /MCID 1 >> BDC BT /F1 12 Tf 10 600 Td (b) Tj ET EMC\n"),
+			"<< /K << /S /Table /K [<< /S /TR /K [<< /S /TD /Pg 3 0 R /K 1 >> << /S /TD /A << /RowSpan 1000 >> /Pg 3 0 R /K 0 >>] >> "+many("<< /S /TR /K [<< /S /TD /Pg 3 0 R /K 1 >>] >> ", 999)+"] >> >>"),
+		"hex strings never closed": tree("<< /K << /S /Table /K [<< /S /TR /K [" + many("<< /S /TD /A << /Headers ["+many("< ", 50000)+"] >> >> ", 20) + "] >>] >> >>"),
 		"marked text never closed": onePagePDF(many("/P << /MCID 1 >> BDC ", 200000)+"BT /F1 12 Tf (x) Tj ET", ""),
 	} {
 		t.Run(name, func(t *testing.T) { _ = decodeTablesBounded(t, raw) })

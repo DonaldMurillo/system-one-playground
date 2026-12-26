@@ -421,11 +421,12 @@ func decodePDFTables(data []byte) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) == 0 {
+	tagged := len(rows) > 0 // starts at the column names
+	if !tagged {
 		rows = tags.drawn.rows()
 	}
-	tagged := len(rows) >= 2 && len(rows) >= countPipedPDFLines(lines)
-	if !tagged {
+	if len(rows) < 2 || len(rows) < countPipedPDFLines(lines) {
+		tagged = false
 		if rows, err = pdfTableRows(lines, newPDFBudget()); err != nil {
 			return nil, err
 		}

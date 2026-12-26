@@ -377,6 +377,8 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 		"Copy the rows from the file sales.csv where status is paid to paid.csv.":       `keep sales where status == "paid"`,
 		"Move rows from the file sales.csv where status is paid to paid.csv.":           `keep sales where status == "paid"`,
 		"Copy everything in the CSV file sales.csv where status is paid into paid.csv.": `keep sales where status == "paid"`,
+		"Copy all rows from the sales.csv file to out.csv.":                             `in "out.csv"`,
+		"Copy the rows from the sales.csv file where status is paid to paid.csv.":       `keep sales where status == "paid"`,
 	} {
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("name,status,amount\nA,paid,3\nB,open,4\n"), 0o644)
