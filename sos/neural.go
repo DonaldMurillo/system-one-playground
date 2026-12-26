@@ -646,6 +646,27 @@ func FormatNeuralPrompt(scope NeuralScope, maskedText string) string {
 	return b.String()
 }
 
+// FormatNeuralRepairPrompt formats a bounded 1-step local self-repair request
+// feeding back the rejected candidate lines and exact compiler/check error
+// alongside the original scope and masked utterance.
+func FormatNeuralRepairPrompt(scope NeuralScope, maskedText string, prevLines []string, repairErr string) string {
+	base := FormatNeuralPrompt(scope, maskedText)
+	idx := strings.LastIndex(base, "\nTEXT: ")
+	var prev strings.Builder
+	prev.WriteString("\nPREVIOUS:\n")
+	for _, l := range prevLines {
+		prev.WriteString("  ")
+		prev.WriteString(l)
+		prev.WriteByte('\n')
+	}
+	prev.WriteString("REPAIR_ERROR: ")
+	prev.WriteString(strings.TrimSpace(repairErr))
+	if idx < 0 {
+		return base + prev.String()
+	}
+	return base[:idx] + prev.String() + base[idx:]
+}
+
 // ParseNeuralOutput parses the neural-output-v1 structured response format
 // (LOWER:, NEEDS_INFO:, RUNTIME_JUDGMENT:, or AMBIGUOUS:) into candidates.
 func ParseNeuralOutput(raw string, confidence float64) ([]NeuralCandidate, error) {
@@ -958,59 +979,97 @@ func (a *semanticAnalysis) doNeural(n *semNode, scope *semScope, parentBlock str
 		conf     float64
 		lastForm string
 	}
-	var (
-		valid        []validatedCand
-		seen         = map[string]int{}
-		needsInfo    string
-		runtimeJudge string
-		rejectReason string
-	)
-	for _, c := range rawCands {
-		switch c.Kind {
-		case "needs_info":
-			if needsInfo == "" {
-				needsInfo = mask.UnmaskText(c.Message)
-			}
-		case "runtime_judgment":
-			if runtimeJudge == "" {
-				runtimeJudge = mask.UnmaskText(c.Message)
-			}
-		case "lower":
-			unmasked, uerr := mask.UnmaskLines(c.Lines)
-			if uerr != nil {
-				rejectReason = uerr.Error()
-				continue
-			}
-			unmasked, serr := sanitizeNeuralLines(unmasked, scope, a.opts.Dir, mask.Strings...)
-			if serr != nil {
-				rejectReason = serr.Error()
-				continue
-			}
-			lastForm, verr := validateNeuralLoweringLines(unmasked)
-			if verr != nil {
-				rejectReason = verr.Error()
-				continue
-			}
-			key := strings.Join(unmasked, "\n")
-			if prev, dup := seen[key]; dup {
-				if c.Confidence > valid[prev].conf {
-					valid[prev].conf = c.Confidence
+	validateBatch := func(cands []NeuralCandidate) (valid []validatedCand, needsInfo, runtimeJudge, rejectReason string, firstBadMasked []string) {
+		seen := map[string]int{}
+		for _, c := range cands {
+			switch c.Kind {
+			case "needs_info":
+				if needsInfo == "" {
+					needsInfo = mask.UnmaskText(c.Message)
 				}
-				continue
+			case "runtime_judgment":
+				if runtimeJudge == "" {
+					runtimeJudge = mask.UnmaskText(c.Message)
+				}
+			case "lower":
+				unmasked, uerr := mask.UnmaskLines(c.Lines)
+				if uerr != nil {
+					if rejectReason == "" {
+						rejectReason = uerr.Error()
+						firstBadMasked = append([]string(nil), c.Lines...)
+					}
+					continue
+				}
+				unmasked, serr := sanitizeNeuralLines(unmasked, scope, a.opts.Dir, mask.Strings...)
+				if serr != nil {
+					if rejectReason == "" {
+						rejectReason = serr.Error()
+						firstBadMasked = append([]string(nil), c.Lines...)
+					}
+					continue
+				}
+				lastForm, verr := validateNeuralLoweringLines(unmasked)
+				if verr != nil {
+					if rejectReason == "" {
+						rejectReason = verr.Error()
+						firstBadMasked = append([]string(nil), c.Lines...)
+					}
+					continue
+				}
+				if parentBlock == "top-level" && n.line.indent == 0 && len(scope.bindings) == 0 && len(scope.collections) == 0 {
+					if ds := checkSource(strings.Join(unmasked, "\n")+"\n", a.opts.Modules); len(ds) > 0 {
+						if rejectReason == "" {
+							rejectReason = ds[0].Message
+							firstBadMasked = append([]string(nil), c.Lines...)
+						}
+						continue
+					}
+				}
+				key := strings.Join(unmasked, "\n")
+				if prev, dup := seen[key]; dup {
+					if c.Confidence > valid[prev].conf {
+						valid[prev].conf = c.Confidence
+					}
+					continue
+				}
+				meaning := c.Meaning
+				if meaning == "" {
+					meaning = "lower to canonical SysOneScript: " + strings.Join(unmasked, "; ")
+				} else {
+					meaning = mask.UnmaskText(meaning)
+				}
+				seen[key] = len(valid)
+				valid = append(valid, validatedCand{
+					lines:    unmasked,
+					meaning:  meaning,
+					conf:     c.Confidence,
+					lastForm: lastForm,
+				})
 			}
-			meaning := c.Meaning
-			if meaning == "" {
-				meaning = "lower to canonical SysOneScript: " + strings.Join(unmasked, "; ")
-			} else {
-				meaning = mask.UnmaskText(meaning)
+		}
+		return valid, needsInfo, runtimeJudge, rejectReason, firstBadMasked
+	}
+
+	valid, needsInfo, runtimeJudge, rejectReason, firstBadMasked := validateBatch(rawCands)
+	selfRepairedReason := ""
+
+	// Bounded 1-step local self-repair: if Pass-2 produced a rejected lowering,
+	// feed the exact diagnostic + previous masked lines back once locally.
+	if len(valid) == 0 && needsInfo == "" && runtimeJudge == "" && rejectReason != "" && len(firstBadMasked) > 0 {
+		repairReq := req
+		repairReq.Prompt = FormatNeuralRepairPrompt(ns, mask.Masked, firstBadMasked, rejectReason)
+		if repCands, repErr := a.opts.Neural.Translate(a.ctx, repairReq); repErr == nil && len(repCands) > 0 {
+			repValid, repNeeds, repJudge, repReject, _ := validateBatch(repCands)
+			if len(repValid) > 0 {
+				valid = repValid
+				selfRepairedReason = rejectReason
+			} else if repNeeds != "" {
+				needsInfo = repNeeds
+			} else if repJudge != "" {
+				runtimeJudge = repJudge
+			} else if repReject != "" {
+				rejectReason = repReject
 			}
-			seen[key] = len(valid)
-			valid = append(valid, validatedCand{
-				lines:    unmasked,
-				meaning:  meaning,
-				conf:     c.Confidence,
-				lastForm: lastForm,
-			})
 		}
 	}
 
@@ -1049,6 +1108,9 @@ func (a *semanticAnalysis) doNeural(n *semNode, scope *semScope, parentBlock str
 			preserveIndent: true,
 		}
 		expl := fmt.Sprintf("resolved locally by neural translator %s (confidence %g, minimum %g); no provider request was made", a.opts.Neural.Name(), v.conf, minConf)
+		if selfRepairedReason != "" {
+			expl = fmt.Sprintf("self-repaired in 1 local retry by %s (fixed: %s; confidence %g); no provider request was made", a.opts.Neural.Name(), selfRepairedReason, v.conf)
+		}
 		a.finishSemantic(n, cand, v.conf, "neural", expl, scope, 0, true, 0, false)
 		if nd := a.graph.NodeAtLine(n.line.num); nd != nil {
 			nd.Status = IntentSettled

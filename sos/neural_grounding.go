@@ -56,6 +56,18 @@ func peekLocalFileSchema(dir, quotedPath string) []string {
 	if ext == ".xlsx" {
 		return peekXLSXHeaders(target)
 	}
+	if ext == ".mbox" || ext == ".eml" {
+		if _, err := os.Stat(target); err == nil {
+			return []string{"from", "sender", "to", "subject", "date", "body"}
+		}
+		return nil
+	}
+	if ext == ".ics" {
+		if _, err := os.Stat(target); err == nil {
+			return []string{"uid", "summary", "start", "end", "status", "location", "duration_minutes"}
+		}
+		return nil
+	}
 	f, err := os.Open(target)
 	if err != nil {
 		return nil
