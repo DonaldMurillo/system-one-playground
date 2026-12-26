@@ -228,6 +228,10 @@ func TestEnglishPipelineNeverSwapsSourceAndOutput(t *testing.T) {
 		"Read software.csv. Write a summary of the expenses in expenses.csv. Save the result to summary.docx.",
 		"Read software.csv. Write a report from expenses.csv. Save the result to summary.docx.",
 		"Read software.csv. Write a report about the spreadsheet expenses.csv. Save the result to summary.docx.",
+		"Read software.csv. Export the expenses in expenses.csv. Save the result to summary.docx.",
+		"Read software.csv. Export expenses.csv. Save the result to summary.docx.",
+		"Read software.csv. Write a summary of the rows saved to expenses.csv. Save the result to summary.docx.",
+		"Read software.csv. Write a summary of the expenses exported to expenses.csv. Save the result to summary.docx.",
 		"Read software.csv. Export the rows in expenses.csv. Save the result to summary.docx.",
 		"Read software.csv. Write a summary of the rows from expenses.csv. Save the result to summary.docx.",
 		"Read software.csv, keep only Software entries, and create a report of the rows exported to expenses.csv. Save it to summary.csv.",
@@ -257,6 +261,10 @@ func TestEnglishPipelineNeverJoinsWithAnOutput(t *testing.T) {
 		"combine and save it as software.csv, then as software.json.",
 		"combine and save the filtered rows in software.csv and a Word report report.docx.",
 		"combine and save the rows in software.csv.",
+		"combine and save to software.csv, with a copy in software.json.",
+		"combine and save to software.csv, along with software.json.",
+		"combine and save to software.csv and a copy of it in software.json.",
+		"combine and store the results in software.csv and in software.json.",
 		"combine and save to report.docx, plus software.csv.",
 	} {
 		dir := t.TempDir()
@@ -284,6 +292,11 @@ func TestEnglishPipelineNeverReadsWhatItUpdates(t *testing.T) {
 func TestEnglishPipelineStillJoinsTwoSources(t *testing.T) {
 	for _, src := range []string{
 		"Join invoices.csv with accounts.csv using AccountID and save to joined.csv.",
+		"Combine and export invoices.csv and accounts.csv on AccountID to joined.csv.",
+		"Merge and save invoices.csv with accounts.csv on AccountID to joined.csv.",
+		"Save the rows in invoices.csv and accounts.csv, join on AccountID, to joined.csv.",
+		"Export invoices.csv and accounts.csv, join on AccountID, to joined.csv.",
+		"Combine and write the invoices in invoices.csv with the accounts in accounts.csv by AccountID as joined.csv.",
 		"Read invoices.csv and accounts.csv, combine them by AccountID, and save to joined.csv.",
 		"Save the rows in invoices.csv, joined with accounts.csv using AccountID, to joined.csv. Join on AccountID.",
 		"Create joined.csv, and combine invoices.csv and accounts.csv using AccountID.",
@@ -295,5 +308,16 @@ func TestEnglishPipelineStillJoinsTwoSources(t *testing.T) {
 		if a, err := analyzeAssisted(src+"\n", dir); err != nil || !strings.Contains(a.Canonical, "join invoices with accounts") {
 			t.Errorf("%s: %v\n%s", src, err, a.Canonical)
 		}
+	}
+}
+
+// A request that names two files must never quietly use one of them.
+func TestEnglishPipelineNeverIgnoresOneOfTwoSources(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "invoices.csv"), []byte("InvoiceID,AccountID,Amount\n1,A1,100\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "accounts.csv"), []byte("AccountID,Company\nA1,Acme\n"), 0o644)
+	a, err := analyzeAssisted("Save to joined.csv invoices.csv and accounts.csv joined on AccountID.\n", dir)
+	if err == nil && !strings.Contains(a.Canonical, "accounts.csv") {
+		t.Errorf("accounts.csv was dropped:\n%s", a.Canonical)
 	}
 }

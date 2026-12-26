@@ -378,3 +378,27 @@ func TestPDFTightRowsWithDifferentEmptyCellsStayRows(t *testing.T) {
 		}
 	}
 }
+
+func TestPDFWiderTableKeepsRowsWithOneCell(t *testing.T) {
+	rows, err := decodePDFTables(skiaTablePDF(
+		placedText{0, 100, "name"}, placedText{150, 100, "department"}, placedText{300, 100, "office"},
+		placedText{0, 133, "Alice"}, placedText{150, 133, "Engineering"}, placedText{300, 133, "London"},
+		placedText{0, 166, "Bob"},
+		placedText{0, 199, "Carol"}, placedText{150, 199, "Ops"}, placedText{300, 199, "Berlin"}))
+	want := map[string]any{"name": "Bob", "department": "", "office": ""}
+	if err != nil || len(rows) != 3 || !reflect.DeepEqual(rows[1], want) {
+		t.Errorf("got %#v, %v", rows, err)
+	}
+}
+
+func TestPDFRowWithOnlyARightAlignedAmount(t *testing.T) {
+	rows, err := decodePDFTables(skiaTablePDF(
+		placedText{0, 100, "vendor"}, placedText{205, 100, "amount"},
+		placedText{0, 133, "Harbor"}, placedText{220, 133, "$8.00"},
+		placedText{190, 166, "$1,250.00"},
+		placedText{0, 199, "Zeta"}, placedText{220, 199, "$9.00"}))
+	want := map[string]any{"vendor": "", "amount": 1250.0}
+	if err != nil || len(rows) != 3 || !reflect.DeepEqual(rows[1], want) {
+		t.Errorf("got %#v, %v", rows, err)
+	}
+}

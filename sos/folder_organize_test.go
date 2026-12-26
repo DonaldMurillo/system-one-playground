@@ -236,7 +236,8 @@ func TestEnglishFolderOrganizeRefusesExtraWorkBesideTheFolders(t *testing.T) {
 	}
 	const both = "Create a documents folder and a spreadsheets folder.\n"
 	for _, extra := range []string{", and create a logs folder", ", and erase old.txt", " and make a logs folder", ", then wipe the inbox", " and notes to notes.txt",
-		", and add a logs folder", ", and clear the inbox", " and tidy up", ", then empty the inbox"} {
+		", and add a logs folder", ", and clear the inbox", " and tidy up", ", then empty the inbox",
+		", and log the result", ", and store a backup", ", and put old files in archive", ", sort the papers folder", " and count the files"} {
 		src := both + strings.Replace(rest, "manifest.txt.", "manifest.txt"+extra+".", 1)
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "a.pdf"), []byte("x"), 0o644)
@@ -255,6 +256,12 @@ func TestEnglishFolderOrganizeAcceptsManifestWordings(t *testing.T) {
 		"Save a manifest listing every PDF and CSV file moved and copied to documents/manifest.txt.",
 		"Save a manifest with each file name and its new folder to documents/manifest.txt.",
 		"Finally, write a plain-text manifest, listing both folders, to documents/manifest.txt.",
+		"Save a manifest with file names and last modified dates to documents/manifest.txt.",
+		"Save a manifest with names, paths, extensions, owners, and checksums to documents/manifest.txt.",
+		"Write a manifest, a plain-text summary of both folders, to documents/manifest.txt.",
+		"Save a manifest to documents/manifest.txt, listing the files, sizes, and timestamps.",
+		"Create a manifest of both folders in documents/manifest.txt.",
+		"Save a manifest to documents/manifest.txt with a header, a count, and a list of files.",
 		"Create a manifest of the names, sizes, and dates and write it to documents/manifest.txt.",
 	} {
 		dir, err := organizeFolder(t, tidy+manifest+"\n", "a.pdf", "b.csv")

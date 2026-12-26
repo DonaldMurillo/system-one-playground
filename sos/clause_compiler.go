@@ -86,7 +86,11 @@ var (
 	ccAddColumnRe       = mustCompileLazy(`(?i)^(?:add\s+(?:a\s+)?(?:new\s+|computed\s+)?column\s+(?:called\s+|named\s+)?|compute\s+column\s+)([A-Za-z_][A-Za-z0-9_]*)\s+(?:as|equal\s+to|=)\s+(.+)$`)
 	ccAddColumnNatRe    = mustCompileLazy(`(?i)^add\s+(?:a\s+)?(?:computed\s+|new\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+column\s+(?:as|equal\s+to|=)\s+(.+)$`)
 	// "of a.csv", "from the file a.csv", and "the rows in a.csv", up to the name.
-	ccReadsFileRe       = mustCompileLazy(`(?i)\b(?:(?:of|from|about|using|with|on|for|by|against|comparing)|(?:of|from|about|using|with|for)\s[^,;]*?\s(?:in|on|from)|(?:rows?|entries|records|lines|items|data|contents|table|list)\s+(?:in|exported\s[^,;]*?(?:to|as)))\s+(?:(?:an?|the|this|that|all|my|our)\s+)?(?:(?:[a-z]+\s+){0,2}(?:file|source|dataset|spreadsheet|workbook|sheet|table|list|data|csv|json|excel)\s+)?(?:(?:called|named)\s+)?["']?$`)
+	ccReadsFileRe = mustCompileLazy(`(?i)\b(?:(?:of|from|about|using|with|on|for|by|against|comparing)|(?:of|from|about|using|with|for)\s[^,;]*?\s(?:in|on|from)|(?:rows?|entries|records|lines|items|data|contents|table|list)\s+(?:in|exported\s[^,;]*?(?:to|as)))\s+(?:(?:an?|the|this|that|all|my|our)\s+)?(?:(?:[a-z]+\s+){0,2}(?:file|source|dataset|spreadsheet|workbook|sheet|table|list|data|csv|json|excel)\s+)?(?:(?:called|named)\s+)?["']?$`)
+	// "the rows saved last week to a.csv", but not "sorted and saved to a.csv".
+	ccStoredInRe        = mustCompileLazy(`(?i)\b(?:the|all|any|every|of|from)\s+(?:[a-z]+\s+){1,3}(?:saved|exported|written|stored|dumped)\s+(?:[a-z]+\s+){0,3}(?:to|as|in|into)\s+["']?$`)
+	ccExportFileRe      = mustCompileLazy(`(?i)\b(?:export|convert|send)\s+(?:the\s+)?(?:file\s+)?["']?$`)
+	ccSaveInRe          = mustCompileLazy(`(?i)\b(?:save|export|write|output|dump|store|put)\b([^,;]*?)\s+in\s+(?:the\s+)?(?:file\s+)?["']?$`)
 	ccDateBeforeTodayRe = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:before\s+today|in\s+the\s+past|overdue)\b`)
 	ccDateAfterTodayRe  = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?(?:after\s+today|in\s+the\s+future|upcoming)\b`)
 	ccDateWithinDaysRe  = mustCompileLazy(`(?i)\b([A-Za-z_][A-Za-z0-9_]*)\s+(?:is\s+)?within\s+(?:the\s+)?last\s+(\d+)\s+days?\b`)
@@ -1290,7 +1294,7 @@ func parseOneClause(clause string, ctx *parseCtx) ([]clauseOp, bool) {
 	if _, hasSave := matchLexiconConcept(norm, "io.save"); hasSave {
 		dstLit, dstFmt := findAnyOutputFileInMask(mask, ctx.seenFiles)
 		if name := strings.Trim(dstLit, `"`); name != "" && ctx.activeCol != "" {
-			if at := strings.Index(clause, name); at > 0 && ccReadsFileRe.MatchString(clause[:at]) {
+			if at := strings.Index(clause, name); at > 0 && readsNamedFile(clause[:at]) {
 				if _, err := os.Stat(filepath.Join(ctx.dir, name)); err == nil {
 					return nil, false // "write a summary of the rows in a.csv" reads that file
 				}
@@ -2122,6 +2126,17 @@ func findOutputFileByFmt(mask NeuralMask, wantFmt, wantSuffix string) string {
 		}
 	}
 	return ""
+}
+
+// readsNamedFile reports whether before, the words of a save up to a file's name,
+// say that the file is read: "write a report from a.csv", "export a.csv", or "export
+// the expenses in a.csv", but not "save the results in a.csv".
+func readsNamedFile(before string) bool {
+	if ccReadsFileRe.MatchString(before) || ccStoredInRe.MatchString(before) || ccExportFileRe.MatchString(before) {
+		return true
+	}
+	m := ccSaveInRe.FindStringSubmatch(before)
+	return m != nil && !opSavedThingRe.MatchString(m[1]) && !opKeptRowsRe.MatchString(m[1])
 }
 
 func findAnyOutputFileInMask(mask NeuralMask, seen map[string]bool) (string, string) {

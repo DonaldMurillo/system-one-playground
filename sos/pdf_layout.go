@@ -429,8 +429,8 @@ func pdfTableRows(lines []pdfLine, budget *pdfBudget) ([][]string, error) {
 	}
 	merged := mergeWrappedPDFRows(lines)
 	var short map[int]bool
-	if placedWidth == 2 {
-		short = shortPDFRows(merged)
+	if placedWidth >= 2 {
+		short = shortPDFRows(merged, placedWidth)
 	}
 	for i, l := range merged {
 		if short[i] || len(l.cells) >= 2 && (len(l.cells) <= placedWidth && !l.pipesBetweenCells() || !l.hasPipe()) {
@@ -809,15 +809,15 @@ func bandPDFLines(lines []pdfLine, width int, pitch float64) [][]pdfLine {
 	return bands
 }
 
-// shortPDFRows finds the rows of a two-column table that fill only one column.
+// shortPDFRows finds the rows of a table that fill only one of its columns.
 // Such a line could also be a note, so it counts only between full rows, as far
 // from its neighbours as rows are, and inside its column.
-func shortPDFRows(lines []pdfLine) map[int]bool {
-	pitch, _ := pdfRowPitch(lines, 2) // the least, as short rows widen the others
+func shortPDFRows(lines []pdfLine, width int) map[int]bool {
+	pitch, _ := pdfRowPitch(lines, width) // the least, as short rows widen the others
 	rows := map[int]bool{}
 	last := -1 // the last full row
 	for i, l := range lines {
-		if len(l.cells) != 2 {
+		if len(l.cells) != width {
 			continue
 		}
 		fits := last >= 0 && i-last <= 3
@@ -825,16 +825,35 @@ func shortPDFRows(lines []pdfLine) map[int]bool {
 			gap := math.Abs(lines[k].y - lines[k-1].y)
 			fits = lines[k].page == l.page && lines[k-1].page == l.page && gap >= 0.7*pitch && gap <= 1.25*pitch
 			if fits && k < i {
-				c, columns, slack := lines[k].cells[0], lines[last].cells, 0.5*l.size
-				fits = c.x0 >= columns[1].x0-slack || math.Abs(c.x0-columns[0].x0) <= slack && c.x1 <= columns[1].x0
+				fits = len(lines[k].cells) >= 2 || len(lines[k].cells) == 1 &&
+					(inPDFColumn(lines[k].cells[0], lines[last].cells, 0.5*l.size) || inPDFColumn(lines[k].cells[0], l.cells, 0.5*l.size))
 			}
 		}
 		for k := last + 1; fits && k < i; k++ {
-			rows[k] = true
+			rows[k] = len(lines[k].cells) == 1
 		}
 		last = i
 	}
 	return rows
+}
+
+// inPDFColumn reports whether c lines up with one of the columns, on its left,
+// its right, or its middle, and stays clear of the others.
+func inPDFColumn(c pdfCell, columns []pdfCell, slack float64) bool {
+	at := -1
+	for i, col := range columns {
+		if c.x0 < col.x1 && c.x1 > col.x0 {
+			if at >= 0 {
+				return false
+			}
+			at = i
+		}
+	}
+	if at < 0 {
+		return false
+	}
+	col := columns[at]
+	return math.Min(math.Abs(c.x0-col.x0), math.Min(math.Abs(c.x1-col.x1), math.Abs(c.x0+c.x1-col.x0-col.x1)/2)) <= slack
 }
 
 // sharePDFRow tells the lines of a wrapped cell from a note printed close to the

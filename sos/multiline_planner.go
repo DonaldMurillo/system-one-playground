@@ -25,8 +25,11 @@ var (
 	mlManifestStartRe = mustCompileLazy(`(?i)^(?:[\s,;:]|\b(?:and|then|also|next|please|finally|after\s+that|afterwards)\b)*(?:save|write|generate|create|make|produce|build|output|list|record)\b.*\bmanifest\b`)
 	mlSecondStepRe    = mustCompileLazy(`(?i)\S\s+(?:save|write|generate|create|make|produce)\b|(?:,|\b(?:and|then))\s*(?:(?:and|then|also|please)\s+)*(?:print|open|run|show|build)\b`)
 	// "write a manifest and save it to a.txt" is one step, not two.
-	mlSaveItRe        = mustCompileLazy(`(?i)\bmanifest\b(.*?),?\s+(?:and|then)\s+(?:then\s+)?(?:save|write|store|put|export|output)\s+(?:it|that|this|the\s+(?:manifest|file|list|result))\b`)
-	mlAndWordRe       = mustCompileLazy(`(?i)(?:(?:\b(?:and|then|plus|also)|[,;])\s+)+([\w'/-]+)`)
+	mlSaveItRe = mustCompileLazy(`(?i)\bmanifest\b(.*?),?\s+(?:and|then)\s+(?:then\s+)?(?:save|write|store|put|export|output)\s+(?:it|that|this|the\s+(?:manifest|file|list|result))\b`)
+	// "and clear the inbox" or ", sort my files": a step, though one word of it
+	// alone could be part of a list.
+	mlListedStepRe    = mustCompileLazy(`(?i)(?:\b(?:and|then|plus|also)|[,;])\s+(?:please\s+)?(?:clear|clean|empty|purge|tidy|archive|add|set|sort|put|store|log|count|list|record|tell|let|back|start|stop|close|check|keep|replace|output|read|load|convert|merge|combine|extract|group|filter)\s+(?:the|an?|my|our|your|all|any|every\w*|each|it|them|this|that|these|those|both|old|new|up|out|down|me|us)\b`)
+	mlAboutManifestRe = mustCompileLazy(`(?i)^["']?[\s,;:(-]*(?:(?:and|also)\s+)?(?:with|without|of|for|from|about|on|in|so|that|which|where|what|who|when|if|as|by|include|mention|note|too|instead|please|[a-z]{3,}ing)\b`)
 	mlAnyFileRe       = mustCompileLazy(`[\w./-]*[\w-]\.[A-Za-z][A-Za-z0-9]{0,7}\b`)
 	mlManifestLeadRe  = mustCompileLazy(`(?i)^(?:[\s,;:]|\b(?:and|then|also|next|please|finally|after\s+that|afterwards)\b)*(?:save|write|generate|create|make|produce|build|output|list|record)\b`)
 	mlOtherActionRe   = mustCompileLazy(`(?i)\b(?:copy|move|rename|delete|remove|erase|trash|unlink|wipe|discard|zip|unzip|compress|email|send|upload)\b`)
@@ -385,20 +388,6 @@ var fileTypeWords = map[string][]string{
 	"photo": {"jpg", "jpeg", "png", "heic"}, "photos": {"jpg", "jpeg", "png", "heic"},
 }
 
-// manifestWords may follow "and" or a comma in the request for a manifest.
-var manifestWords = func() map[string]bool {
-	words := map[string]bool{}
-	for _, w := range strings.Fields(`and then also next please finally with without in into to at as of for from by on under inside
-		the its their it them they both each every all any one per which where when what who how whether that this these those
-		new old original final current full
-		file files folder folders name names path paths size sizes date dates time times type types kind kinds
-		location locations destination destinations source sources count counts total totals number
-		manifest save write generate create make produce build output list record store put`) {
-		words[w] = true
-	}
-	return words
-}()
-
 // relocateFillerWords may surround the file types in a request without changing
 // which files it means.
 var relocateFillerWords = map[string]bool{
@@ -421,7 +410,7 @@ func parseFolderRelocations(text, dir1, dir2 string) (steps []folderRelocation, 
 			continue
 		}
 		rest := sentence
-		if clause := mlFolderClauseRe.FindString(rest); clause != "" {
+		if clause := mlFolderClauseRe.FindString(rest); clause != "" && !mlManifestStartRe.MatchString(clause) {
 			rest = rest[len(clause):]
 			// Only the two folders are created, so a third must not go missing.
 			plural := mlFolderManyRe.MatchString(clause)
@@ -439,7 +428,7 @@ func parseFolderRelocations(text, dir1, dir2 string) (steps []folderRelocation, 
 				continue // what the folders are for
 			}
 		}
-		for mlRelocateVerbRe.MatchString(rest) && !isManifestClause(rest, dir1, dir2) {
+		for mlRelocateVerbRe.MatchString(rest) && !isManifestClause(rest) {
 			m := mlRelocateRe.FindStringSubmatchIndex(rest)
 			if m == nil || !mlRelocateLinkRe.MatchString(rest[:m[0]]) {
 				return nil, "", false
@@ -459,7 +448,7 @@ func parseFolderRelocations(text, dir1, dir2 string) (steps []folderRelocation, 
 			steps = append(steps, st)
 			rest = rest[m[1]:]
 		}
-		if isManifestClause(rest, dir1, dir2) && manifest == "" {
+		if isManifestClause(rest) && manifest == "" {
 			manifest = rest
 		} else if !mlRelocateLinkRe.MatchString(rest) {
 			return nil, "", false
@@ -469,29 +458,23 @@ func parseFolderRelocations(text, dir1, dir2 string) (steps []folderRelocation, 
 }
 
 // isManifestClause reports whether text asks for the manifest and nothing else.
-func isManifestClause(text, dir1, dir2 string) bool {
+func isManifestClause(text string) bool {
 	if !mlManifestStartRe.MatchString(text) || len(mlAnyFileRe.FindAllString(text, 2)) > 1 {
 		return false
 	}
+	text = mlSaveItRe.ReplaceAllString(text, "manifest$1")
 	words := mlAnyFileRe.ReplaceAllString(text, "") // a folder may be called "output"
-	words = mlSaveItRe.ReplaceAllString(words, "manifest$1")
-	for _, m := range mlAndWordRe.FindAllStringSubmatch(words, -1) {
-		if !strings.EqualFold(m[1], dir1) && !strings.EqualFold(m[1], dir2) && !describesManifest(m[1]) {
-			return false // "and add a logs folder"
-		}
-	}
 	lead := mlManifestLeadRe.FindString(words)
-	return !mlOtherActionRe.MatchString(words) && !mlSecondStepRe.MatchString(words[len(lead):])
-}
-
-// describesManifest reports whether a word after "and" or a comma goes on about
-// the manifest or its files. Any other word may start a step that would be lost.
-func describesManifest(word string) bool {
-	low := strings.ToLower(word)
-	if manifestWords[low] || fileTypeWords[low] != nil {
-		return true
+	if mlOtherActionRe.MatchString(words) || mlSecondStepRe.MatchString(words[len(lead):]) || mlListedStepRe.MatchString(words) {
+		return false
 	}
-	return len(low) > 4 && (strings.HasSuffix(low, "ed") || strings.HasSuffix(low, "ing"))
+	// What follows the manifest's name goes on about the manifest, or it is a
+	// step that would be lost: "and add a logs folder".
+	after := ""
+	if at := mlAnyFileRe.FindStringIndex(text); at != nil {
+		after = text[at[1]:]
+	}
+	return mlRelocateLinkRe.MatchString(strings.Trim(after, "\"' ")) || mlAboutManifestRe.MatchString(after)
 }
 
 // relocationPatterns turns "every PDF file in the current folder" into quoted

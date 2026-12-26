@@ -23,7 +23,7 @@ const (
 	pdfMaxNumber   = 64  // longest text of one number
 	pdfLargeObject = 1 << 10
 
-	pdfMaxTableCells = 4 << 20 // rows times columns
+	pdfMaxTableCells = 2 << 20 // rows times columns
 )
 
 type pdfBudget struct {

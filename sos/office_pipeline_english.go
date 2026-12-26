@@ -34,7 +34,7 @@ var (
 	opAndCreateRe    = mustCompileLazy(`(?i)^["']?\s*,?\s+and\s+(?:also\s+)?(?:create|save|export|write|build|generate|produce|to|as|into)\b`)
 	opRefreshRe      = mustCompileLazy(`(?i)(?:^|[.,!?\n]\s*)to\s+(?:refresh|update|rebuild|regenerate|recreate|replace|redo)\s+(?:the\s+)?["']?$`)
 	opListedNextRe   = mustCompileLazy(`(?i)^["']?\s*(?:,\s*and|,|and)\s+(?:(?:also\s+)?to\s+)?` + opNewFileWords + `["']?$`)
-	opSaveVerbRe     = mustCompileLazy(`(?i)\b(?:save|export|write|output|create|make|build|generate|produce)\b`)
+	opSaveVerbRe     = mustCompileLazy(`(?i)\b(?:save|export|write|output|store|dump|put|send|create|make|build|generate|produce)\b`)
 	opReadingWordRe  = mustCompileLazy(`(?i)\b(?:from|in|of|by|using|with|against|and\s+(?:the|its)|read\w*|open\w*|compar\w*|join\w*|match\w*|merg\w*|combin\w*)\b`)
 	opSentenceRe     = mustCompileLazy(`^(?:[^.!?\n]|\.\w)*`)
 	opFileNounRe     = mustCompileLazy(`(?i)\b(?:files?|sources?|datasets?|inputs?|spreadsheets?|workbooks?|sheets?|documents?|reports?|decks?|presentations?|lists?|tables?|exports?|data|csv|json|excel)\b`)
@@ -43,8 +43,11 @@ var (
 	// match.
 	opNewFileRe = mustCompileLazy(`(?i)\b(?:create|make|build|generate|produce|prepare|draft|save|write|export|output)\s+(?:(?:me|us)\s+)?((?:an?|another|new)(?:\s+[\w-]+){1,8}?)\s+(?:called|named|titled|(?:saved|exported|written)\s+(?:to|as|in|into))\s+["']?$`)
 	// "from a source" and "of the dataset" say where the data comes from.
-	opFromSourceRe   = mustCompileLazy(`(?i)\b(?:(?:from|using)|(?:of|in|on)\s+(?:an?|the|this|that|these|those|my|our|your|their|its))\b`)
-	opListedOutputRe = mustCompileLazy(`(?i)(?:\b(?:to|as|into|in)\s+)?["']?[\w./-]+\.\w+["']?`)
+	opFromSourceRe  = mustCompileLazy(`(?i)\b(?:(?:from|using)|(?:of|in|on)\s+(?:an?|the|this|that|these|those|my|our|your|their|its))\b`)
+	opJoiningWordRe = mustCompileLazy(`(?i)\b(?:from|using|against|read\w*|open\w*|compar\w*|join\w*|match\w*|merg\w*|combin\w*)\b`)
+	// "a.csv and b.csv", "a.csv with the rows in b.csv", and what is no such list.
+	opListedWithRe   = mustCompileLazy(`(?i)^["']?\s*(?:,|(?:,\s*)?(?:and|with|plus|against|to|&)\s)\s*(?:[a-z]+\s+){0,5}["']?$`)
+	opNotListedRe    = mustCompileLazy(`(?i)\b(?:it|them|also|an?|cop(?:y|ies)|along|as|into|save\w*|export\w*|writ\w+|output|put|store|dump|send|convert|turn|create|make|build|generate|produce|keep|sort|filter|take|then|update|refresh)\b`)
 	opDescribingRe   = mustCompileLazy(`(?i)\b(?:an?|the|all|any|each|every|these|those|this|that|my|our|your|their|its|newly|previously)\s+$`)
 	opNamedAsRe      = mustCompileLazy(`(?i)\b(?:called|named|titled)\s+["']?$`)
 	opLastInRe       = mustCompileLazy(`(?i)\bin\s+` + opNewFileWords + `["']?$`)
@@ -142,34 +145,50 @@ func namesOfficeOutput(text, name string, start, end int) bool {
 	return false
 }
 
-// mayBeOfficeOutput reports whether any mention of name is an output, or follows
-// a save verb with no word that says it is read. "Save to a.csv and also b.json" names b.json as an
-// output in words not known here, and joining with it would use what the last run
-// wrote.
-func mayBeOfficeOutput(text, name string) bool {
-	for _, loc := range opFileMentionRe.FindAllStringIndex(text, -1) {
-		before := text[:loc[0]]
-		verbs := opSaveVerbRe.FindAllStringIndex(before, -1)
-		if text[loc[0]:loc[1]] != name {
+// joinsWithOutput reports whether one of the two files a request would join may
+// be its own output, left by the last run. Two files listed together are both
+// sources. When only one of them follows a save verb, as in "read a.csv ... save to
+// b.csv, along with c.json", words must say that it is read.
+func joinsWithOutput(text, one, two string) bool {
+	mentions := opFileMentionRe.FindAllStringIndex(text, -1)
+	first := map[string][]int{}
+	for _, loc := range mentions {
+		name := text[loc[0]:loc[1]]
+		if name != one && name != two {
 			continue
 		}
 		if namesOfficeOutput(text, name, loc[0], loc[1]) {
 			return true
 		}
+		if first[name] == nil {
+			first[name] = loc
+		}
+	}
+	a, b := first[one], first[two]
+	if a == nil || b == nil {
+		return false
+	}
+	if b[0] < a[0] {
+		a, b = b, a
+	}
+	if between := text[a[1]:b[0]]; opListedWithRe.MatchString(between) && !opNotListedRe.MatchString(between) {
+		return false
+	}
+	for _, loc := range [][]int{a, b} {
+		before := text[:loc[0]]
+		verbs := opSaveVerbRe.FindAllStringIndex(before, -1)
 		if len(verbs) == 0 {
 			continue
 		}
 		between := before[verbs[len(verbs)-1][1]:]
-		if opSentenceRe.FindString(between) != between {
+		if opSentenceRe.FindString(between) != between || opJoiningWordRe.MatchString(between) {
 			continue
 		}
-		// "Save the rows in a.csv to b.csv" reads a.csv. With nowhere else to save
-		// to, or in "save it in a.csv and in b.json", "in" does not say so.
+		// "Save the rows in a.csv to b.csv" reads a.csv. "Save them in a.csv" and
+		// "save to a.csv with a copy in b.csv" do not say so.
 		after := opSentenceRe.FindString(text[loc[1]:])
-		if opFileMentionRe.MatchString(between) || !opLaterTargetRe.MatchString(after) || opAndTargetRe.MatchString(after) {
-			between = opListedOutputRe.ReplaceAllString(opLastInRe.ReplaceAllString(between, ""), "")
-		}
-		if !opReadingWordRe.MatchString(between) {
+		if opFileMentionRe.MatchString(between) || !opReadingWordRe.MatchString(between) ||
+			opLastInRe.MatchString(between) && (!opLaterTargetRe.MatchString(after) || opAndTargetRe.MatchString(after)) {
 			return true
 		}
 	}
@@ -338,7 +357,7 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 	if len(inputFiles) == 0 {
 		return nil, "", false
 	}
-	if len(inputFiles) == 2 && (mayBeOfficeOutput(joined, inputFiles[0]) || mayBeOfficeOutput(joined, inputFiles[1])) {
+	if len(inputFiles) == 2 && joinsWithOutput(joined, inputFiles[0], inputFiles[1]) {
 		return nil, "", false
 	}
 	// The steps below read one file, or two when joining. Refuse rather than
