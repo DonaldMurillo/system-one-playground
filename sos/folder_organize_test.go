@@ -320,6 +320,8 @@ func TestEnglishFolderOrganizeMovesOnlyWhatIsNamed(t *testing.T) {
 		"notes.txt and any .log files": "notes.txt run.log", "Word documents": "c.docx", "all files with a .pdf or a .csv extension": "Scan.Pdf a.pdf b.csv summary.pdf",
 		"stray log or text summary files": "notes.txt run.log todo.txt",
 		// Refused: the words do not say which files, or say something this cannot tell.
+		"the PDF and CSV files": "Scan.Pdf a.pdf b.csv summary.pdf", "the PDF files and b.csv": "Scan.Pdf a.pdf b.csv summary.pdf", "every log and text file": "notes.txt run.log todo.txt",
+		"a PDF and a CSV": "", "the PDF and b.csv": "", "the PDF and the CSV files": "", "the PDF and any log files": "", "a file with a .pdf extension": "", "the CSV files and a PDF": "",
 		"all summary PDFs": "", "summary CSV files": "", "all documents and images": "", "the PDF file": "", "a PDF file": "", "PDF files with images": "", "the CSV file notes.txt": "",
 	} {
 		dir, err := organizeFolder(t, "Create a papers folder and a backups folder.\nMove "+what+" into papers.\nCopy all JSON files into backups.\nSave a manifest to manifest.txt.\n", files...)
@@ -346,6 +348,12 @@ func TestEnglishFolderOrganizeManifestPlace(t *testing.T) {
 		"Save a manifest of both folders to inventory.final.txt.": "inventory.final.txt", "Save a manifest to LIST.TXT.": "LIST.TXT",
 		"Save a manifest to papers.": "papers/manifest.txt", "Save a manifest of both folders in the papers folder.": "papers/manifest.txt",
 		"Save a manifest listing the files moved to papers.": "backups/manifest.txt", "Save a manifest in plain text.": "backups/manifest.txt",
+		"Save a manifest in papers as inventory.txt.": "papers/inventory.txt", "Save a manifest named inventory.txt in papers.": "papers/inventory.txt", "Save a manifest to papers called list.txt.": "papers/list.txt",
+		"Save a manifest listing the files in papers to list.txt.": "list.txt", "Save a manifest in the current folder.": "manifest.txt", "Write a manifest to show what moved.": "backups/manifest.txt",
+		"Save a manifest with names and sizes in papers.": "papers/manifest.txt", "Save a manifest listing the files in papers and backups to the papers folder.": "papers/manifest.txt", "Save a manifest as inventory.txt to papers.": "papers/inventory.txt",
+		"Save a manifest file in papers named list.md.": "papers/list.md", "Save a manifest of the names in both folders.": "backups/manifest.txt", "Save a manifest with names in alphabetical order.": "backups/manifest.txt",
+		"Save a manifest of both folders in reports.": "", "Save a manifest called list.txt in the reports folder.": "", "Save a manifest in both folders.": "",
+		"Save a manifest to reports listing both folders.": "", "Save a manifest to reports as list.txt.": "", "Save a manifest in the reports folder as list.txt.": "", "Save a manifest called inventory in papers.": "", "Write a manifest in papers and backups.": "",
 		"Save a manifest to reports.": "", "Save a manifest called inventory.": "", "Save a manifest to list.lst.": "", "Save a manifest to ~/list.txt.": "",
 	} {
 		dir, err := organizeFolder(t, "Create a papers folder and a backups folder.\nMove all PDF files into papers.\nCopy all JSON files into backups.\n"+manifest+"\n", "a.pdf")
@@ -357,6 +365,84 @@ func TestEnglishFolderOrganizeManifestPlace(t *testing.T) {
 		}
 		if raw, _ := os.ReadFile(filepath.Join(dir, want)); want == "" || !strings.HasPrefix(string(raw), "# Manifest") {
 			t.Errorf("%s: no manifest in %q", manifest, want)
+		}
+	}
+}
+
+// Saying that a copy leaves the originals alone changes nothing. A move does not.
+func TestEnglishFolderOrganizeKeepsTheOriginals(t *testing.T) {
+	for _, tail := range []string{
+		", keeping the originals.", ", leaving the originals in place.", " and leave the originals untouched.", " but keep the original files where they are.",
+		" without changing the source files.", " (keep the originals).", ", and don't delete the originals.", ". Keep the originals.", ". Leave the originals where they are.", ". Do not delete the originals.",
+	} {
+		dir, err := organizeFolder(t, "Create a papers folder and a backups folder.\nCopy all CSV and JSON files into backups"+tail+"\nMove all log and text files into papers.\nSave a manifest to manifest.txt.\n", "a.csv", "b.json", "c.log")
+		if err != nil {
+			t.Errorf("%s: %v", tail, err)
+			continue
+		}
+		for _, path := range []string{"a.csv", "b.json", "backups/a.csv", "backups/b.json", "papers/c.log", "manifest.txt"} {
+			if _, err := os.Stat(filepath.Join(dir, path)); err != nil {
+				t.Errorf("%s: %v", tail, err)
+			}
+		}
+		if _, err := organizeFolder(t, "Create a papers folder and a backups folder.\nCopy all CSV files into backups.\nMove all log files into papers"+tail+"\nSave a manifest to manifest.txt.\n", "c.log"); err == nil {
+			t.Errorf("a move%s was accepted", tail)
+		}
+	}
+}
+
+// One job in the words people use for it.
+func TestEnglishFolderOrganizeWaysToSayIt(t *testing.T) {
+	const (
+		create   = "Create an archive folder and an output folder."
+		copyStep = "Copy all CSV and JSON files into archive."
+		moveStep = "Move all log and text files into output."
+		manifest = "Save a manifest to output/manifest.txt."
+	)
+	files := []string{"a.csv", "b.json", "c.log", "d.txt", "e.pdf"}
+	check := func(steps ...string) {
+		t.Helper()
+		src := strings.Join(steps, "\n") + "\n"
+		dir, err := organizeFolder(t, src, files...)
+		if err != nil {
+			t.Errorf("%v\n%s", err, src)
+			return
+		}
+		for path, want := range map[string]bool{
+			"a.csv": true, "b.json": true, "archive/a.csv": true, "archive/b.json": true, "c.log": false, "d.txt": false,
+			"output/c.log": true, "output/d.txt": true, "e.pdf": true, "output/manifest.txt": true,
+		} {
+			if _, err := os.Stat(filepath.Join(dir, path)); (err == nil) != want {
+				t.Errorf("%s exists=%v, want %v\n%s", path, err == nil, want, src)
+			}
+		}
+	}
+	for _, s := range []string{"Create the archive and output folders.", "Create a new archive folder and a new output folder.", "Create an archive folder and also an output folder.",
+		"Create an archive folder and an output folder if they do not already exist.", "Create an archive folder and an output folder in this folder."} {
+		check(s, copyStep, moveStep, manifest)
+	}
+	for _, s := range []string{"Copy my CSV and JSON files into archive.", "Copy all *.csv and *.json files into archive.", "Copy all files ending in .csv or .json into archive.", "Copy all CSV/JSON files into archive.",
+		"Copy all CSV files as well as all JSON files to the new archive folder.", "Copy all CSV files & JSON files into archive/.", "Copy all CSV and JSON files in the current working directory into the folder called archive.",
+		"Copy all CSV and JSON files that are in the current folder into \"archive\".", "Copy all CSV and JSON files into archive as a backup.", "Copy all CSV and JSON files into archive, replacing any existing files.",
+		"Now copy all CSV and JSON files here into ./archive, making sure to keep the originals.", "Back up all CSV and JSON files in archive.", "Make copies of all CSV and JSON files in the archive folder.", "Copy all CSV and JSON files in the archive folder."} {
+		check(create, s, moveStep, manifest)
+	}
+	for _, s := range []string{"Move any remaining log or text files into output.", "Move the rest of the log and text files into output.", "Move all plain-text and log files into output.", "Put all log and text files in output.", "Transfer all log and text files to output."} {
+		check(create, copyStep, s, manifest)
+	}
+	for _, s := range []string{"Put a manifest in output.", "Leave a manifest in output/manifest.txt.", "Export a manifest to output/manifest.txt.", "Document the results in output/manifest.txt.", "Lastly, add a manifest to output/manifest.txt."} {
+		check(create, copyStep, moveStep, s)
+	}
+	for _, step := range []string{
+		"Copy a.csv into archive.\nMove all other CSV files into output.", // a.csv is still here
+		"Move all PDF files in archive to backups.", "Move old log files into output.", "Put all log files in inbox.",
+	} {
+		dir := t.TempDir()
+		for _, f := range files {
+			_ = os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o644)
+		}
+		if a, err := analyzeAssisted(create+"\n"+step+"\n"+manifest+"\n", dir); err == nil {
+			t.Errorf("%q compiled to:\n%s", step, a.Canonical)
 		}
 	}
 }

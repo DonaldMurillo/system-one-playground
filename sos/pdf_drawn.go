@@ -495,7 +495,7 @@ func (p *pdfPageNotes) withoutFooters(page [][]pdfDrawnCell) (rest [][]pdfDrawnC
 		// Drawn last, at the top.
 		above := (row[0].top-page[0][0].top)*(page[at-1][0].top-page[0][0].top) < 0 && (known || pdfPrintedAt(row) || namesPDFColumns(page[0], page[1:]))
 		beside := !pdfHoldsValues(page[at:at+1]) && besidePDFTable(row, page[:at])
-		if !numbered && (value || !apart && !above && !beside && !(known && (gap > 1.2*p.usual || pdfPrintedAt(row)))) {
+		if !numbered && (value || !known && inPDFColumns(row, page[:at]) || !apart && !above && !beside && !(known && (gap > 1.2*p.usual || pdfPrintedAt(row)))) {
 			break
 		}
 		printed = printed || numbered && printedAddress
@@ -905,6 +905,40 @@ func pdfHasNumberIn(row []pdfDrawnCell, columns []pdfCell) bool {
 	return false
 }
 
+// inPDFColumns reports whether each cell of a row starts or ends where most cells of a
+// column do, and has digits in it if they have, as in "Total | 220,00 €". The notes of
+// a page may start where the table does, but seldom end like one of its rows.
+func inPDFColumns(row []pdfDrawnCell, table [][]pdfDrawnCell) bool {
+	if len(row) < 2 || pdfCountsPages(row) || pdfHasAddress(row) || pdfHasDate(row, pdfTitleDateRe) {
+		return false
+	}
+	aligned, digits := make([]int, len(row)), make([]int, len(row))
+	rows := 0
+	for _, other := range table[:minInt(len(table), 200)] {
+		if len(other) < 2 {
+			continue
+		}
+		rows++
+		for i, c := range row {
+			for _, at := range other {
+				if math.Abs(c.x0-at.x0) <= 1 || math.Abs(c.x1-at.x1) <= 1 {
+					aligned[i]++
+					if pdfDigitsRe.MatchString(at.text) {
+						digits[i]++
+					}
+					break
+				}
+			}
+		}
+	}
+	for i, c := range row {
+		if aligned[i] < 2 || 2*aligned[i] <= rows || 2*digits[i] > aligned[i] && !pdfDigitsRe.MatchString(c.text) {
+			return false
+		}
+	}
+	return true
+}
+
 var (
 	pdfYearRe  = regexp.MustCompile(`^(?:19|20)\d\d$`)
 	pdfMonthRe = regexp.MustCompile(`(?i)\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(?: \d{1,2},?)? (?:19|20)\d\d\b`)
@@ -991,6 +1025,7 @@ func trimPDFPageNotes(rows, above [][]pdfDrawnCell, width int, named bool) (out,
 		top = append(top, texts)
 	}
 	namesAt, _ := detectTabularHeaderRow(top)
+	numbers := pdfNumberColumns(rows)
 	number := func(row, next []pdfDrawnCell) bool { // "Intro | Page 1" may be a row, among others
 		return isPDFPageNumber(row) && (len(row) == 1 || !isPDFPageNumber(next))
 	}
@@ -1006,8 +1041,8 @@ func trimPDFPageNotes(rows, above [][]pdfDrawnCell, width int, named bool) (out,
 				page = page[:len(page)-1] // more text below the page number
 				continue
 			}
-			if !number(last, next) && !far(last, next) {
-				break
+			if !number(last, next) && (!far(last, next) || pdfHasNumberIn(last, numbers) || inPDFColumns(last, rows)) {
+				break // a total may stand apart from the rows it sums up
 			}
 			if from > 0 && len(page) == 2 && len(last) == 1 && last[0].x0 > next[0].x1 && same(next, rows[0]) && startsPDFCell(next, last[0]) {
 				break // the rest of a cell of the page before

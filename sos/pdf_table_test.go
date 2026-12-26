@@ -1027,3 +1027,25 @@ func TestPDFColumnNamesByFont(t *testing.T) {
 		t.Errorf("a row of units: %v %v", err, got)
 	}
 }
+
+// The total of an invoice stands apart from the rows it sums up. It once went as if it
+// were the footer of the page.
+func TestPDFTotalApartFromTheRows(t *testing.T) {
+	names := []placedText{{8, 100, "Item"}, {200, 100, "Quantity"}, {400, 100, "Price"}}
+	for name, column := range map[string][4]string{
+		"dollars": {"$10", "$30", "$20", "$60"}, "euros": {"10,00 EUR", "30,00 EUR", "20,00 EUR", "60,00 EUR"}, "kilos": {"10 kg", "30 kg", "20 kg", "60 kg"},
+	} {
+		rows := append([]placedText(nil), names...)
+		for i, item := range []string{"Paper", "Ink", "Pens"} {
+			y := 126 + 26*i
+			rows = append(rows, placedText{8, y, item}, placedText{200, y, "2"}, placedText{400, y, column[i]})
+		}
+		rows = append(rows, placedText{8, 230, "Total"}, placedText{400, 230, column[3]})
+		for _, footer := range [][]placedText{nil, {{0, 700, "Acme Corp"}, {330, 700, "Confidential"}}, {{0, 700, "Acme Corp"}, {330, 700, "Page 1"}}} {
+			got, err := decodePDFTables(skiaTablePDF(append(append([]placedText(nil), rows...), footer...)...))
+			if err != nil || len(got) != 4 || !strings.Contains(fmt.Sprint(got[len(got)-1]), "Item:Total") {
+				t.Errorf("%s, footer %v: %v %v", name, footer, err, got)
+			}
+		}
+	}
+}
