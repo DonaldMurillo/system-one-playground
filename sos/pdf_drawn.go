@@ -669,11 +669,26 @@ func abovePDFNames(row []pdfDrawnCell, below [][]pdfDrawnCell, far bool) bool {
 	if len(row) < len(names) {
 		return far || row[0].x0 <= names[0].x1 // or else the names above an empty corner
 	}
-	return far || pdfHasDate(row, pdfTitleDateRe) && !oneOfPDFNames(row, below) || len(row) == len(names) && !abovePDFCells(row, names)
+	return far || (pdfHasDate(row, pdfMonthRe) || pdfHasDate(row, pdfTitleDateRe) && pastPDFTable(row, below)) && !oneOfPDFNames(row, below) || len(row) == len(names) && !abovePDFCells(row, names)
 }
 
-// oneOfPDFNames reports whether a row has three cells or more, each but one starting or
-// ending where its own in the next full row does, so that a date in it names a column.
+// pastPDFTable reports whether a row goes from the start of a table to past the end of
+// each row below, and its last cell is not in line with the last column.
+func pastPDFTable(row []pdfDrawnCell, below [][]pdfDrawnCell) bool {
+	c, names := row[len(row)-1], below[0]
+	if at := names[len(names)-1]; row[0].x0 > names[0].x0+1 || math.Abs(c.x0-at.x0) <= 1 || math.Abs(c.x0+c.x1-at.x0-at.x1) <= 2 {
+		return false
+	}
+	for _, next := range below[:minInt(20, len(below))] {
+		if next[0].page == c.page && next[len(next)-1].x1 >= c.x1-1 {
+			return false
+		}
+	}
+	return true
+}
+
+// oneOfPDFNames reports whether a row has three cells or more, each but the date starting
+// or ending where its own in the next full row does, so that a date in it names a column.
 func oneOfPDFNames(row []pdfDrawnCell, below [][]pdfDrawnCell) bool {
 	for len(below) > 0 && len(below[0]) < len(row) {
 		below = below[1:]
@@ -681,12 +696,10 @@ func oneOfPDFNames(row []pdfDrawnCell, below [][]pdfDrawnCell) bool {
 	if len(row) < 3 || len(below) == 0 || len(row) != len(below[0]) {
 		return false
 	}
-	next, off := below[0], 0
+	next := below[0]
 	for i, c := range row {
-		if math.Abs(c.x0-next[i].x0) > 1 && math.Abs(c.x1-next[i].x1) > 1 {
-			off++
-		}
-		if off > 1 || i > 0 && c.x0 <= next[i-1].x1 || i+1 < len(row) && c.x1 >= next[i+1].x0 {
+		off := math.Abs(c.x0-next[i].x0) > 1 && math.Abs(c.x1-next[i].x1) > 1
+		if off && !pdfTitleDateRe.MatchString(c.text) || i > 0 && c.x0 <= next[i-1].x1 || i+1 < len(row) && c.x1 >= next[i+1].x0 {
 			return false
 		}
 	}

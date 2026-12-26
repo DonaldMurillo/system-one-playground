@@ -731,6 +731,12 @@ func TestPDFRowsThatLookLikePageNotes(t *testing.T) {
 			"[map[amount:1 role:Free vendor:Acme] map[amount:2 role:North America vendor:Beta] map[amount:3 role:Paid vendor:Zeta] map[amount:5 role:Paid vendor:Figment] map[amount:4 role: vendor:Harbor]]"},
 		"a word and years beside an empty corner, drawn line by line": {[][]placedText{{{120, 100, "metric"}, {220, 100, "2025"}, {320, 100, "2026"}, {0, 133, "Figment Design"}, {120, 133, "Rev"}, {220, 133, "$2.00"}, {320, 133, "$3.00"}, {0, 149, "Tools"}, {0, 185, "Harbor"}, {120, 185, "Rev"}, {220, 185, "$9.00"}, {320, 185, "$17.00"}}},
 			"[map[2025:2 2026:3 metric:Rev] map[2025:9 2026:17 metric:Rev]]"},
+		"a title in three parts, the middle one centred": {[][]placedText{{{0, 50, "Acme Corp"}, {150, 50, "Sales Report"}, {310, 50, "Dec 2026"}, {0, 100, "vendor"}, {170, 100, "status"}, {324, 100, "amount"}, {0, 133, "Acme"}, {170, 133, "Open"}, {317, 133, "$100.00"}, {0, 166, "Beta"}, {170, 166, "Paid"}, {317, 166, "$200.00"}, {0, 199, "Zeta"}, {170, 199, "Paid"}, {317, 199, "$300.00"}}},
+			"[map[amount:100 status:Open vendor:Acme] map[amount:200 status:Paid vendor:Beta] map[amount:300 status:Paid vendor:Zeta]]"},
+		"Sales 2026 as a name of two, with room and a word below": {[][]placedText{{{0, 82, "vendor"}, {170, 82, "Sales 2026"}, {0, 133, "Acme"}, {170, 133, "Pending"}, {0, 166, "Beta"}, {170, 166, "$8.00"}, {0, 199, "Zeta"}, {170, 199, "$7.00"}, {0, 232, "Harbor"}, {170, 232, "$9.00"}}},
+			"[map[Sales 2026:Pending vendor:Acme] map[Sales 2026:8 vendor:Beta] map[Sales 2026:7 vendor:Zeta] map[Sales 2026:9 vendor:Harbor]]"},
+		"Q4 2026 as a name of two, with room and a word below": {[][]placedText{{{0, 82, "vendor"}, {170, 82, "Q4 2026"}, {0, 133, "Acme"}, {170, 133, "Pending"}, {0, 166, "Beta"}, {170, 166, "$8.00"}, {0, 199, "Zeta"}, {170, 199, "$7.00"}, {0, 232, "Harbor"}, {170, 232, "$9.00"}}},
+			"[map[Q4 2026:Pending vendor:Acme] map[Q4 2026:8 vendor:Beta] map[Q4 2026:7 vendor:Zeta] map[Q4 2026:9 vendor:Harbor]]"},
 		"a total far below keeps its place": {[][]placedText{append(page(names, "vendor|amount", "Acme|$9.00", "Beta|$8.00"), page(250, "Total|$17.00")...)}, "[map[amount:9 vendor:Acme] map[amount:8 vendor:Beta] map[amount:17 vendor:Total]]"},
 	} {
 		raw := []byte(nil)
