@@ -713,7 +713,7 @@ func (t *pdfTags) tableRows(budget *pdfBudget) ([][]string, error) {
 		in := byWidth[read.width]
 		if same := byNames[key]; from > 0 && same != nil {
 			in = same
-		} else if from > 0 && read.top == 0 && in != nil && in.tagged && (in.words || pdfRowMissesValue(names)) {
+		} else if from > 0 && read.top == 0 && in != nil && in.tagged && (in.words || len(names) < read.width || pdfRowMissesValue(names)) {
 			from = 0 // words alone could be names, but the table above has such rows
 		} else if from > 0 {
 			in = nil

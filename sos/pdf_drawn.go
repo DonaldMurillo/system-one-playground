@@ -159,7 +159,7 @@ func pdfDrawnTable(rows [][]pdfDrawnCell, width int) [][]string {
 		}
 		return out
 	}
-	for end < len(rows) && len(rows[end]) >= 2 && fits(rows[end]) != nil {
+	for end < len(rows) && len(rows[end]) >= 2 && (end-start)*width <= pdfMaxTableCells && fits(rows[end]) != nil {
 		end++
 	}
 	if end-start < 2 || (end-start)*width > pdfMaxTableCells {

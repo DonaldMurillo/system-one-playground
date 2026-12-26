@@ -376,6 +376,11 @@ func TestPDFHostileTablesStayBounded(t *testing.T) {
 }
 
 // Adding text to a cell copies it, so many pieces after a long one add up.
+func TestPDFRowsBelowAVeryWideOneStayBounded(t *testing.T) {
+	_ = decodeTablesBounded(t, pdfWith("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>", "<< /Type /Page /Contents 4 0 R >>",
+		pdfDeflated("", "BT /F1 1 Tf 0 700 Td (a) Tj "+strings.Repeat("10 0 Td (a) Tj ", 39999)+strings.Repeat("-399990 -10 Td (a) Tj 10 0 Td (a) Tj 399980 0 Td ", 20000)+"ET")))
+}
+
 func TestPDFLongCellsStayBounded(t *testing.T) {
 	long := "(" + strings.Repeat("1", 1<<20) + ") Tj "
 	heading := "BT /F1 12 Tf 0 700 Td (date) Tj ET BT /F1 12 Tf 100 700 Td (amount) Tj ET\n"

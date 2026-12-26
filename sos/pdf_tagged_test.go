@@ -256,6 +256,8 @@ func TestPDFTagsWithATableForEachPage(t *testing.T) {
 			"[map[name:Ann role:Lead] map[name:Bo role:Cook] map[name:Cy role:Clerk]]"},
 		"no amount in the first row of a page": {[][][]taggedCell{{names, row(1, "Acme", "$1")}, {taggedRow("TD", 2, "Internet", "Zeta", ""), row(3, "Harbor", "$3")}},
 			"[map[amount:1 date:2026-12-01 vendor:Acme] map[amount: date:Internet vendor:Zeta] map[amount:3 date:2026-12-03 vendor:Harbor]]"},
+		"no cell for the amount in the first row of a page": {[][][]taggedCell{{names, row(1, "Acme", "$1")}, {taggedRow("TD", 2, "Internet", "Zeta", "-"), row(3, "Harbor", "$3"), row(4, "North", "$4")}},
+			"[map[amount:1 date:2026-12-01 vendor:Acme] map[amount: date:Internet vendor:Zeta] map[amount:3 date:2026-12-03 vendor:Harbor] map[amount:4 date:2026-12-04 vendor:North]]"},
 		"an amount not known yet": {[][][]taggedCell{{names, row(1, "Acme", "$1")}, {taggedRow("TD", 2, "Internet", "Zeta", "TBD"), row(3, "Harbor", "$3")}},
 			"[map[amount:1 date:2026-12-01 vendor:Acme] map[amount:TBD date:Internet vendor:Zeta] map[amount:3 date:2026-12-03 vendor:Harbor]]"},
 		"another table with plain names": {[][][]taggedCell{{names, row(1, "Acme", "$1")}, {taggedRow("TD", 5, "team", "lead", "budget"), taggedRow("TD", 6, "Sales", "Ann", "$7"), taggedRow("TD", 7, "Support", "Bo", "$8")}},

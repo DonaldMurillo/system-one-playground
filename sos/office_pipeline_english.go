@@ -364,6 +364,8 @@ func (g *IntentGraph) planOfficePipelines(nodes *[]*semNode, dir string) {
 	*nodes = []*semNode{head}
 }
 
+var opListedSourceRe = mustCompileLazy(`(?i)^["']?(?:\s+file)?\s*(?:,\s*and\b|,|\band\b|\bplus\b|&)\s*(?:also\s+)?(?:(?:the|my|a)\s+)?(?:(?:data|contents|text)\s+(?:in|of|from)\s+)?(?:the\s+)?(?:file\s+)?["']?$`)
+
 // compileOfficePipelineEnglish compiles rich, multi-sentence, natural-English
 // office workflows (dirty CSV/XLSX cleanup, joins, date standardization,
 // value-aware filtering, multi-formula derived columns, grouped rollups,
@@ -413,6 +415,13 @@ func compileOfficePipelineEnglish(joined, dir string) ([]string, string, bool) {
 					inputFiles = append(inputFiles, f)
 				}
 				continue
+			}
+			// "sales.csv and notes.txt": listed with a source, so one as well, and not
+			// a table to read.
+			if n := len(inputFiles); n > 0 {
+				if at := strings.LastIndex(joined[:loc[2]], inputFiles[n-1]); at >= 0 && opListedSourceRe.MatchString(joined[at+len(inputFiles[n-1]):loc[2]]) {
+					return nil, "", false
+				}
 			}
 		}
 		if !seenOut[f] {

@@ -428,6 +428,22 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 	}
 }
 
+// Two files listed together are both sources, whatever they hold.
+func TestEnglishNeverSavesOverAListedTextFile(t *testing.T) {
+	for _, src := range []string{
+		"Copy the data in the sales.csv file and the notes.txt file to backup.",
+		"Copy the contents of sales.csv and notes.txt to backup.",
+		"Read sales.csv and notes.txt, and save to out.csv.",
+	} {
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "sales.csv"), []byte("name,status,amount\nA,paid,3\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("call the bank\n"), 0o644)
+		if a, err := analyzeAssisted(src+"\n", dir); err == nil {
+			t.Errorf("%s:\n%s", src, a.Canonical)
+		}
+	}
+}
+
 func TestEnglishPipelineStillJoinsTwoSources(t *testing.T) {
 	for _, src := range []string{
 		"Join invoices.csv with accounts.csv using AccountID and save to joined.csv.",
