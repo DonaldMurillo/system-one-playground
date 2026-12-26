@@ -169,7 +169,7 @@ func (p *pdfInterpreter) interpret(stream []byte, resources string, ctm pdfMatri
 		text, adv := st.font.decode(raw, st.size, st.charSpace, st.wordSpace)
 		// Some fonts give their space the code of a line break.
 		text = strings.Map(func(r rune) rune {
-			if r >= '\t' && r <= '\r' {
+			if r >= '\n' && r <= '\r' {
 				return ' '
 			}
 			return r

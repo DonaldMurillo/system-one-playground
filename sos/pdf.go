@@ -405,6 +405,23 @@ func countPipedPDFLines(lines []pdfLine) int {
 	return n
 }
 
+// namesPDFYears reports whether the first row names columns by year, as in "Category |
+// 2025 | 2026", which would pass for a row of numbers.
+func namesPDFYears(rows [][]string) bool {
+	years := 0
+	for i, c := range rows[0] {
+		c = strings.TrimSpace(c)
+		year := pdfYearRe.MatchString(c)
+		if c == "" || !year && isPDFValue(c) || i == 0 && year {
+			return false
+		}
+		if year {
+			years++
+		}
+	}
+	return years > 1 && len(rows[1]) == len(rows[0])
+}
+
 // decodePDFTables extracts tabular records across all pages of a PDF document
 // using pure Go stdlib. Supports tables the document describes in its tags,
 // columns set by position on the page,
@@ -437,7 +454,7 @@ func decodePDFTables(data []byte) ([]any, error) {
 	}
 
 	hIdx, headers := detectTabularHeaderRow(rows)
-	if named {
+	if named || namesPDFYears(rows) {
 		hIdx, headers = detectTabularHeaderRow(rows[:1])
 	}
 	headerSig := strings.ToLower(strings.Join(headers, "|"))

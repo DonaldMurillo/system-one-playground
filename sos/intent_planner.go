@@ -199,7 +199,7 @@ const (
 // because they may say more than what file it is.
 const copyTargetWords = `((?:[\w$'’&-]+[,:]?\s+){0,16})`
 
-const tableFileWords = `(?:files?|spreadsheet|workbook|sheet|document|doc|report|page|table|list|copy|deck|presentation|slides|summary|export|memo|note|log|feed|dashboard|dataset|csv|json|text|pdf|excel|word|html|markdown)`
+const tableFileWords = `(?:files?|spreadsheet|workbook|sheet|document|doc|report|page|table|list|copy|deck|presentation|slides|summary|export|memo|note|log|feed|dashboard|dataset|csv|json|text|pdf|excel|word|powerpoint|html|markdown)`
 
 // "a copy" of files is a table when it goes to a file, and so is one of files that were
 // joined before.
@@ -216,8 +216,8 @@ var (
 
 	// Words that ask for a folder, another file or another step.
 	targetPlaceRe = mustCompileLazy(`(?i)\b(?:(?:sub)?folders?|director(?:y|ies)|drive|desktop|downloads|or|then)\b|\b(?:reports|backups|archives|exports)\s+(?:as|under)\s|\band\s+$|^(?:(?:the|my|our|your)\s+)?([\w-]+)\s+(?:(?:as|in|at|under)|and\s+(?:an?|the|another))\s`)
-	targetToRe    = mustCompileLazy(`(?i)([\w-]+)\s+(?:to|into)\s`)
-	targetInRe    = mustCompileLazy(`(?i)\b(?:in|at)\s+([\w-]+)`)
+	targetToRe    = mustCompileLazy(`(?i)(?:^(?:(?:the|my|our|your)\s+)?[\w-]+|,|\band(?:\s+also)?)\s+(?:to|into)\s`)
+	targetInRe    = mustCompileLazy(`(?i)\b(?:in|at)\s+(?:(?:the|my|our|your|an?)\s+)?([\w-]+)\s+(?:called|named|titled|saved|as|under|and)\b`)
 	targetNextRe  = mustCompileLazy(`(?i)(?:,|\band)\s+(?:and\s+)?([\w-]+)(?:\s+(it|them|the|this|that|its)\b)?`)
 	tableFileRe   = mustCompileLazy(`(?i)^` + tableFileWords + `$`)
 	writtenToRe   = mustCompileLazy(`(?i)^(?:letter|memo|note|message|e-?mail|guide|intro\w*|report|update|summary|invoice|brief|handout|extract|one-pager)$`)
@@ -228,13 +228,9 @@ var (
 // asksForMoreThanACopy reports whether the words between "to" and a file name ask for a
 // folder or another step: "the reports folder as", "a backup and zip it as".
 func asksForMoreThanACopy(words string) bool {
-	if m := targetPlaceRe.FindStringSubmatch(words); m != nil && !tableFileRe.MatchString(m[1]) && !writtenToRe.MatchString(m[1]) {
+	if m := targetPlaceRe.FindStringSubmatch(words); m != nil && !tableFileRe.MatchString(m[1]) && !writtenToRe.MatchString(m[1]) ||
+		targetToRe.MatchString(words) {
 		return true
-	}
-	for _, m := range targetToRe.FindAllStringSubmatch(words, -1) {
-		if !writtenToRe.MatchString(m[1]) {
-			return true
-		}
 	}
 	for _, m := range targetInRe.FindAllStringSubmatch(words, -1) {
 		if !writtenInRe.MatchString(m[1]) {

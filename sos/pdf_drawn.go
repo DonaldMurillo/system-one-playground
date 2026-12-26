@@ -195,6 +195,7 @@ func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 	}
 	// Names above an empty corner are one short of a full row.
 	var corner []string
+	step := math.Inf(1) // the least distance between two full rows
 	if start > 0 && width > 2 {
 		if names := rows[start-1]; len(names) == width-1 && names[0].page == rows[start][0].page && names[0].x0 >= columns[0].x1 &&
 			!pdfHoldsValues(rows[start-1:start]) && abovePDFCells(names, rows[start][1:]) && pdfDrawnBelow(names, rows[start]) {
@@ -202,6 +203,7 @@ func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 			for _, c := range names {
 				corner = append(corner, c.text)
 			}
+			step = pdfDrawnStep(names, rows[start])
 		}
 	}
 	rows, notes := trimPDFPageNotes(rows[start:end], rows[maxInt(0, start-8):start], width)
@@ -211,7 +213,13 @@ func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 		d.named = true
 		out = append(out, corner)
 	}
+	for at := 1; at < len(rows); at++ {
+		if len(rows[at-1]) == width && len(rows[at]) == width {
+			step = math.Min(step, pdfDrawnStep(rows[at-1], rows[at]))
+		}
+	}
 	whole := false // a cell was drawn whole before going back up to the next
+	rest := false  // a row is too close to the one above to be more than the rest of it
 	for at := range rows {
 		row := fits(rows[at])
 		if row == nil {
@@ -220,6 +228,7 @@ func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 		if len(rows[at]) == 1 && rows[at][0].x0 >= columns[1].x0 {
 			return nil // the rest of a wrapped cell, drawn line by line
 		}
+		rest = rest || at > 0 && len(rows[at]) < width && pdfDrawnStep(rows[at-1], rows[at]) < 0.9*step
 		for i, c := range rows[at] {
 			if c.broken {
 				return nil
@@ -236,10 +245,18 @@ func (d *pdfDrawn) table(rows [][]pdfDrawnCell, width int) [][]string {
 		}
 		out = append(out, row)
 	}
-	if !whole && corner == nil {
+	if !whole && (corner == nil || rest) {
 		return nil
 	}
 	return out
+}
+
+// pdfDrawnStep returns how far apart two rows start, or no end of it on two pages.
+func pdfDrawnStep(above, below []pdfDrawnCell) float64 {
+	if above[0].page != below[0].page {
+		return math.Inf(1)
+	}
+	return math.Abs(above[0].top - below[0].top)
 }
 
 // withoutPageNotes leaves out the headers and footers of the pages, such as "Acme Corp |

@@ -437,6 +437,11 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 		"Copy sales.csv to a one-page summary for Dana and Lee, called out.pdf.":                        `in "out.pdf"`,
 		"Copy sales.csv to the team's dashboard with a chart and call it out.html.":                     `in "out.html"`,
 		"Copy sales.csv to a copy sorted by amount called out.csv.":                                     `sort sales by amount`,
+		"Copy sales.csv to a file without open rows called out.csv.":                                    `keep sales where status != "open"`,
+		"Copy sales.csv to a CSV keeping only paid rows called out.csv.":                                `keep sales where status == "paid"`,
+		"Copy sales.csv to a CSV where status is paid called out.csv.":                                  `keep sales where status == "paid"`,
+		"Copy sales.csv to a table in descending order called out.csv.":                                 `sort sales by amount descending`,
+		"Write a summary of sales.csv, filter sales.csv where status is paid, and save to out.docx.":    `keep sales where status is "paid"`,
 		"Copy sales.csv to a 2026 file called out.csv.":                                                 `copy file "sales.csv" to "out.csv"`,
 		"Write sales.csv, sorted by amount, to a 2026 spreadsheet out.xlsx.":                            `in "out.xlsx"`,
 		"Copy sales.csv to a PowerPoint deck called out.pptx.":                                          `in "out.pptx"`,
@@ -565,6 +570,15 @@ func TestEnglishMergeOnALowercaseKey(t *testing.T) {
 		"Merge invoices.csv and accounts.csv on sku, and copy both files to a report for the team called all.csv.",
 	} {
 		if got, err := compile(src); err != nil || !strings.Contains(got, `read "accounts.csv"`) || !strings.Contains(got, `in "all.csv"`) {
+			t.Errorf("%s: %v\n%s", src, err, got)
+		}
+	}
+	for _, src := range []string{
+		"Write a summary of invoices.csv, join accounts.csv on sku, and save to out.docx.",
+		"Create a report on the rows in invoices.csv, merge accounts.csv on sku, and save to out.csv.",
+		"Make a table in invoices.csv, merge with accounts.csv on sku, and save to out.csv.",
+	} {
+		if got, err := compile(src); err != nil || !strings.Contains(got, `read "invoices.csv"`) || strings.Contains(got, `in "invoices.csv"`) {
 			t.Errorf("%s: %v\n%s", src, err, got)
 		}
 	}

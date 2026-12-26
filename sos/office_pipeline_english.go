@@ -33,9 +33,14 @@ var (
 	opDirectAfterRe  = mustCompileLazy(`(?i)^["']?\s*(?:$|[.;!?](?:\s|$)|,\s|and\s|from\s|with\s|containing\s)`)
 	opAndCreateRe    = mustCompileLazy(`(?i)^["']?\s*,?\s+and\s+(?:also\s+)?(?:create|save|export|write|build|generate|produce|to|as|into)\b`)
 	// "to refresh a.csv" and "update the totals in a.csv", when more must follow.
-	opRefreshRe    = mustCompileLazy(`(?i)(?:^|[.,!?\n]\s*)(?:please\s+)?(?:to\s+)?(?:refresh|update|rebuild|regenerate|recreate|replace|redo|renew|create|build|generate|make|produce|prepare|get|fill|populate|overwrite|write)\s+((?:[\w-]+\s+){0,7}?)["']?$`)
-	opReadsNextRe  = mustCompileLazy(`(?i)^["']?[^\n]*?\b(?:read|reading|open|opening|load|loading|take|taking|filter|filtering|use|using|from)\s+(?:[\w-]+\s+){0,5}?["']?[\w./-]+\.\w+`)
-	opMakesRe      = mustCompileLazy(`(?i)\b(?:refresh|replace|rebuild|regenerate|recreate|redo|renew|create|build|generate|make|produce|fill|populate|overwrite|write)\s+(?:[\w-]+\s+){0,7}?["']?$`)
+	opRefreshRe   = mustCompileLazy(`(?i)(?:^|[.,!?\n]\s*)(?:please\s+)?(?:to\s+)?(?:refresh|update|rebuild|regenerate|recreate|replace|redo|renew|create|build|generate|make|produce|prepare|get|fill|populate|overwrite|write)\s+((?:[\w-]+\s+){0,7}?)["']?$`)
+	opReadsNextRe = mustCompileLazy(`(?i)^["']?[^\n]*?\b(?:read|reading|open|opening|load|loading|take|taking|filter|filtering|use|using|from)\s+(?:[\w-]+\s+){0,5}?["']?[\w./-]+\.\w+`)
+	opMakesRe     = mustCompileLazy(`(?i)\b(?:refresh|replace|rebuild|regenerate|recreate|redo|renew|create|build|generate|make|produce|fill|populate|overwrite|write)\s+((?:[\w-]+\s+){0,7}?)["']?$`)
+	opMadeOfRe    = mustCompileLazy(`(?i)\b(?:of|on|for|about|from|over|with|in|by|per|using|[a-z]+ing)\s`)
+	// "to refresh the totals in a.csv"
+	opRefreshInRe = mustCompileLazy(`(?i)\bto\s+(?:refresh|rebuild|regenerate|recreate|redo|renew|replace|overwrite)\s+(?:the|all|our|my)\s+(?:[\w-]+\s+){1,2}in\s+["']?$`)
+	// "write a summary of a.csv" and "refresh the list from a.csv" read it.
+	opAboutFileRe  = mustCompileLazy(`(?i)\b(?:create|build|generate|make|produce|write|prepare|get|draft)\s+(?:[\w-]+\s+){0,7}?(?:of|on|for|about|from|over|with|covering|showing)\s+(?:[\w-]+\s+){0,7}?["']?$|\b(?:of|on|about|from)\s+(?:the\s+)?["']?$`)
 	opReadsFirstRe = mustCompileLazy(`(?i)^["']?\s*[,:]\s*(?:(?:please|first)\s+)?(?:read|open|load|take|use|reading|from|using|start(?:ing)?\s+(?:with|from)|filter|sort|clean|deduplicate|summari[sz]e|group|total|count|merge|join|combine|convert|format)\s+(?:[\w-]+\s+){0,5}?["']?[\w./-]+\.\w+`)
 	opWorksFirstRe = mustCompileLazy(`(?i)^["']?\s*[,:]\s*(?:(?:please|first)\s+)?[a-z]+\s+((?:[\w-]+\s+){0,7}?)(?:from|in|of)\s+(?:[\w-]+\s+){0,3}?["']?[\w./-]+\.\w+`)
 	opOnOutputRe   = mustCompileLazy(`(?i)\b(?:it|its|them|this|that|these|with|to|as|into|against|and|then)\b`)
@@ -214,7 +219,7 @@ func namesOutputFirst(text string) bool {
 		}
 	}
 	m := opRefreshRe.FindStringSubmatch(text[:start])
-	if m == nil || opJoiningWordRe.MatchString(m[1]) {
+	if m == nil || opJoiningWordRe.MatchString(m[1]) || opAboutFileRe.MatchString(text[:start]) {
 		return false
 	}
 	for _, loc := range mentions[1:] {
@@ -225,7 +230,8 @@ func namesOutputFirst(text string) bool {
 			if m := opWorksFirstRe.FindStringSubmatch(text[end:]); reads == "" && m != nil && !opOnOutputRe.MatchString(m[1]) {
 				reads = m[0] // "remove the open rows from b.csv"
 			}
-			return opMakesRe.MatchString(text[:start]) && reads != "" && !opSavesRe.MatchString(reads)
+			made := opMakesRe.FindStringSubmatch(text[:start])
+			return made != nil && (!opMadeOfRe.MatchString(made[1]) || opRefreshInRe.MatchString(text[:start])) && reads != "" && !opSavesRe.MatchString(reads)
 		}
 	}
 	after := text[end:]
@@ -253,7 +259,7 @@ func namesTextSource(text, name, dir string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".txt", ".md", ".html", ".htm", ".pptx":
 	case ".pdf", ".docx": // these may hold a table
-		if len(peekLocalFileSchema(dir, `"`+name+`"`)) > 0 {
+		if len(peekLocalFileProfile(dir, `"`+name+`"`).Columns) > 0 {
 			return false
 		}
 	default:
@@ -311,7 +317,7 @@ func joinsWithOutput(text, one, two string) bool {
 			return true
 		}
 		verbs := opSaveVerbRe.FindAllStringIndex(before, -1)
-		if len(verbs) == 0 {
+		if len(verbs) == 0 || opAboutFileRe.MatchString(before) {
 			continue
 		}
 		between := opJoinedRowsRe.ReplaceAllString(before[verbs[len(verbs)-1][1]:], " rows $1 ")
