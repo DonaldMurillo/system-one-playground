@@ -654,6 +654,16 @@ func (st *intentPassState) triageEnglishNode(n *semNode, scope *semScope, parent
 		return stepID
 	}
 
+	// A line that only moves, copies or renames a file may name any file.
+	if anyFile := maskEnglishLiterals(n.text, true); anyFile.Masked != mask.Masked {
+		norm := normalizeEnglishClause(anyFile.Masked)
+		if (intentRelocateFileRe.MatchString(norm) || intentRelocateIntoRe.MatchString(anyFile.Masked)) &&
+			st.matchStraightEnglish(stepID, n, anyFile, norm, scope, parentID) {
+			st.lastStepID = stepID
+			return stepID
+		}
+	}
+
 	// 6. Default: mark as unparsed for Pass 2 (NeuralTranslator) with discourse links.
 	st.graph.AddNode(&IntentNode{
 		ID:     stepID,

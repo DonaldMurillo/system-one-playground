@@ -582,6 +582,14 @@ func TestEnglishCopiesRowsFromANamedFile(t *testing.T) {
 	if a, err := analyzeAssisted("Move sales.v2.csv to old.sales.csv.\n", dotted); err != nil || !strings.Contains(a.Canonical, `move file "sales.v2.csv" to "old.sales.csv"`) {
 		t.Errorf("a source with two dots: %v\n%s", err, a.Canonical)
 	}
+	// Only a line that copies or moves a file reads such names; other plans stay as they were.
+	_ = os.WriteFile(filepath.Join(dir, "DATA.CSV"), []byte("id,status,region\n1,paid,West\n2,open,East\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "customers.csv"), []byte("id,name\n1,Alice\n"), 0o644)
+	for src, want := range map[string]string{"Read DATA.CSV, inner join with customers.csv on id and save to joined.csv.": "inner join DATA with customers on id", "Read DATA.CSV, group by region and count rows and save to counts.csv.": `as csv in "counts.csv"`} {
+		if a, err := analyzeAssisted(src+"\n", dir); err != nil || !strings.Contains(a.Canonical, want) {
+			t.Errorf("%s: %v\n%s", src, err, a.Canonical)
+		}
+	}
 	// The language has no shortcut for the home folder.
 	for _, src := range []string{"Copy sales.csv to ~/out.csv.", "Move sales.csv to \"~/out.csv\".", "Read sales.csv and save the paid rows to ~/a/out.csv.", "Sort ~/sales.csv by amount and save it to out.csv."} {
 		if a, err := analyzeAssisted(src+"\n", dir); err == nil || !strings.Contains(err.Error(), "home folder") {

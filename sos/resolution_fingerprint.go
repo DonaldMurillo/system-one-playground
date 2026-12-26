@@ -20,7 +20,7 @@ func ResolutionFingerprint(source string, modules *ModuleTable, dir string) stri
 		_ = enc.Encode([]any{n.ID, n.Line, n.Role, n.Status, n.Lowering})
 	}
 	_, _ = io.WriteString(h, "\x00")
-	for _, lit := range MaskEnglishLiterals(source).Strings {
+	for _, lit := range maskEnglishLiterals(source, true).Strings {
 		if cols := peekLocalFileSchema(dir, lit); len(cols) > 0 {
 			_ = enc.Encode([]any{lit, cols})
 		}
