@@ -213,13 +213,17 @@ func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) [][]pdfDrawnCell {
 		}
 		return len(note) < width && pdfDrawnGap(note, row) > most
 	}
-	names := func(row []pdfDrawnCell) bool {
-		for i, c := range row {
-			if len(row) != width || c.text != rows[0][i].text {
-				return false
+	names := func(row []pdfDrawnCell) bool { // one of the first rows again
+		for _, first := range rows[:minInt(4, len(rows))] {
+			same := len(row) == width && len(first) == width
+			for i := 0; same && i < width; i++ {
+				same = row[i].text == first[i].text
+			}
+			if same {
+				return true
 			}
 		}
-		return true
+		return false
 	}
 	var out [][]pdfDrawnCell
 	for from := 0; from < len(rows); {
@@ -249,10 +253,19 @@ func trimPDFPageNotes(rows [][]pdfDrawnCell, width int) [][]pdfDrawnCell {
 	return out
 }
 
-var pdfPageNumberRe = regexp.MustCompile(`(?i)^(?:page \d{1,5}(?: (?:of|/) \d{1,5})?|\d{1,5} (?:of|/) \d{1,5})$`)
+var pdfPageNumberRe = regexp.MustCompile(`(?i)^(?:(page \d{1,5}(?: ?(?:of|/) ?\d{1,5})?)|\d{1,5} ?(?:of|/) ?\d{1,5})$`)
 
+// isPDFPageNumber reports whether a row is a page number, or has one beside other
+// text.
 func isPDFPageNumber(row []pdfDrawnCell) bool {
-	return len(row) == 1 && len(row[0].text) < 32 && pdfPageNumberRe.MatchString(row[0].text)
+	for _, c := range row {
+		if len(c.text) < 32 {
+			if m := pdfPageNumberRe.FindStringSubmatch(c.text); m != nil && (len(row) == 1 || m[1] != "") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // pdfDrawnBelow reports whether a row stands clear of the one before it.

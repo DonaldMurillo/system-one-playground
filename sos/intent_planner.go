@@ -121,7 +121,7 @@ const (
 	fileOpCopyRole = "fs.copy_file"
 )
 
-var fileMoveMentionRe = mustCompileLazy(`(?i)\b(move|rename|copy)\s+(?:(?:the\s+)?(?:file\s+)?["']?([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})["']?|it|them|the\s+(?:file|original))\s+(?:over\s+)?(?:to|into|as)\s+["']?([A-Za-z0-9_./-]*)`)
+var fileMoveMentionRe = mustCompileLazy(`(?i)\b(move|rename|copy)\s+(?:(?:the\s+)?(?:file\s+)?["']?([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})["']?(?:\s+file)?|it|them|the\s+(?:file|original))\s+(?:over\s+)?(?:to|into|as)\s+(?:(?:the|a)\s+)?(?:new\s+)?(?:file\s+(?:(?:called|named)\s+)?)?["']?([A-Za-z0-9_./-]*)`)
 
 // fileSetMoveRe matches a request to relocate several files, such as "move every
 // PDF file into documents" or "copy a.csv and b.csv to backup".
@@ -131,7 +131,24 @@ var fileSetMoveRe = mustCompileLazy(`(?i)\b(?:copy|move)\s+(?:[A-Za-z0-9_./-]+\.
 // rows from the file a.csv" or "copy everything in the a.csv file".
 var fileDataMoveRe = mustCompileLazy(`(?i)\b(?:copy|move)\s+(?:(?:[^.!?;,\n]|\.\w)*?\s(?:from|in|of)\s+(?:[\w-]+\s+){0,3}?file\s+(?:(?:called|named)\s+)?["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\b|(?:[\w-]+\s+){0,4}?(?:rows?|records?|entries|lines|columns?|data|contents?|everything)\s+(?:from|in|of)\s+(?:[\w-]+\s+){0,3}?file\b|(?:[^.!?;,\n]|\.\w)*?\s(?:from|in|of)\s+(?:[\w-]+\s+){0,3}?["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["']?\s+file\b)`)
 
+// oneFileMoveRe matches a copy or move that names one file, such as "copy the a.csv
+// data file to". What stands before and after the name can still ask for more.
+var (
+	oneFileMoveRe  = mustCompileLazy(`(?i)\b(?:copy|move)\s+((?:[\w-]+\s+){0,7}?)["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["']?\s+((?:[\w-]+\s+){0,3}?)(?:to|into|as)\s`)
+	severalFilesRe = mustCompileLazy(`(?i)\b(?:files|both|(?:every|each|any|all)\s+(?:[\w-]+\s+){0,3}?file)\b`)
+	joiningWordRe  = mustCompileLazy(`(?i)\b(?:and|or|with|plus|along)\b`)
+)
+
 func movesFileSet(text string) bool {
+	if all := oneFileMoveRe.FindAllStringSubmatch(text, -1); len(all) > 0 {
+		one := true
+		for _, m := range all {
+			one = one && !severalFilesRe.MatchString(m[1]) && !severalFilesRe.MatchString(m[2]) && !joiningWordRe.MatchString(m[2])
+		}
+		if one {
+			text = oneFileMoveRe.ReplaceAllString(text, "")
+		}
+	}
 	return fileSetMoveRe.MatchString(fileDataMoveRe.ReplaceAllString(text, ""))
 }
 
@@ -145,7 +162,12 @@ func (g *IntentGraph) isFileMoveNode(n *semNode) bool {
 	return isPlannableEnglishNode(n, nd) && mentionsFileMove(n.text)
 }
 
+// copyThenWorkRe matches "copy a.csv to b.csv and sort it", which asks for a table
+// worked on and saved under the new name.
+var copyThenWorkRe = mustCompileLazy(`(?i)^\s*(?:please\s+)?copy\s+(?:over\s+)?(?:the\s+)?(?:file\s+)?["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["']?\s+(?:file\s+)?(?:over\s+)?(?:to|into|as)\s+["']?[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}["']?,?\s+(?:and\s+)?(?:then\s+)?(?:sort|order|rank|filter|keep)\b`)
+
 func mentionsFileMove(text string) bool {
+	text = copyThenWorkRe.ReplaceAllString(text, "")
 	for _, m := range fileMoveMentionRe.FindAllStringSubmatch(text, -1) {
 		dst := strings.TrimRight(m[3], ".")
 		if !strings.EqualFold(m[1], "copy") || filepath.Ext(dst) == "" || m[2] != "" && sameFileExt(m[2], dst) {
